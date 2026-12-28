@@ -12,12 +12,39 @@ from playwright.sync_api import sync_playwright, expect
 url = Path(__file__).resolve().with_name('index.html').as_uri()
 artifacts = Path(mkdtemp(prefix='folio-tests-'))
 
+# Notes live in IndexedDB. Read them the way they are stored.
+READ = """async () => {
+    const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+    const db = await wait(indexedDB.open('folio')), tx = db.transaction(['heads','docs','meta'])
+    const get = (name,call,...args) => wait(tx.objectStore(name)[call](...args))
+    const [ids,heads,docs,active,backup] = await Promise.all([get('heads','getAllKeys'),get('heads','getAll'),
+        get('docs','getAll'),get('meta','get','active'),get('meta','get','backup')])
+    db.close()
+    const order = Object.fromEntries(ids.map((id,i) => [id,heads[i].order]))
+    return {docs:docs.sort((a,b) => order[b.id]-order[a.id]),active,backup}
+}"""
+
+def saved_notes(page):
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    return page.evaluate(READ)
+
+def seed(page, text):
+    """Start from a workspace saved by a build that kept everything in localStorage."""
+    page.evaluate("""async text => {
+        await new Promise((y,n) => { const r = indexedDB.deleteDatabase('folio'); r.onsuccess = y; r.onerror = n })
+        localStorage.clear()
+        sessionStorage.clear()
+        localStorage.setItem('folio.workspace.1',text) }""",text)
+    page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
+
 def exercise(browser, width):
     page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.set_default_timeout(3000)
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
     body = page.locator('.tiptap')
@@ -88,6 +115,7 @@ def exercise(browser, width):
     page.keyboard.press('Control+s')
     page.keyboard.type(' and another')
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(body).to_have_text('First edit and another')
     button('History').click()
     page.locator('.version').nth(1).click()
@@ -140,6 +168,7 @@ def timed_edits(browser, width):
         page.clock.set_fixed_time(f'2026-12-28T15:{minute}:15Z')
     clock(10)
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     body = page.locator('.tiptap')
     expect(body.locator('time')).to_have_count(0)
     if width<1000:
@@ -184,6 +213,7 @@ def timed_edits(browser, width):
     button('Redo').click()
     expect(pasted).to_have_attribute('datetime','2026-12-28T15:12:15.000Z')
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(button('Timed edits')).to_have_attribute('aria-pressed','true')
     if width<1000:
         second.tap()
@@ -253,6 +283,7 @@ def rounds_paste(browser, width):
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     body = page.locator('.tiptap')
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
@@ -320,6 +351,7 @@ Neuro: Second exam''')
     expect(body).to_contain_text('- Keep this text')
     expect(body).not_to_contain_text('Page 2 of')
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     button('Patient list (2)').click()
     expect(page.locator('dialog tr')).to_have_count(3)
     button('Case B (Second issue)').click()
@@ -432,14 +464,11 @@ Neuro: Second exam''')
         <p>2002</p><p>Test</p><p>Resp: Unchanged</p>
         <ul><li><p>1001 Example-B</p></li><li><p>Neuro: Follow-up</p></li></ul>
         <table><tr><td>H22-4</td><td><em>Tablecase</em></td></tr></table>'''
-    page.evaluate("""html => {
-        const data = JSON.parse(localStorage.getItem('folio.workspace.1'))
-        const doc = data.docs.find(d => d.id===data.active)
-        delete doc.roomsScanned
-        doc.versions = [{html,title:'Existing',at:Date.now()-100000}]
-        localStorage.setItem('folio.workspace.1',JSON.stringify(data))
-    }""",saved)
-    page.reload()
+    data = saved_notes(page)
+    doc = next(d for d in data['docs'] if d['id']==data['active'])
+    doc.pop('roomsScanned')
+    doc['versions'] = [{'html':saved,'title':'Existing','at':page.evaluate('Date.now()')-100000}]
+    seed(page,json.dumps(data))
     expect(headings).to_have_text(['Bed 1001 Example-B','Bed 2002 Test','Bed G20-9 Example',
                                    'Bed H22-4 Tablecase','Bed H22-12 Existing'])
     expect(headings.nth(3).locator('em')).to_have_text('Tablecase')
@@ -458,6 +487,7 @@ Neuro: Second exam''')
     button('Undo').click()
     expect(headings).to_have_count(5)
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     button('History').click()
     page.locator('.version').last.click()
     expect(headings).to_have_count(1)
@@ -476,6 +506,7 @@ def review(browser, width):
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     body = page.locator('.tiptap')
     def button(name):
         return page.get_by_role('button',name=name,exact=True)
@@ -542,6 +573,7 @@ def review(browser, width):
         page.emulate_media(media='screen')
     page.screenshot(path=artifacts / f'folio-review-{width}.png')
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(badge).to_have_text('Bed 07')
     expect(body.locator('[data-comment]')).to_have_text(target)
     body.locator('[data-comment]').click()
@@ -631,6 +663,7 @@ def review(browser, width):
     expect(body.locator('[data-band="3"] + p time')).to_have_attribute('datetime',stamp)
     expect(body.locator('[data-band="3"] + p')).to_have_text('Earlier note')
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(body.locator('[data-band="3"] + p')).to_have_text('Earlier note')
     assert not errors,errors
     print(browser.browser_type.name,'room assignment and comments passed',flush=True)
@@ -642,8 +675,8 @@ def workspace(browser, width):
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(3000)
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     body = page.locator('.tiptap')
-    key = 'folio.workspace.1'
     def button(name,on=page):
         return on.get_by_role('button',name=name,exact=True)
     def sidebar():
@@ -654,7 +687,7 @@ def workspace(browser, width):
             page.keyboard.press('Escape')
             expect(button('Open sidebar')).to_be_visible()
     def stored(on=page):
-        return json.loads(on.evaluate('key => localStorage.getItem(key)',key))
+        return saved_notes(on)
     def active(data):
         return next(d for d in data['docs'] if d['id']==data['active'])
     def restore(path):
@@ -670,11 +703,7 @@ def workspace(browser, width):
     doc['versions'] += [{'title':f'Old {i}','html':html,'at':doc['created']-1000*(i+1),'label':f'Kept {i}'} for i,html in enumerate(old)]
     doc.pop('pool',None)
     before = json.dumps(data)
-    # Write after the page has gone so its own save cannot run last.
-    page.goto('about:blank')
-    page.goto(url)
-    page.evaluate('([key,value]) => localStorage.setItem(key,value)',[key,before])
-    page.reload()
+    seed(page,before)
     saved = active(stored())
     assert saved['versions'][0]['html']==full
     for version,html in zip(saved['versions'][1:],old,strict=True):
@@ -688,6 +717,7 @@ def workspace(browser, width):
     expect(body).to_contain_text('Fictional event 7')
     assert active(stored())['versions'][0]['html']==old[7]
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(body).to_contain_text('Fictional event 7')
 
     # Open items follow edits, checklists and room boundaries.
@@ -773,6 +803,7 @@ def workspace(browser, width):
     docs = stored()['docs']
     assert len(docs)==count+1 and len({d['id'] for d in docs})==len(docs)
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     sidebar()
     page.locator('nav > button').first.click()
     expect(body).to_have_text('Diverged')
@@ -789,29 +820,233 @@ def workspace(browser, width):
     note()
     assert stored()==unchanged
 
-    # An idle tab adopts work saved elsewhere. A tab with unsaved work never reloads over it.
+    # An idle tab shows work saved elsewhere, and the two tabs can take turns.
     second = context.new_page()
     second.set_default_timeout(3000)
     second.goto(url)
     other = second.locator('.tiptap')
+    expect(other).to_be_visible()
     other.click()
     second.keyboard.type('From the second tab ')
-    expect(second.locator('#status')).to_have_text('Saved locally')
-    page.evaluate("dispatchEvent(new Event('focus'))")
     expect(body).to_contain_text('From the second tab')
-    second.evaluate("dispatchEvent(new Event('focus'))")
-    other.click()
-    second.keyboard.type('Again ')
-    expect(second.locator('#status')).to_have_text('Saved locally')
     body.click()
-    page.keyboard.type('Unsaved here ')
-    expect(page.locator('#status')).to_contain_text('Not saved')
-    page.evaluate("dispatchEvent(new Event('focus'))")
-    expect(body).to_contain_text('Unsaved here')
-    expect(page.locator('#status')).to_contain_text('Not saved')
+    page.keyboard.type('And the first ')
+    expect(other).to_contain_text('And the first')
+    # A tab that has not heard about a change must not save over it.
+    deaf = context.new_page()
+    deaf.set_default_timeout(3000)
+    deaf.add_init_script('BroadcastChannel.prototype.addEventListener = () => {}')
+    deaf.goto(url)
+    third = deaf.locator('.tiptap')
+    expect(third).to_contain_text('And the first')
+    body.click()
+    page.keyboard.type('Saved first ')
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    third.click()
+    deaf.keyboard.type('Unsaved here ')
+    expect(deaf.locator('#status')).to_contain_text('Not saved')
+    deaf.evaluate("dispatchEvent(new Event('focus'))")
+    expect(third).to_contain_text('Unsaved here')
+    expect(body).not_to_contain_text('Unsaved here')
+    deaf.screenshot(path=artifacts / f'folio-conflict-{width}.png')
+    deaf.locator('#banner').get_by_role('button',name='Keep both').click()
+    expect(deaf.locator('#toast')).to_have_text('Both versions kept')
+    expect(deaf.locator('#banner')).to_be_hidden()
+    texts = [d['versions'][0]['html'] for d in saved_notes(deaf)['docs']]
+    assert sum('Saved first' in t for t in texts)==1 and sum('Unsaved here' in t for t in texts)==1
+    expect(third).to_contain_text('Unsaved here')
+    expect(deaf.get_by_label('Document title')).to_have_value(re.compile(r'\(this tab\)$'))
     assert not errors,errors
     context.close()
     print(browser.browser_type.name,'workspace passed',flush=True)
+
+def saving(browser, width):
+    """Moving old notes, lost tabs, failures, older copies of Folio and backup reminders."""
+    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    errors = []
+    def tab(script=None):
+        page = context.new_page()
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.set_default_timeout(3000)
+        if script:
+            page.add_init_script(script)
+        page.goto(url)
+        return page
+    def ready(page):
+        expect(page.locator('.tiptap')).to_be_visible()
+        return page
+    def button(name,on):
+        return on.get_by_role('button',name=name,exact=True)
+    def type_in(page,text):
+        page.locator('.tiptap p').first.click()
+        page.keyboard.press('End')
+        page.keyboard.insert_text(text)
+    def top(data,ref):
+        return next(d for d in data['docs'] if d['id']==ref)['versions'][0]['html']
+    old_key = "localStorage.getItem('folio.workspace.1')"
+    page = ready(tab())
+    expect(page.locator('#banner')).to_contain_text('sample notes')
+    page.screenshot(path=artifacts / f'folio-first-{width}.png')
+    button('OK',page.locator('#banner')).click()
+    expect(page.locator('#banner')).to_be_hidden()
+
+    # An old workspace moves completely and its original value stays byte for byte.
+    data = saved_notes(page)
+    ref = data['active']
+    doc = next(d for d in data['docs'] if d['id']==ref)
+    full = doc['versions'][0]['html']
+    doc['versions'] += [{'title':f'Old {i}','html':full.replace('No acute events',f'Fictional event {i}'),'at':doc['created']-1000*(i+1)} for i in range(5)]
+    data.pop('backup',None)
+    before = json.dumps(data)
+    seed(page,before)
+    assert page.evaluate(old_key)==before
+    moved = saved_notes(page)
+    assert [d['id'] for d in moved['docs']]==[d['id'] for d in data['docs']]
+    kept = next(d for d in moved['docs'] if d['id']==ref)
+    for was,now in zip(doc['versions'],kept['versions'],strict=True):
+        assert was['at']==now['at'] and was['title']==now['title']
+        assert was['html']==(now.get('html') or ''.join(kept['pool'][i] for i in now['parts']))
+
+    # Closing before the save finishes keeps the text, in the same version of History.
+    count = len(kept['versions'])
+    page.close()
+    page = ready(tab("""const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function(...a) { if (this.name==='docs' && window.block) throw new Error('Fictional failure'); return put.apply(this,a) }"""))
+    page.evaluate('window.block = true')
+    type_in(page,' Typed before closing')
+    expect(page.locator('#status')).to_contain_text('Not saved')
+    expect(page.locator('#banner')).to_contain_text('not saved')
+    page.screenshot(path=artifacts / f'folio-not-saved-{width}.png')
+    with page.expect_download() as info:
+        page.locator('#banner').get_by_role('button',name='Download backup').click()
+    assert 'Typed before closing' in Path(info.value.path()).read_text(encoding='utf-8')
+    page.close()
+    page = ready(tab())
+    expect(page.locator('.tiptap')).to_contain_text('Typed before closing')
+    data = saved_notes(page)
+    assert 'Typed before closing' in top(data,ref)
+    assert len(next(d for d in data['docs'] if d['id']==ref)['versions'])==count+1
+    assert page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('folio.draft')).length")==0
+    # Saving resumes by itself once storage works again.
+    page.close()
+    page = ready(tab("""const put = IDBObjectStore.prototype.put; window.block = true
+        IDBObjectStore.prototype.put = function(...a) { if (this.name==='docs' && window.block) throw new Error('Fictional failure'); return put.apply(this,a) }"""))
+    type_in(page,' Retried')
+    expect(page.locator('#status')).to_contain_text('Not saved')
+    page.evaluate('window.block = false')
+    expect(page.locator('#status')).to_have_text('Saved locally',timeout=8000)
+    expect(page.locator('#banner')).to_be_hidden()
+    assert 'Retried' in top(saved_notes(page),ref)
+
+    page.close()
+    page = ready(tab())
+    # A draft whose note has changed since becomes its own document.
+    page.evaluate("""ref => localStorage.setItem('folio.draft.gone.'+ref,JSON.stringify({id:ref,tab:'gone',base:'older',previous:null,
+        doc:{folder:'NICU',created:1,rounds:false},version:{title:'Lost',html:'<p>Fictional lost text<img src=x onerror="window.bad=1"></p>',at:Date.now()}}))""",ref)
+    page.reload()
+    expect(page.locator('#banner')).to_contain_text('separate document')
+    data = saved_notes(page)
+    assert 'Retried' in top(data,ref)
+    assert [d['versions'][0]['title'] for d in data['docs']].count('Lost (recovered)')==1
+
+    # An older copy of Folio still writes the old value. Only what it changed arrives, as a copy.
+    total = len(data['docs'])
+    page.evaluate("""ref => { const w = JSON.parse(localStorage.getItem('folio.workspace.1')), d = w.docs.find(d => d.id===ref)
+        d.versions.unshift({...d.versions[0],html:'<p>Written in the older copy</p>',at:Date.now()})
+        localStorage.setItem('folio.workspace.1',JSON.stringify(w)) }""",ref)
+    page.reload()
+    expect(page.locator('#banner')).to_contain_text('1 document changed in an older copy')
+    data = saved_notes(page)
+    assert len(data['docs'])==total+1 and 'Retried' in top(data,ref)
+    page.reload()
+    ready(page)
+    assert len(saved_notes(page)['docs'])==total+1
+
+    # The reminder appears after three days with changes, waits a day, and a backup clears it.
+    type_in(page,' Later')
+    saved_notes(page)
+    page.clock.set_fixed_time((page.evaluate('Date.now()')+3*86400000+60000)/1000)
+    page.reload()
+    banner = page.locator('#banner')
+    expect(banner).to_contain_text('Changes since your last backup')
+    page.screenshot(path=artifacts / f'folio-reminder-{width}.png')
+    button('Tomorrow',banner).click()
+    expect(banner).to_be_hidden()
+    page.reload()
+    ready(page)
+    expect(banner).to_be_hidden()
+    page.clock.set_fixed_time((page.evaluate('Date.now()')+86400000+60000)/1000)
+    page.reload()
+    with page.expect_download():
+        button('Download backup',banner).click()
+    expect(banner).to_be_hidden()
+    expect(page.locator('#lastBackup')).to_have_text('Last backup: today')
+    # The old value goes only when asked, after that backup.
+    if button('Open sidebar',page).is_visible():
+        button('Open sidebar',page).click()
+    button('Backup',page).click()
+    page.once('dialog',lambda d:d.accept())
+    button('Remove old copy',page).click()
+    expect(page.locator('#toast')).to_have_text('Old copy removed')
+    assert page.evaluate(old_key) is None
+    button('Close',page).click()
+    page.reload()
+    ready(page)
+    assert len(saved_notes(page)['docs'])==total+1
+
+    # A damaged record is reported and left in place. The other notes open.
+    page.evaluate("""() => new Promise(done => { const r = indexedDB.open('folio'); r.onsuccess = () => {
+        const tx = r.result.transaction(['heads','docs'],'readwrite')
+        tx.objectStore('heads').put({rev:'r',order:-9},'bad'); tx.objectStore('docs').put({id:'bad',versions:[]},'bad')
+        tx.oncomplete = () => { r.result.close(); done() } } })""")
+    page.reload()
+    expect(banner).to_contain_text('1 document could not be read')
+    ready(page)
+    data = saved_notes(page)
+    assert any(d['id']=='bad' for d in data['docs']) and 'Later' in top(data,ref)
+
+    # Cleared storage with a tab still open is written back. With none open, the loss is stated.
+    clear = "() => new Promise(y => { const r = indexedDB.deleteDatabase('folio'); r.onsuccess = y })"
+    page.evaluate(clear)
+    type_in(page,' After clearing')
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    assert len(saved_notes(page)['docs'])==total+1
+    page.evaluate(clear)
+    page.reload()
+    expect(banner).to_contain_text('no longer has your saved notes')
+
+    # Notes that cannot be opened are never replaced by samples or by an old copy.
+    page.close()
+    page = tab("indexedDB.open = () => { throw new Error('Fictional failure') }")
+    expect(page.locator('#banner')).to_contain_text('could not be opened')
+    expect(page.locator('.tiptap')).to_have_count(0)
+    expect(page.locator('#title')).to_be_hidden()
+    page.screenshot(path=artifacts / f'folio-unavailable-{width}.png')
+    # Without IndexedDB from the start, Folio keeps working in the old storage.
+    page.evaluate('v => { localStorage.clear(); localStorage.setItem("folio.workspace.1",v) }',before)
+    page.reload()
+    ready(page)
+    expect(page.locator('#banner')).to_contain_text('space is limited')
+    type_in(page,' Limited edit')
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    page.reload()
+    expect(page.locator('.tiptap')).to_contain_text('Limited edit')
+    # A failed move leaves the old value as it was and keeps using it.
+    page.close()
+    page = ready(tab())
+    saved_notes(page)
+    page.evaluate(clear)
+    page.evaluate("v => { localStorage.clear(); localStorage.setItem('folio.workspace.1',v) }",before)
+    page.close()
+    page = tab("""const get = IDBObjectStore.prototype.get
+        IDBObjectStore.prototype.get = function(k) { return get.call(this,this.name==='docs' ? 'missing' : k) }""")
+    expect(page.locator('#banner')).to_contain_text('space is limited')
+    assert page.evaluate(old_key)==before
+    assert page.evaluate(READ)['docs']==[]
+    assert page.evaluate('window.bad') is None
+    assert not errors,errors
+    context.close()
+    print(browser.browser_type.name,'saving passed',flush=True)
 
 def start(browser,width,errors):
     context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
@@ -819,6 +1054,7 @@ def start(browser,width,errors):
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(3000)
     page.goto(url)
+    expect(page.locator('.tiptap')).to_be_visible()
     return page
 
 def add_list(page,text):
@@ -849,8 +1085,8 @@ def carried(browser,width):
         button('Document options').click()
         button(name).click()
     def html():
-        return page.evaluate("""() => { const w = JSON.parse(localStorage['folio.workspace.1'])
-            return w.docs.find(d => d.id===w.active).versions[0].html }""")
+        w = saved_notes(page)
+        return next(d for d in w['docs'] if d['id']==w['active'])['versions'][0]['html']
     total = page.locator('#carried')
     expect(total).to_be_hidden()
     option('Copy rounds for today')
@@ -898,17 +1134,14 @@ def carried(browser,width):
     button('Undo').click()
     assert html().count('data-carried=') == before
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     expect(total).to_have_text(f'To review ({before})')
     # Text still waiting keeps its first date when it is copied again.
-    page.evaluate("""() => { const w = JSON.parse(localStorage['folio.workspace.1'])
-        const v = w.docs.find(d => d.id===w.active).versions[0]
-        v.html = v.html.replace(/data-carried="\\d+"/g,'data-carried="1700000000000"').replace(/data-carried="1700000000000"/,'data-carried="x"')
-        window.changed = JSON.stringify(w) }""")
-    changed = page.evaluate('window.changed')
-    page.goto('about:blank')
-    page.goto(url)
-    page.evaluate("v => localStorage.setItem('folio.workspace.1',v)",changed)
-    page.reload()
+    data = saved_notes(page)
+    version = next(d for d in data['docs'] if d['id']==data['active'])['versions'][0]
+    version['html'] = re.sub(r'data-carried="\d+"','data-carried="1700000000000"',version['html'])
+    version['html'] = version['html'].replace('data-carried="1700000000000"','data-carried="x"',1)
+    seed(page,json.dumps(data))
     expect(total).to_have_text(f'To review ({before-1})')
     option('Copy rounds for today')
     assert html().count('data-carried="1700000000000"') == before-1
@@ -1026,6 +1259,7 @@ def rounding(browser,width):
     expect(bar).to_be_hidden()
     expect(body.locator('h1:visible')).to_have_count(3)
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     button('Start rounding').click()
     expect(bar).to_contain_text('2 of 3 · 1 seen')
     # A patient seen on an earlier day counts as not seen, and a new day starts clean.
@@ -1053,22 +1287,17 @@ def changes(browser,width):
         button('Document options').click()
         button('Show what changed').click()
     def stored():
-        return page.evaluate("localStorage['folio.workspace.1']")
+        return saved_notes(page)
     def visible(locator):
         return locator.evaluate_all('els => els.filter(e => e.getClientRects().length).map(e => e.textContent)')
     def load(old,new,same_day=False):
         """Give the open rounds document one earlier and one current version."""
-        data = page.evaluate("""([old,now,gap]) => {
-            const w = JSON.parse(localStorage['folio.workspace.1']), d = w.docs.find(d => d.rounds), at = Date.now()
-            d.roomsScanned = true
-            d.pool = []
-            d.versions = [{title:'Fictional rounds',html:now,at},{title:'Fictional rounds',html:old,at:at-gap}]
-            w.active = d.id
-            return JSON.stringify(w) }""",[old,new,1 if same_day else 86400000])
-        page.goto('about:blank')
-        page.goto(url)
-        page.evaluate("v => localStorage.setItem('folio.workspace.1',v)",data)
-        page.reload()
+        data, at = saved_notes(page), page.evaluate('Date.now()')
+        doc = next(d for d in data['docs'] if d['rounds'])
+        doc |= {'roomsScanned':True,'pool':[],'versions':[{'title':'Fictional rounds','html':new,'at':at},
+            {'title':'Fictional rounds','html':old,'at':at-(1 if same_day else 86400000)}]}
+        data['active'] = doc['id']
+        seed(page,json.dumps(data))
     def patient(bed,name,text,ref=''):
         ref = f' data-patient-id="{ref}"' if ref else ''
         return (f'<h1 data-band="patient"{ref}>Bed {bed} <strong>{name}</strong></h1><p>Summary here.</p>'
@@ -1209,6 +1438,7 @@ def changes(browser,width):
     expect(view.locator('.compareNote')).to_have_count(0)
     button('Done').click()
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
 
     # From History, the version on screen is the newer side, and History returns afterwards.
     button('History').click()
@@ -1339,6 +1569,7 @@ def new_list(browser,width):
     review('H22-7 Example\nH22-7 Example')
     expect(dialog.locator('.unsure')).to_have_count(2)
     page.reload()
+    expect(page.locator('.tiptap')).to_be_visible()
     assert len(heads())==5
     assert not errors,errors
     page.context.close()
@@ -1392,7 +1623,7 @@ def handoff(browser,width):
     page.context.close()
     print(browser.browser_type.name,'handoff passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,exercise,carried,rounding,changes,new_list,handoff)
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

@@ -22,6 +22,7 @@
   <label class="search" data-icon="Search"><input id="find" type="search" placeholder="Search documents" aria-label="Search documents"><kbd>⌘ K</kbd></label>
   <nav></nav>
   <button id="backup" data-icon="Archive">Backup</button>
+  <small id="lastBackup"></small>
   <button id="trash" data-icon="Trash2">Trash</button>
   <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. Use fictional or de-identified information only.">Use de-identified notes only</div>
 </aside>
@@ -36,6 +37,7 @@
     <button id="history" data-icon="History" class="outlined" aria-label="History"><span>History</span></button>
     <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-haspopup="true"></button>
   </header>
+  <div id="banner" role="status" hidden></div>
   <div id="tools" role="group" aria-label="Formatting"></div>
   <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
   <div id="compareBar" role="region" aria-label="Comparison" hidden></div>

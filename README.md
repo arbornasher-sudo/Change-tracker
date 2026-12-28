@@ -48,9 +48,13 @@ Choose **Open items** above the note to see unchecked tasks, `***` placeholders 
 
 Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and leaves existing ones alone. If a document has changed separately in both places, the backup arrives as a second copy.
 
-History is stored compactly, but browser storage is still limited to about 5 MB. If the status shows **Not saved**, download a backup before closing the page. If Folio is open in two tabs, a tab with nothing unsaved picks up the other tab's changes when you return to it.
+Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The sidebar shows when you last made one.
 
-After opening your notes in this version, avoid opening them in an older copy of Folio. An older copy shows the current text but cannot preview earlier versions.
+**If the status shows Not saved,** keep the page open and download a backup. Folio retries every few seconds. If the page closes first, recent typing is restored the next time you open Folio.
+
+**In two tabs,** each tab shows what the other saved. If both changed the same document, choose **Keep both**. Your version becomes a separate document marked “(this tab)”.
+
+**After updating Folio,** your notes are copied to larger browser storage and checked. The earlier copy stays until you remove it under **Backup**. Stop using older copies of Folio, since they still open the earlier notes. Anything you change there is added as a separate document.
 
 **The project export contains the software and fictional samples.** Browser-saved notes and version history stay in the original workspace. Downloaded HTML snapshots cannot restore a workspace. Use a backup file for that.
 

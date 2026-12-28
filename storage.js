@@ -1,0 +1,491 @@
+import { packHistory, htmlOf, readDoc, mergeDocs } from './workspace.js'
+import { samples } from './samples.js'
+
+const legacyKey = 'folio.workspace.1', movedKey = 'folio.moved', draftPrefix = 'folio.draft.'
+const day = 86400000
+const stores = ['heads','docs','meta']
+
+// Pages can be blocked from localStorage entirely, so every access may fail.
+const local = {
+  get(key) { try { return localStorage.getItem(key) } catch { return null } },
+  set(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } },
+  remove(key) { try { localStorage.removeItem(key) } catch { /* Nothing to remove. */ } },
+  keys() { try { return Object.keys(localStorage) } catch { return [] } },
+}
+const wait = request => new Promise((resolve,reject) => {
+  request.onsuccess = () => resolve(request.result)
+  request.onerror = () => reject(request.error)
+})
+function finished(tx) {
+  const done = new Promise((resolve,reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error || new Error('Not saved'))
+  })
+  done.catch(() => {})
+  return done
+}
+// Detects a changed value without keeping a second copy of it.
+function digest(text) {
+  if (text === null) return null
+  let a = 0xdeadbeef, b = 0x41c6ce57
+  for (let i=0;i<text.length;i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a^c,2654435761)
+    b = Math.imul(b^c,1597334677)
+  }
+  return text.length+':'+(a>>>0)+':'+(b>>>0)
+}
+// Remembers the old workspace as it was moved, so only later changes to it are brought in.
+function legacyMark(text) {
+  const seen = {}
+  try { for (const doc of JSON.parse(text)?.docs ?? []) seen[doc.id] = doc.versions[0].at } catch { /* Not readable. */ }
+  return {digest:digest(text),seen,at:Date.now()}
+}
+export class NotesUnavailable extends Error {}
+
+// Notes live in IndexedDB. `heads` holds a small revision record for each entry in `docs`.
+// Without IndexedDB, the whole workspace is kept in one localStorage value as before.
+export function createStore({documents,onStatus,onRemote}) {
+  const tab = crypto.randomUUID()
+  const known = new Map(), orders = new Map(), dirty = new Map(), conflicts = new Set(), uncounted = new Set(), drafted = new Set()
+  let connection, storeId, limited = false, legacyText = null, backup = {}, moved = null
+  let edits = 0, quiet, latest, retry, running, failed = false, release, refreshing, again = false
+  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('folio') : null
+
+  function open() {
+    connection ??= new Promise((resolve,reject) => {
+      const request = indexedDB.open('folio',1)
+      // Some browsers never answer when storage is blocked.
+      const timer = setTimeout(() => reject(new Error('Storage did not respond')),8000)
+      request.onupgradeneeded = () => stores.forEach(name => request.result.createObjectStore(name))
+      request.onerror = () => { clearTimeout(timer); reject(request.error) }
+      request.onsuccess = () => {
+        clearTimeout(timer)
+        const db = request.result
+        db.onclose = () => connection = undefined
+        db.onversionchange = () => { db.close(); connection = undefined }
+        resolve(db)
+      }
+    }).catch(error => { connection = undefined; throw error })
+    return connection
+  }
+  // Runs `work` in one transaction. A failure anywhere undoes all of it.
+  async function transact(mode,work) {
+    const start = async () => (await open()).transaction(stores,mode,{durability:'strict'})
+    // A connection the browser has closed is only noticed on use.
+    const tx = await start().catch(() => { connection = undefined; return start() })
+    const done = finished(tx), [heads,docs,meta] = stores.map(name => tx.objectStore(name))
+    let result
+    try { result = await work({heads,docs,meta}) }
+    catch (error) {
+      try { tx.abort() } catch { /* Already over. */ }
+      throw error
+    }
+    await done
+    return result
+  }
+
+  const draftKey = id => draftPrefix+tab+'.'+id
+  function writeDraft(doc) {
+    const {folder,created,rounds,timed,versions:[version,previous]} = doc
+    if (local.set(draftKey(doc.id),JSON.stringify({id:doc.id,tab,base:known.get(doc.id) ?? null,previous:previous?.at ?? null,
+      doc:{folder,created,rounds,timed},version}))) drafted.add(doc.id)
+    else drafted.delete(doc.id)
+  }
+  const status = () => conflicts.size ? 'conflict' : failed ? 'failed' : dirty.size ? 'saving' : 'saved'
+  const report = () => onStatus(status())
+
+  // Position new documents beside their neighbours, so every tab lists them alike.
+  function orderOf(doc) {
+    if (orders.has(doc.id)) return orders.get(doc.id)
+    const list = documents(), at = list.indexOf(doc)
+    const before = list.slice(0,at).findLast(d => orders.has(d.id)), after = list.slice(at+1).find(d => orders.has(d.id))
+    const high = before && orders.get(before.id), low = after && orders.get(after.id)
+    const order = high===undefined ? (low ?? 0)+list.length-at : low===undefined ? high-1 : (high+low)/2
+    orders.set(doc.id,order)
+    return order
+  }
+  function saveWhole() {
+    if (local.get(legacyKey) !== legacyText) {
+      dirty.forEach((edit,id) => conflicts.add(id))
+      return
+    }
+    const list = documents()
+    list.forEach(packHistory)
+    const text = JSON.stringify({docs:list,active:list.active})
+    if (!local.set(legacyKey,text)) throw new Error('Not saved')
+    legacyText = text
+    dirty.clear()
+  }
+  async function write() {
+    if (limited) return saveWhole()
+    const written = [], clashes = []
+    let batch, info
+    await transact('readwrite',async ({heads,docs,meta}) => {
+      const id = await wait(meta.get('id'))
+      if (id !== storeId) {
+        // The browser cleared its storage while this tab was open. Put every note back.
+        known.clear()
+        for (const doc of documents()) if (!dirty.has(doc.id)) dirty.set(doc.id,++edits)
+        if (id) storeId = id
+        else {
+          meta.put(storeId,'id')
+          if (moved) meta.put(moved,'legacy')
+        }
+      }
+      batch = [...dirty].filter(([docId]) => !conflicts.has(docId))
+      for (const [docId,edit] of batch) {
+        const doc = documents().find(d => d.id===docId)
+        if (!doc) { dirty.delete(docId); continue }
+        const head = await wait(heads.get(docId))
+        if (head?.rev !== known.get(docId)) { clashes.push(docId); continue }
+        packHistory(doc)
+        const rev = crypto.randomUUID()
+        heads.put({rev,tab,order:orderOf(doc)},docId)
+        docs.put(doc,docId)
+        // An edit made after this line is not in the stored copy.
+        written.push([docId,dirty.get(docId) ?? edit,rev])
+      }
+      info = await wait(meta.get('backup')) || {}
+      if (!info.since && written.some(([docId]) => !uncounted.has(docId))) {
+        info.since = Date.now()
+        meta.put(info,'backup')
+      }
+    })
+    backup = info
+    for (const docId of clashes) conflicts.add(docId)
+    for (const [docId,edit,rev] of written) {
+      known.set(docId,rev)
+      if (dirty.get(docId) !== edit) continue
+      dirty.delete(docId)
+      uncounted.delete(docId)
+      drafted.delete(docId)
+      local.remove(draftKey(docId))
+    }
+    if (written.length) channel?.postMessage('saved')
+  }
+  function schedule() {
+    clearTimeout(quiet)
+    quiet = setTimeout(flush,limited || [...dirty.keys()].every(id => drafted.has(id)) ? 300 : 0)
+    latest ??= setTimeout(flush,2000)
+  }
+  // Resolves true once the given documents, or all of them, are safely stored.
+  async function flush(docs) {
+    clearTimeout(quiet)
+    clearTimeout(latest)
+    clearTimeout(retry)
+    latest = undefined
+    while (running) await running
+    const pending = () => [...dirty.keys()].some(id => !conflicts.has(id))
+    if (pending()) {
+      running = write().then(() => { failed = false },() => { failed = true })
+      await running
+      running = undefined
+      if (failed) retry = setTimeout(flush,5000)
+      else if (pending()) schedule()
+      report()
+    }
+    return Array.isArray(docs) ? docs.every(doc => !dirty.has(doc.id)) : !dirty.size
+  }
+  // `text` keeps a draft until the save is confirmed. `quietly` leaves backup reminders alone.
+  function touch(doc,{text=false,quietly=false}={}) {
+    if (quietly && !dirty.has(doc.id)) uncounted.add(doc.id)
+    if (!quietly) uncounted.delete(doc.id)
+    dirty.set(doc.id,++edits)
+    if (!limited) {
+      if (text || drafted.has(doc.id)) writeDraft(doc)
+      if (!text) drafted.delete(doc.id)
+    }
+    report()
+    schedule()
+  }
+
+  // Other tabs' finished saves. A document with unsaved changes here is never replaced.
+  function refresh() {
+    if (limited || !storeId) return
+    again = true
+    return refreshing ??= (async () => {
+      while (again) { again = false; await adoptSaved() }
+    })().finally(() => refreshing = undefined)
+  }
+  async function adoptSaved() {
+    try {
+      const {id,changes,gone,info} = await transact('readonly',async ({heads,docs,meta}) => {
+        const id = await wait(meta.get('id')), changes = []
+        const [keys,values,info] = await Promise.all([wait(heads.getAllKeys()),wait(heads.getAll()),wait(meta.get('backup'))])
+        if (id !== storeId) return {id}
+        for (const [i,key] of keys.entries()) if (values[i].rev !== known.get(key) && !dirty.has(key)) {
+          changes.push({id:key,head:values[i],doc:await wait(docs.get(key))})
+        }
+        return {id,changes,info,gone:[...known.keys()].filter(key => !keys.includes(key) && !dirty.has(key))}
+      })
+      if (id !== storeId) {
+        documents().forEach(doc => touch(doc,{quietly:true}))
+        return
+      }
+      backup = info || {}
+      for (const {id:docId,head,doc} of changes) {
+        if (dirty.has(docId) || known.get(docId)===head.rev) continue
+        try { readDoc(doc) } catch { continue }
+        const before = orders.get(docId)
+        orders.set(docId,head.order)
+        if (onRemote(docId,doc,orders)) known.set(docId,head.rev)
+        else if (before === undefined) orders.delete(docId)
+      }
+      for (const docId of gone) if (!dirty.has(docId) && onRemote(docId,null,orders)) known.delete(docId)
+    } catch { /* The next save reports storage problems. */ }
+  }
+  channel?.addEventListener('message',refresh)
+
+  // Copy the old workspace, read it back and compare before the transaction may commit.
+  async function begin(text) {
+    const old = text === null ? {docs:samples()} : JSON.parse(text)
+    if (!Array.isArray(old?.docs)) throw new Error('Unreadable workspace')
+    const pages = doc => doc.versions.map(v => [v.title,v.at,v.label,v.location,htmlOf(doc,v)])
+    const expected = old.docs.map(doc => { try { return JSON.stringify(pages(doc)) } catch { return null } })
+    old.docs.forEach((doc,i) => { if (expected[i] !== null) packHistory(doc) })
+    await transact('readwrite',async ({heads,docs,meta}) => {
+      if (await wait(meta.get('id'))) return // Another tab was first.
+      for (const [i,doc] of old.docs.entries()) {
+        heads.put({rev:crypto.randomUUID(),tab,order:old.docs.length-i},doc.id)
+        docs.put(doc,doc.id)
+      }
+      for (const [i,doc] of old.docs.entries()) {
+        const copy = await wait(docs.get(doc.id))
+        if (JSON.stringify(copy) !== JSON.stringify(doc) || (expected[i] !== null && JSON.stringify(pages(copy)) !== expected[i])) {
+          throw new Error('Copy does not match')
+        }
+      }
+      if (await wait(docs.count()) !== old.docs.length) throw new Error('Copy does not match')
+      meta.put(crypto.randomUUID(),'id')
+      meta.put(legacyMark(text),'legacy')
+      if (old.active) meta.put(old.active,'active')
+      if (text !== null) meta.put({since:Date.now()},'backup')
+    })
+  }
+  // An older copy of Folio still writes the old value. Bring in what it changed.
+  function importOlder(docs,text) {
+    const untouched = new Set(samples().map(doc => doc.versions[0].html))
+    const old = JSON.parse(text).docs.filter(doc => {
+      try { readDoc(doc) } catch { return false }
+      if (moved.seen?.[doc.id] === doc.versions[0].at) return false
+      return doc.versions.length>1 || !untouched.has(doc.versions[0].html)
+    })
+    old.forEach(packHistory)
+    return mergeDocs(docs,old)
+  }
+  // Drafts belong to the tab that wrote them until it closes and lets go of its lock.
+  async function abandonedDrafts() {
+    const found = [], tabs = new Map()
+    for (const key of local.keys()) if (key.startsWith(draftPrefix)) {
+      try {
+        const draft = JSON.parse(local.get(key)), {folder,created,rounds,timed} = draft.doc
+        const checked = readDoc({id:draft.id,folder,created,rounds,timed,versions:[draft.version]})
+        found.push({key,...draft,doc:checked})
+      } catch { /* Leave it. It may come from a newer version. */ }
+    }
+    const free = async id => {
+      const letGo = await hold('folio.tab.'+id,1000)
+      letGo?.()
+      return !!letGo
+    }
+    for (const {tab:owner} of found) if (!tabs.has(owner)) tabs.set(owner,free(owner))
+    const result = []
+    for (const draft of found) {
+      // Without locks, a very recent draft may still be in use.
+      const recent = !navigator.locks && Date.now()-draft.version.at<10000
+      if (!recent && await tabs.get(draft.tab)) result.push(draft)
+    }
+    return result
+  }
+  // Waits for an exclusive lock. Returns its release function, or null if it stays taken.
+  function hold(name,ms) {
+    if (!navigator.locks) return Promise.resolve(() => {})
+    const limit = new AbortController(), timer = setTimeout(() => limit.abort(),ms)
+    return new Promise(resolve => {
+      navigator.locks.request(name,{signal:limit.signal},() => new Promise(free => {
+        clearTimeout(timer)
+        resolve(free)
+      })).catch(() => resolve(null))
+    })
+  }
+  // Tabs that open together take turns, so unsaved text is recovered once.
+  async function load() {
+    const turn = await hold('folio.recovery',5000), done = () => turn?.()
+    try {
+      const result = await read(!!turn)
+      const settle = result.settle
+      return {...result,settle:async () => { try { await settle?.() } finally { done() } }}
+    } catch (error) { done(); throw error }
+  }
+  async function read(recover) {
+    release = await hold('folio.tab.'+tab,1000)
+    const text = local.get(legacyKey), wasMoved = !!local.get(movedKey)
+    let missing = false, fresh = false
+    try {
+      const id = await transact('readonly',({meta}) => wait(meta.get('id')))
+      if (!id) {
+        missing = wasMoved
+        fresh = text === null
+        await begin(text)
+      }
+    } catch (error) {
+      // The old value may be long out of date after a move, so it must not pass for current notes.
+      if (wasMoved) throw new NotesUnavailable('Notes unavailable',{cause:error})
+      limited = true
+      legacyText = text
+      const old = text === null ? {docs:samples()} : JSON.parse(text)
+      if (!Array.isArray(old?.docs)) throw new NotesUnavailable('Notes unavailable',{cause:error})
+      return {docs:old.docs,active:old.active,damaged:[],fresh:text===null}
+    }
+    local.set(movedKey,'1')
+    const loaded = await transact('readonly',async ({heads,docs,meta}) => {
+      const [id,active,info,legacy,keys,values] = await Promise.all([wait(meta.get('id')),wait(meta.get('active')),
+        wait(meta.get('backup')),wait(meta.get('legacy')),wait(heads.getAllKeys()),wait(heads.getAll())])
+      const rows = await Promise.all(keys.map(async (key,i) => {
+        const request = docs.get(key)
+        // One unreadable record must not end the transaction.
+        request.addEventListener('error',event => { event.preventDefault(); event.stopPropagation() })
+        return {key,head:values[i],doc:await wait(request).catch(() => null)}
+      }))
+      return {id,active,info,legacy,rows}
+    }).catch(error => { throw new NotesUnavailable('Notes unavailable',{cause:error}) })
+    storeId = loaded.id
+    backup = loaded.info || {}
+    moved = loaded.legacy
+    const docs = [], damaged = []
+    for (const {key,head,doc} of loaded.rows.sort((a,b) => b.head.order-a.head.order)) {
+      try {
+        readDoc(doc)
+        known.set(key,head.rev)
+        orders.set(key,head.order)
+        docs.push(doc)
+      } catch { damaged.push(typeof doc?.versions?.[0]?.title==='string' ? doc.versions[0].title : 'Untitled document') }
+    }
+    const added = [], changed = []
+    let recovered = 0, separate = 0, imported = 0
+    const drafts = recover ? await abandonedDrafts() : []
+    for (const {id,tab:owner,base,previous,doc:shell} of drafts) {
+      const doc = docs.find(d => d.id===id), [version] = shell.versions
+      const head = loaded.rows.find(row => row.key===id)?.head
+      if (doc && doc.versions[0].title===version.title && doc.versions[0].html===version.html) continue
+      if (doc && (head.rev===base || head.tab===owner)) {
+        // Saved text can be newer than a draft that was not cleared in time.
+        if (version.at < doc.versions[0].at) continue
+        // The same typing burst continues its version. Anything else is a new one.
+        if ((doc.versions[1]?.at ?? null) === previous) doc.versions[0] = version
+        else doc.versions.unshift({...version,label:'Recovered text'})
+        changed.push(doc)
+      } else {
+        added.push({...shell,id:head || base ? crypto.randomUUID() : id,source:id,
+          versions:[{...version,title:(version.title.trim() || 'Untitled document')+' (recovered)',label:'Recovered text'}]})
+        separate++
+      }
+      recovered++
+    }
+    if (recover && text !== null && moved && digest(text) !== moved.digest) {
+      try {
+        const older = importOlder([...docs,...added],text)
+        imported = older.length
+        added.push(...older)
+        moved = {...legacyMark(text),at:moved.at}
+      } catch { /* Not readable. The value stays where it is. */ }
+    }
+    docs.unshift(...added)
+    return {docs,active:loaded.active,damaged,fresh,missing,recovered,separate,imported,
+      // Stored only once the workspace is in place. Drafts go last.
+      async settle() {
+        for (const doc of [...added,...changed]) touch(doc)
+        if (await flush([...added,...changed])) {
+          for (const {key} of drafts) local.remove(key)
+          if (moved !== loaded.legacy) await transact('readwrite',async ({meta}) => { meta.put(moved,'legacy') }).catch(() => {})
+        }
+      }}
+  }
+
+  async function updateBackup(change) {
+    if (limited) return
+    try {
+      await transact('readwrite',async ({meta}) => {
+        const info = change(await wait(meta.get('backup')) || {})
+        meta.put(info,'backup')
+        backup = info
+      })
+      channel?.postMessage('saved')
+    } catch { /* The reminder returns. */ }
+  }
+  addEventListener('pagehide',() => { flush(); release?.() })
+  // Another tab may have recovered this one's drafts in the meantime.
+  addEventListener('pageshow',event => { if (event.persisted) location.reload() })
+  document.addEventListener('visibilitychange',() => { if (document.hidden) flush() })
+
+  return {
+    load,touch,flush,refresh,
+    get status() { return status() },
+    get limited() { return limited },
+    get conflicts() { return [...conflicts] },
+    // Unsaved text that would be lost if the page closed now.
+    get atRisk() { return failed || conflicts.size>0 || [...dirty.keys()].some(id => !drafted.has(id) && !uncounted.has(id)) },
+    get lastBackup() { return backup.at },
+    get backupDue() { return !!backup.since && Date.now()-backup.since >= 3*day && !(backup.snooze > Date.now()) },
+    // The old copy can go once a backup has been made since the move.
+    get oldCopy() {
+      if (limited || !moved || local.get(legacyKey) === null) return null
+      return backup.at > moved.at ? 'removable' : 'kept'
+    },
+    async removeOldCopy() {
+      moved = {...moved,digest:null}
+      await transact('readwrite',async ({meta}) => { meta.put(moved,'legacy') })
+      local.remove(legacyKey)
+    },
+    async backedUp() {
+      await flush()
+      await updateBackup(() => ({at:Date.now()}))
+    },
+    snooze:() => updateBackup(info => ({...info,snooze:Date.now()+day})),
+    setActive(id) {
+      if (limited) return
+      transact('readwrite',async ({meta}) => { meta.put(id,'active') }).catch(() => {})
+    },
+    // Forget documents that were never stored, or adopt the stored state of a conflicted one.
+    forget(docs) {
+      for (const {id} of docs) {
+        dirty.delete(id)
+        drafted.delete(id)
+        conflicts.delete(id)
+        local.remove(draftKey(id))
+      }
+      report()
+    },
+    async take(id) {
+      const {head,doc} = await transact('readonly',async ({heads,docs}) => ({head:await wait(heads.get(id)),doc:await wait(docs.get(id))}))
+      if (head) known.set(id,head.rev)
+      else known.delete(id)
+      this.forget([{id}])
+      return doc || null
+    },
+    // Returns 'removed', 'changed' if another tab has newer text, or 'failed'.
+    async remove(doc) {
+      await flush()
+      if (limited) return 'removed'
+      let changed = false
+      try {
+        await transact('readwrite',async ({heads,docs}) => {
+          const head = await wait(heads.get(doc.id))
+          changed = !!head && head.rev !== known.get(doc.id)
+          if (changed) return
+          heads.delete(doc.id)
+          docs.delete(doc.id)
+        })
+      } catch { return 'failed' }
+      if (changed) return 'changed'
+      known.delete(doc.id)
+      orders.delete(doc.id)
+      this.forget([doc])
+      channel?.postMessage('saved')
+      return 'removed'
+    },
+    // Without IndexedDB, another tab's save is picked up by reloading.
+    changedElsewhere() { return limited && !dirty.size && local.get(legacyKey) !== legacyText },
+  }
+}

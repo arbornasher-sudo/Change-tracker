@@ -5,49 +5,81 @@ export const bandName = band => ({patient:'Summary',dispo:'Dispo',flags:'Review 
 const tidy = text => text.replace(/\s+/g,' ').trim()
 const fold = text => tidy(text).toLowerCase()
 
-// Plain lines for comparison. Checkbox state counts as content. Formatting does not.
-function addLines(node,lines,prefix='') {
-  if (node.type.name === 'tableRow') {
-    lines.push(node.children.map(cell => tidy(cell.textBetween(0,cell.content.size,' ',' '))).join(' | '))
-  } else if (node.isTextblock) {
-    for (const raw of node.textBetween(0,node.content.size,'','\n').split('\n')) {
-      if (tidy(raw)) lines.push(prefix+tidy(raw))
-      prefix = ''
-    }
-  } else node.forEach((child,_,i) => {
-    const mark = node.type.name === 'taskItem' ? (node.attrs.checked ? '☑ ' : '☐ ') : node.type.name === 'listItem' ? '• ' : ''
-    addLines(child,lines,i ? '' : mark || prefix)
+// Words of a text block with their document positions. Leaf nodes take one character each.
+function wordsIn(node,pos,skip=0) {
+  const text = node.textBetween(0,node.content.size,'','\n')
+  return Array.from(text.slice(skip).matchAll(/\S+/g),({0:word,index}) => {
+    const from = pos+1+skip+index
+    return {text:word,from,to:from+word.length,block:pos}
   })
 }
+// Plain lines for comparison. Checkbox state counts as content. Formatting does not.
+// part.words lists the same words in the same order with their positions.
+function addLines(node,pos,part,prefix='') {
+  const {lines,words} = part
+  if (node.type.name === 'table') part.tables.push(node.children.map(row => row.childCount))
+  if (node.type.name === 'tableRow') {
+    const cells = []
+    node.forEach((cell,offset,i) => {
+      cells.push(tidy(cell.textBetween(0,cell.content.size,' ',' ')))
+      if (i) words.push({text:'|'})
+      cell.descendants((child,at) => { if (child.isTextblock) words.push(...wordsIn(child,pos+offset+2+at)) })
+    })
+    part.tableLines.add(lines.length)
+    lines.push(cells.join(' | '))
+  } else if (node.isTextblock) {
+    const start = words.length
+    let marked = ''
+    for (const [i,raw] of node.textBetween(0,node.content.size,'','\n').split('\n').entries()) {
+      if (tidy(raw)) lines.push((i ? '' : marked = prefix)+tidy(raw))
+    }
+    words.push(...wordsIn(node,pos))
+    // A bullet or checkbox has no text of its own, so it is a point before the first word.
+    if (marked) words.splice(start,0,{text:marked.trim(),from:pos+1,to:pos+1,block:pos})
+  } else node.forEach((child,offset,i) => {
+    const mark = node.type.name === 'taskItem' ? (node.attrs.checked ? '☑ ' : '☐ ') : node.type.name === 'listItem' ? '• ' : ''
+    addLines(child,pos+1+offset,part,i ? '' : mark || prefix)
+  })
+}
+const dispoLabel = /^\s*dispo(?:sition)?\b[\s:|–—-]*/i
 export const dispoText = text => tidy(text).replace(/^dispo(?:sition)?\b[\s:|–—-]*/i,'')
 
 // Split a note into rooms and sections. The first group holds text before any room.
 export function outline(doc) {
   const groups = [], seen = new Map()
   let group, part
-  function start(band) {
+  function start(band,pos) {
     const count = (seen.get(band) || 0)+1
     seen.set(band,count)
-    part = {key:band+':'+count,name:bandName(band),band,lines:[]}
+    part = {key:band+':'+count,name:bandName(band),band,pos,lines:[],words:[],tables:[],tableLines:new Set()}
     group.parts.push(part)
   }
   function open(details) {
     group = {...details,parts:[]}
     groups.push(group)
     seen.clear()
-    start(details.bed === undefined ? 'text' : 'patient')
+    start(details.bed === undefined ? 'text' : 'patient',details.pos ?? 0)
   }
+  // No position of its own. The first patient can also start at 0.
   open({label:''})
   part.name = 'Text'
   doc.forEach((node,pos) => {
     const room = headingRoom(node)
-    if (room) return open({pos,bed:room.bed,label:room.issue,heading:tidy(node.textContent)})
+    if (room) return open({pos,bed:room.bed,label:room.issue,id:node.attrs.patientId,
+      heading:tidy(node.textBetween(0,node.content.size,'','\n')),headingWords:wordsIn(node,pos)})
     const {band} = node.attrs
-    if (band) start(band)
+    if (band) start(band,pos)
     if (band === 'dispo') {
-      const text = dispoText(node.textContent)
-      if (text) part.lines.push(text)
-    } else if (!band || fold(node.textContent) !== fold(part.name)) addLines(node,part.lines)
+      const text = node.textBetween(0,node.content.size,'','\n')
+      if (dispoText(text)) {
+        part.lines.push(dispoText(text))
+        part.words.push(...wordsIn(node,pos,dispoLabel.exec(text)?.[0].length))
+      }
+    } else if (!band || fold(node.textContent) !== fold(part.name)) addLines(node,pos,part)
+  })
+  groups.forEach((g,i) => {
+    g.to = groups[i+1]?.pos ?? doc.content.size
+    g.parts.forEach((p,j) => p.to = g.parts[j+1]?.pos ?? g.to)
   })
   return groups
 }
@@ -103,6 +135,7 @@ const words = lines => lines.join(' \n ').split(' ')
 const join = items => items.join(' ').replace(/ ?\n ?/g,'\n')
 
 // Blocks of unchanged lines, or of changed text split into same, del and ins runs.
+// Lines tagged by changedBlocks() are never merged word by word.
 export function diffLines(before,after) {
   const blocks = []
   const list = runs(steps(before,after))
@@ -114,7 +147,8 @@ export function diffLines(before,after) {
       const a = words(items), b = words(next.items), parts = runs(steps(a,b))
       const kept = parts.reduce((sum,p) => sum+(p.type==='same' ? p.items.length : 0),0)
       // Interleaving two unrelated sentences is unreadable.
-      if (kept*2 >= Math.max(a.length,b.length)) blocks.push({parts:parts.map(p => ({type:p.type,text:join(p.items)}))})
+      const whole = items.some(line => /^[\u0001\u0002]/.test(line))
+      if (!whole && kept*2 >= Math.max(a.length,b.length)) blocks.push({parts:parts.map(p => ({type:p.type,text:join(p.items)}))})
       else blocks.push({parts:[{type:'del',text:items.join('\n')}]},{parts:[{type:'ins',text:next.items.join('\n')}]})
     } else blocks.push({parts:[{type,text:items.join('\n')}]})
   }
@@ -123,49 +157,62 @@ export function diffLines(before,after) {
 
 const sameBed = (a,b) => byRoom(a,b) === 0
 const sameLabel = (a,b) => fold(a.label) === fold(b.label)
-const flat = group => JSON.stringify(group.parts.map(p => p.lines))
-
+// Adding a column can shift every value after it, so a reshaped table is replaced as a whole.
+function changedBlocks(a,b) {
+  const before = a?.lines || [], after = b?.lines || []
+  if (JSON.stringify(a?.tables || []) === JSON.stringify(b?.tables || [])) return diffLines(before,after)
+  const tag = (part,side) => part ? part.lines.map((line,i) => part.tableLines.has(i) ? side+line : line) : []
+  const clean = text => text.replace(/[\u0001\u0002]/g,'')
+  return diffLines(tag(a,'\u0001'),tag(b,'\u0002')).map(block => block.lines ? block :
+    {parts:block.parts.map(p => ({...p,text:clean(p.text)}))})
+}
+// `at` is the matching section of the newer note, or undefined if it has none.
 function changedParts(before,after) {
   const keys = [...new Set([...after.parts,...before.parts].map(p => p.key))], changed = []
-  if (after.heading !== before.heading) changed.push({name:'Heading',blocks:diffLines([before.heading],[after.heading])})
+  if (after.heading !== before.heading) changed.push({name:'Heading',
+    at:{band:'heading',pos:after.pos,words:after.headingWords},blocks:diffLines([before.heading],[after.heading])})
   for (const key of keys) {
     const a = before.parts.find(p => p.key===key), b = after.parts.find(p => p.key===key)
-    const blocks = diffLines(a?.lines || [],b?.lines || [])
-    if (blocks.some(block => block.parts)) changed.push({name:(b || a).name,blocks})
+    const blocks = changedBlocks(a,b)
+    if (blocks.some(block => block.parts)) changed.push({key,at:b,name:(b || a).name,blocks})
   }
   return changed
 }
-const none = group => ({parts:[],heading:group.heading})
 
-// A room number alone never pairs two notes. Unclear pairs are listed separately with an
-// optional candidate that the reader can confirm. `confirmed` maps new index to old index.
+// A room number alone never pairs two notes. Neither does an ID whose heading was retyped.
+// Unclear pairs are listed with candidates for the reader. `confirmed` maps new index to old index.
 export function compareNotes(oldDoc,newDoc,confirmed=new Map()) {
   const before = outline(oldDoc), after = outline(newDoc), pairs = new Map([[0,0],...confirmed])
   const taken = new Set(pairs.values())
   const free = () => before.map((g,i) => i).filter(i => !taken.has(i))
   const alike = (a,b) => sameBed(a,b) && sameLabel(a,b)
-  function pair(test) {
-    after.forEach((g,i) => {
-      if (pairs.has(i)) return
-      const hits = free().filter(j => test(before[j],g))
-      const rivals = after.filter((other,k) => !pairs.has(k) && hits.some(j => test(before[j],other)))
-      if (hits.length !== 1 || rivals.length !== 1) return
-      pairs.set(i,hits[0])
-      taken.add(hits[0])
-    })
-  }
-  pair((a,b) => alike(a,b) && flat(a) === flat(b))
-  pair(alike)
-  const rows = after.map((g,i) => {
-    if (pairs.has(i)) {
-      const parts = changedParts(before[pairs.get(i)],g)
-      return {...g,parts,status:parts.length ? 'changed' : 'same'}
-    }
-    const hits = free().filter(j => sameBed(before[j],g) || sameLabel(before[j],g))
-    return {...g,status:'new',index:i,parts:changedParts(none(g),g),
-      candidates:hits.map(j => ({index:j,bed:before[j].bed,label:before[j].label}))}
+  const samePerson = (a,b) => !!a.id && a.id===b.id && sameLabel(a,b)
+  for (const test of [samePerson,alike]) after.forEach((g,i) => {
+    if (pairs.has(i) || !tidy(g.label || '')) return
+    // Count every entry, including pairs already made. Repeats are the reader's choice.
+    const hits = before.flatMap((old,j) => j && test(old,g) ? [j] : [])
+    const rivals = after.filter((other,k) => k && test(other,g))
+    if (hits.length !== 1 || rivals.length !== 1 || taken.has(hits[0])) return
+    pairs.set(i,hits[0])
+    taken.add(hits[0])
   })
-  for (const j of free()) rows.push({...before[j],pos:undefined,status:'removed',parts:changedParts(before[j],none(before[j]))})
+  const rows = after.map((g,i) => {
+    const row = {...g,sections:g.parts,index:i}
+    if (pairs.has(i)) {
+      const old = before[pairs.get(i)], parts = changedParts(old,g)
+      const moved = i && !sameBed(old,g) ? old.bed : undefined
+      return {...row,parts,moved,status:parts.length ? 'changed' : 'same'}
+    }
+    const candidates = free().filter(j => sameBed(before[j],g) || (g.label && sameLabel(before[j],g)) ||
+      (g.id && before[j].id===g.id)).map(j => {
+      const old = before[j], repeats = before.filter(o => o.bed!==undefined && alike(o,old))
+      return {index:j,bed:old.bed,label:old.label,sameBed:sameBed(old,g),sameLabel:sameLabel(old,g),
+        entry:repeats.length>1 ? repeats.indexOf(old)+1 : 0}
+    })
+    return {...row,parts:[],status:'unmatched',candidates}
+  })
+  const possible = new Set(rows.flatMap(r => (r.candidates || []).map(c => c.index)))
+  for (const j of free()) rows.push({...before[j],status:'missing',possible:possible.has(j)})
   return rows
 }
 

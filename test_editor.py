@@ -864,8 +864,8 @@ def carried(browser,width):
     page.screenshot(path=artifacts / f'folio-carried-{width}.png')
     # Comparing right after the copy finds nothing, since only review status differs.
     option('Show what changed')
-    expect(dialog.locator('.changeSummary')).to_have_text('No text changes.')
-    button('Close').click()
+    expect(page.locator('#compareSummary')).to_have_text('No text changes')
+    button('Done').click()
     # An edit clears its own section and its neighbours stay. Undo restores the text and the status.
     resp = body.locator('p').filter(has_text='Comfortable on room air')
     resp.click()
@@ -1045,20 +1045,47 @@ def rounding(browser,width):
 def changes(browser,width):
     errors = []
     page = start(browser,width,errors)
-    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    body, view = page.locator('#editor .tiptap'), page.locator('#compared')
+    summary, pick = page.locator('#compareSummary'), page.locator('#comparePick')
     def button(name,on=page):
         return on.get_by_role('button',name=name,exact=True)
     def show():
         button('Document options').click()
         button('Show what changed').click()
-    def group(text):
-        return dialog.locator('.changeGroup').filter(has=page.locator('h3',has_text=text))
+    def stored():
+        return page.evaluate("localStorage['folio.workspace.1']")
+    def visible(locator):
+        return locator.evaluate_all('els => els.filter(e => e.getClientRects().length).map(e => e.textContent)')
+    def load(old,new,same_day=False):
+        """Give the open rounds document one earlier and one current version."""
+        data = page.evaluate("""([old,now,gap]) => {
+            const w = JSON.parse(localStorage['folio.workspace.1']), d = w.docs.find(d => d.rounds), at = Date.now()
+            d.roomsScanned = true
+            d.pool = []
+            d.versions = [{title:'Fictional rounds',html:now,at},{title:'Fictional rounds',html:old,at:at-gap}]
+            w.active = d.id
+            return JSON.stringify(w) }""",[old,new,1 if same_day else 86400000])
+        page.goto('about:blank')
+        page.goto(url)
+        page.evaluate("v => localStorage.setItem('folio.workspace.1',v)",data)
+        page.reload()
+    def patient(bed,name,text,ref=''):
+        ref = f' data-patient-id="{ref}"' if ref else ''
+        return (f'<h1 data-band="patient"{ref}>Bed {bed} <strong>{name}</strong></h1><p>Summary here.</p>'
+                f'<h2 data-band="1">Neuro</h2>{text}<h2 data-band="3">Resp</h2><p>Room air.</p>')
+    note = '<p>Exam stable. Drug A 12 mg nightly. Follow up scan.</p>'
+
+    # With no earlier rounds, the reader chooses. Nothing is claimed about the patients.
     show()
-    expect(dialog.locator('.changePick option')).to_have_count(1)
-    button('Close').click()
+    expect(summary).to_have_text('Choose a note to compare with')
+    expect(view.locator('.compareNote')).to_have_count(0)
+    page.keyboard.press('Escape')
+    expect(page.locator('#compareBar')).to_be_hidden()
+    expect(body).to_be_visible()
+
+    # Copying: the default is yesterday's document. Markup in the text stays text.
     button('Document options').click()
     button('Copy rounds for today').click()
-    # Replace a word, delete a line, and add one that looks like markup.
     def edit(old,new):
         body.locator('p').filter(has_text=old).evaluate("""(p,old) => {
             const walk = document.createTreeWalker(p,NodeFilter.SHOW_TEXT)
@@ -1069,46 +1096,144 @@ def changes(browser,width):
             getSelection().removeAllRanges(); getSelection().addRange(range)
             document.dispatchEvent(new Event('selectionchange'))
         }""",old)
-        if new: page.keyboard.type(new)
+        if new: page.keyboard.insert_text(new)
         else: page.keyboard.press('Delete')
     edit('room air','two litres')
     edit('Afebrile overnight.','')
     edit('No interval change.','<img src=x onerror=window.bad=1>')
+    kept = stored()
     show()
-    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 2 unchanged')
-    resp = group('Bed 04')
-    expect(resp.locator('del').first).to_have_text('room air.')
-    expect(resp.locator('ins').first).to_have_text('two litres.')
-    expect(resp.locator('del').filter(has_text='Afebrile overnight.')).to_have_count(1)
-    expect(resp.locator('ins').filter(has_text='<img')).to_have_count(1)
+    expect(pick.locator('option:checked')).to_contain_text('Neuro ICU Rounds')
+    expect(summary).to_have_text('3 changes · 1 of 3 patients')
+    expect(view.locator('del').filter(has_text='room air.')).to_have_count(1)
+    # Time marks can split one addition into adjacent pieces.
+    assert 'two litres.' in ''.join(visible(view.locator('ins')))
+    expect(view.locator('del').filter(has_text='Afebrile overnight.')).to_have_count(1)
+    expect(view.locator('ins').filter(has_text='<img')).to_have_count(1)
     assert page.evaluate('window.bad') is None
+    expect(view.locator('.compareNote')).to_have_text(['3 changes','No text changes','No text changes'])
     page.screenshot(path=artifacts / f'folio-changes-{width}.png')
-    # Choosing the original document gives the same answer.
-    dialog.locator('select').select_option(label=dialog.locator('option').filter(has_text='Neuro ICU Rounds').inner_text())
-    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 2 unchanged')
-    button('Go to note').click()
-    expect(dialog).to_be_hidden()
-    # A different name in the same bed is never treated as the same patient unasked.
-    body.locator('h1 strong').nth(2).evaluate("""n => {
-        const range = document.createRange(); range.selectNodeContents(n)
-        n.closest('.tiptap').focus(); getSelection().removeAllRanges(); getSelection().addRange(range)
-        document.dispatchEvent(new Event('selectionchange'))
-    }""")
-    page.keyboard.type('Another person')
+    assert page.evaluate('document.body.scrollWidth <= innerWidth')
+    # Changes only hides unchanged sections and keeps every patient heading.
+    button('Changes only').click()
+    assert visible(view.locator('h2[data-band]'))==['Resp','Heme','ID/Infect']
+    assert len(visible(view.locator('h1')))==3
+    page.screenshot(path=artifacts / f'folio-changes-only-{width}.png')
+    for _ in range(4): button('Next change').click()
+    button('Previous change').click()
+    # The view is read-only, and leaves nothing behind in storage, print or a download.
+    view.locator('p').filter(has_text='two litres').click()
+    page.keyboard.type('Typed over the comparison')
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    expect(view).to_be_hidden()
+    expect(page.locator('#compareBar')).to_be_hidden()
+    expect(body.locator('p').filter(has_text='Sinus rhythm')).to_be_visible()
+    page.emulate_media(media='screen')
+    button('Document options').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    out = info.value.path().read_text().split('<body>')[1]
+    assert 'two litres' in out and 'Sinus rhythm' in out
+    for private in ('Afebrile overnight','<ins','<del','compareNote','data-change','class="unchanged','id="compared'):
+        assert private not in out,private
+    button('Done').click()
+    expect(body).to_be_visible()
+    expect(view).to_be_empty()
+    assert stored()==kept
+    body.locator('p').filter(has_text='two litres').click()
+    page.keyboard.press('End')
+    page.keyboard.type(' Editable again')
+    expect(body).to_contain_text('Editable again')
+
+    # One running note: numbers change as whole words, across every kind of match.
+    old = (patient('04','Alpha',note+'<p>Old line.</p>')+patient('05','Moved',note,'fictional-id')+
+        patient('06','Before',note)+patient('07','Gone','<p>Only in the earlier note.</p>')+
+        patient('08','Twin',note)+patient('08','Twin','<p>Second entry.</p>')+patient('10','Retyped',note,'other-id'))
+    now = (patient('04','Alpha',note.replace('12 mg','120 mg'))+patient('06','After',note.replace('12 mg','14 mg'))+
+        patient('08','Twin',note)+patient('08','Twin','<p>Second entry.</p>')+patient('09','Fresh',note)+
+        patient('10','Someone else',note,'other-id')+patient('12','Moved',note,'fictional-id'))
+    load(old,now)
+    kept = stored()
     show()
-    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 1 new · 1 removed · 1 unchanged')
-    dialog.get_by_role('button',name='Same patient as bed 09').click()
-    expect(dialog.locator('.changeSummary')).to_have_text('2 changed · 1 unchanged')
-    expect(group('Bed 09').locator('h4')).to_have_text(['Heading'])
-    button('Close').click()
-    # From History, the comparison starts at the version on screen.
+    expect(summary).to_have_text('2 changes · 2 of 7 patients · 4 to match · 1 not in earlier note · 1 not in this note')
+    first = view.locator('.tiptap > p').filter(has_text='Drug A').first
+    expect(first.locator('del').first).to_have_text('12')
+    expect(first.locator('ins')).to_have_text('120')
+    expect(view.locator('del').filter(has_text='Old line.')).to_have_count(1)
+    expect(view.locator('h1').filter(has_text='Moved').locator('.compareNote')).to_have_text('Moved from Bed 05 · 1 change')
+    expect(view.locator('h1').filter(has_text='Fresh').locator('.compareNote')).to_have_text('Not in earlier note')
+    # Uncertain patients carry no marks until the reader pairs them.
+    expect(view.locator('h1').filter(has_text='Twin').first.locator('.compareNote button')).to_have_count(2)
+    expect(view.locator('h1').filter(has_text='Someone else')).to_contain_text('Earlier note says “Retyped”')
+    expect(view.locator('ins').filter(has_text='14')).to_have_count(0)
+    missing = view.locator('.missingNotes details')
+    expect(missing).to_have_count(5)
+    missing.filter(has_text='Gone').locator('summary').click()
+    expect(missing.filter(has_text='Gone')).to_contain_text('Only in the earlier note.')
+    page.screenshot(path=artifacts / f'folio-changes-match-{width}.png')
+    button('Compare anyway with earlier Bed 06 · Before').click()
+    expect(view.locator('ins').filter(has_text='14')).to_have_count(1)
+    expect(summary).to_contain_text('3 to match')
+    button('Compare anyway with earlier Bed 08 · Twin, entry 1').first.click()
+    expect(summary).to_contain_text('2 to match')
+    # Reopening starts again. Choices are never saved.
+    button('Done').click()
+    assert stored()==kept
+    show()
+    expect(summary).to_contain_text('4 to match')
+    button('Done').click()
+
+    # Removed sections, checkboxes and reshaped tables. A shifted column is not merged by word.
+    task = '<ul data-type="taskList"><li data-type="taskItem" data-checked="%s"><div><p>Fictional task</p></div></li></ul>'
+    def table(*rows):
+        return '<table><tbody>'+''.join('<tr>'+''.join(f'<td><p>{c}</p></td>' for c in row)+'</tr>' for row in rows)+'</tbody></table>'
+    load(patient('04','Alpha',task % 'false'+'<p>Between.</p>'+table(['one','two'],['three','four']))+'<h2 data-band="5">GI</h2><p>Section gone.</p>',
+        patient('04','Alpha',task % 'true'+'<p>Between.</p>'+table(['one','new','two'],['three','new','four'])))
+    show()
+    expect(summary).to_have_text('3 changes · 1 of 1 patient')
+    expect(view.locator('.removedSection')).to_contain_text('GI · Not in this note')
+    expect(view.locator('del').filter(has_text='Unchecked')).to_have_count(1)
+    expect(view.locator('del').filter(has_text='one | two')).to_contain_text('three | four')
+    assert visible(view.locator('td ins'))==['one','new','two','three','new','four']
+    button('Done').click()
+    # Formatting alone is not a change. A failure never reads as an unchanged note.
+    load(patient('04','Alpha',note),patient('04','Alpha',note.replace('stable','<strong>stable</strong>')))
+    show()
+    expect(summary).to_have_text('No text changes')
+    button('Done').click()
+    load(patient('04','Alpha',note),patient('04','Alpha',note.replace('12 mg','120 mg')))
+    page.evaluate("() => { window.Uint16Array = function() { throw new Error('Fictional failure') } }")
+    show()
+    expect(summary).to_have_text('Couldn’t compare these notes')
+    expect(view.locator('.compareNote')).to_have_count(0)
+    button('Done').click()
+    page.reload()
+
+    # From History, the version on screen is the newer side, and History returns afterwards.
     button('History').click()
     page.locator('.version').last.click()
     button('Show what changed').click()
-    expect(dialog.locator('.changeSummary')).to_contain_text('1 changed')
-    button('Close').click()
+    # It has no older version of its own, so only other documents are offered.
+    expect(pick.locator('optgroup')).to_have_count(1)
+    expect(pick.locator('option:checked')).to_contain_text('Neuro ICU Rounds')
+    button('Done').click()
+    expect(page.locator('.version').last).to_have_attribute('aria-pressed','true')
     button('Close history').click()
-    # Plain documents compare without patient groups, checkboxes included.
+
+    # A freshly pasted list starts against the previous rounds, not its own blank first version.
+    new_rounds(page,'Bed 04 Alpha\nNeuro: Exam better\nBed 11 Arrival\nNeuro: New here')
+    show()
+    expect(pick.locator('option:checked')).to_contain_text('Fictional rounds')
+    expect(view.locator('h1').filter(has_text='Alpha').locator('.compareNote')).to_contain_text('change')
+    expect(view.locator('h1').filter(has_text='Arrival').locator('.compareNote')).to_have_text('Not in earlier note')
+    # Opening another document leaves the comparison.
+    if width<1000: button('Open sidebar').click()
+    page.locator('nav button').filter(has_text='Family Updates').click()
+    expect(page.locator('#compareBar')).to_be_hidden()
+    expect(body).to_contain_text('Discussion notes')
+
+    # Plain documents compare without patients, checkboxes included.
     if width<1000: button('Open sidebar').click()
     button('New document').click()
     button('Blank document').click()
@@ -1118,9 +1243,10 @@ def changes(browser,width):
     page.keyboard.press('Control+s')
     body.locator('input[type=checkbox]').check()
     show()
-    dialog.locator('select').select_option(index=0)
-    expect(dialog.locator('del')).to_have_text('☐')
-    expect(dialog.locator('ins')).to_have_text('☑')
+    pick.select_option(index=0)
+    expect(summary).to_have_text('1 change')
+    expect(view.locator('del')).to_have_text('Unchecked')
+    expect(view.locator('ins')).to_have_text('Checked')
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'changes passed',flush=True)

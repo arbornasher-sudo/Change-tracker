@@ -1,0 +1,82 @@
+# Folio contributor guide for AI tools and developers
+
+Folio is a browser-only editor for personal writing and Neuro ICU rounds. Work from the extracted folder containing `package.json`. Read [README.md](README.md) for the user workflow and a fictional paste example. The application must remain usable offline from a local HTML file.
+
+## First run
+
+Open `index.html` directly for a baseline. Use a fresh test browser profile. Opening a copy at a different path can produce a separate workspace.
+
+For development, use Node.js with npm, Python 3.10+ and Python Playwright. The export was built with Node 24, npm 11 and Python 3.13. Run these commands from the project root in a macOS or Linux shell. Dependency installation may require network access.
+
+```sh
+npm ci
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements-dev.txt
+python3 -m playwright install chromium webkit
+npm test
+```
+
+On a minimal Linux runner, Playwright may also need system libraries. Use a runner with those libraries installed or provision them through its approved setup. On Windows, use the virtual environment's Python executable with `npm run build`, then `python test_editor.py` and `python export.py` if `python3` is unavailable.
+
+| Task | Command | Result |
+| --- | --- | --- |
+| Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
+| Run the complete suite | `npm test` | Rebuilds and runs five scenarios in each of Chromium and WebKit |
+| Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
+| Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
+
+The export command verifies the ZIP entries. Run tests separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`.
+
+## Find the owning code
+
+| File | Start here for |
+| --- | --- |
+| `page.html` | App shell, accessible labels, sidebar, dialogs and form templates |
+| `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
+| `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
+| `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
+| `workspace.js` | Compact version history, backup validation and merging |
+| `samples.js` | Fictional starter content, section order, blank patient template, initial document shape |
+| `timed-edits.js` | Insertion timestamps, style cutoff, hover and tap hints |
+| `annotations.js` | Comment and room-link marks, range collection, room badges and clipboard filtering |
+| `build.js` | esbuild entry point and CSS/JS injection into the shell |
+| `test_editor.py` | Browser regressions, synthetic clipboard input, storage migration fixture and screenshots |
+| `.superdesign/design-system.md` | Visual direction. Use the current CSS for exact values. |
+
+Edit the source files. A rebuild overwrites any direct changes to `index.html`. Keep runtime dependencies bundled, use Lucide icons already installed and preserve the content security policy in `page.html`. Keep `package.json` and `package-lock.json` in sync.
+
+## Data and editing invariants
+
+**Persistence and recovery.** `editor.js` reads the localStorage key `folio.workspace.1`. The workspace has an active document ID and a `docs` array. A document has `id`, `folder`, `created`, `rounds` and newest-first `versions`. It can also carry `timed`, `roomsScanned` and `trashed`. Each version has `title` and a millisecond `at`, with optional `location` and `label`. The current version (`versions[0]`) always holds full serialized editor `html`. `packHistory()` replaces the `html` of older versions with `parts`, indexes into the document's `pool` of unique blocks. Read any version through `htmlOf(doc, version)`. Pool entries are append-only, since every older version depends on their positions. The active timed style lives on the document. Comments and room links live in version HTML.
+
+- `showPage()` creates the editor for a version. Keep historical previews read-only. `record()` groups typing bursts. `restore()` adds a version and preserves subsequent edits in History.
+- `persist()` detects changes from another tab and warns on unavailable storage or failed saves. Preserve that behavior. Never clear storage as a migration strategy. Exercise upgrades on synthetic old workspaces, retaining the original version.
+- `readBackup()` treats a backup file as untrusted and copies known fields only. Add any new document field there. `mergeDocs()` must never replace a local document. The `focus` handler reloads only when the tab has nothing unsaved.
+- Use ProseMirror transactions for content changes. Preserve selection across toolbar and dialog actions, keep a user action undoable in one step and check redo. Document positions are transient. Recalculate them after sorting or replacing text.
+
+**Patient boundaries.** `pasteRounds()` calls `parseRounds()`. A recognized list appends outside the current note unless replacing the whole editor. Section-only pastes can insert at the caret in rounds. Unrecognized content falls through to normal editing. `recognizeSavedRooms()` handles the one-time upgrade guarded by `roomsScanned`.
+
+- Four-digit rooms and H22/G20 codes followed by a surname are important inputs. Cover tabs, single spaces, split lines, lists, tables, measurements and ordinary prose. Never infer that a repeated room number identifies the same person.
+- The patient heading is an H1 with `data-band="patient"`. Numeric H2 bands map to the ordered `sections` array. Dispo and review flags use special bands. Keep prior band meanings stable when extending this list.
+- `patients()` calculates each physical range before sorting for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
+
+**Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
+
+- `assignRoom()` links by a stable heading ID. Room labels can change. Removed destinations must offer reassignment. Restrict moves that would split a comment or swallow headings and tables.
+- `commitReview()` separates undo steps. Comment text is stored in mark attributes. Keep annotations through formatting and local reload. Preserve `withoutAnnotations()` on copy and paste. Keep private comments out of print and downloaded HTML. Inspect the actual HTML for attributes as well as the visible output.
+- Treat pasted text as untrusted input. Use schema parsing, DOM text nodes and escaped template values. Keep client data local. Use fictional examples for tests, screenshots and verbose diagnostics. Avoid logging note text, patient labels, comments or the storage payload.
+
+## Verify before handing off
+
+| Scenario in `test_editor.py` | Coverage to retain |
+| --- | --- |
+| `review` | Assign, relink, move, comment lifecycle, room changes, filtering, undo, reload and export boundaries |
+| `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
+| `timed_edits` | Time cutoffs, styling, timestamps, undo, history, hover and touch hints |
+| `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups and two-tab refresh |
+| `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
+
+Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.
+
+Rebuild, run the suite, export, then open the exported file in a clean profile. Deliver the updated source ZIP and standalone HTML with a short summary of changes, test results and any limits. Keep browser profiles, original clinical documents, personal configuration, generated test outputs and installed packages outside the handoff.

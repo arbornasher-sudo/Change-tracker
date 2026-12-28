@@ -1,0 +1,829 @@
+"""Run with python3 test_editor.py and Playwright browsers installed.
+
+Add chromium or webkit to run one browser, for example to run both at the same time.
+"""
+import json
+import sys
+from pathlib import Path
+from tempfile import mkdtemp
+from playwright.sync_api import sync_playwright, expect
+
+url = Path(__file__).resolve().with_name('index.html').as_uri()
+artifacts = Path(mkdtemp(prefix='folio-tests-'))
+
+def exercise(browser, width):
+    page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.set_default_timeout(3000)
+    page.goto(url)
+    def button(name):
+        return page.get_by_role('button', name=name, exact=True)
+    body = page.locator('.tiptap')
+    if width==1440:
+        page.emulate_media(media='print')
+        expect(page.locator('html')).to_have_css('background-color','rgb(255, 255, 255)')
+        page.emulate_media(media='null')
+        page.pdf(path=artifacts / 'folio-test.pdf',prefer_css_page_size=True,print_background=True)
+    page.screenshot(path=artifacts / f'folio-{width}.png')
+    expect(body.locator('h1')).to_have_count(3)
+    expect(body.locator('h2[data-band]')).to_have_count(33)
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    expect(page.get_by_label('Document title')).to_have_value('Rounds · '+page.locator('#date').inner_text())
+    item = body.locator('p').filter(has_text='No acute events').first
+    item.evaluate('''p => {
+        const range = document.createRange()
+        range.setStart(p.firstChild,0)
+        range.setEnd(p.firstChild,15)
+        p.closest('.tiptap').focus()
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+    }''')
+    button('Bold').click()
+    button('Italic').click()
+    button('Text color').click()
+    button('Red').click()
+    selected = item.locator('span').first
+    expect(selected).to_have_text('No acute events')
+    expect(selected).to_have_css('color','rgb(192, 0, 0)')
+    selected = item.locator('em').first
+    expect(selected).to_have_text('No acute events')
+    expect(selected).to_have_css('font-style','italic')
+    expect(item.locator('strong').first).to_have_css('font-weight','700')
+    button('History').click()
+    expect(page.locator('.version').first).to_contain_text('Bed 04 · Interval history')
+    page.screenshot(path=artifacts / f'folio-history-{width}.png')
+    button('Close history').click()
+    button('Patient list (3)').click()
+    expect(page.locator('dialog tr')).to_have_count(4)
+    page.locator('dialog').get_by_role('button', name='Add patient').click()
+    page.get_by_label('Bed', exact=True).fill('12')
+    page.get_by_label('Primary issue',exact=True).fill('Test case')
+    page.locator('dialog form button').click()
+    expect(body.locator('h1')).to_have_count(4)
+    expect(button('Patient list (4)')).to_be_visible()
+    assert page.evaluate('document.body.scrollWidth <= innerWidth')
+    if width<1000:
+        button('Open sidebar').click()
+    button('Neuro ICU Rounds').click()
+    expect(button('Patient list (3)')).to_be_visible()
+    expect(body.locator('p').filter(has_text='No acute events').first.locator('span').first).to_have_text('Morning imaging completed.')
+    if width<1000:
+        button('Open sidebar').click()
+    button('New document').click()
+    button('Blank document').click()
+    page.get_by_label('Document title', exact=True).fill('Revision test')
+    body.click()
+    button('Bold').click()
+    button('Italic').click()
+    button('Text color').click()
+    button('Blue').click()
+    page.keyboard.type('First edit')
+    expect(body.locator('strong')).to_have_text('First edit')
+    expect(body.locator('em')).to_have_text('First edit')
+    expect(body.locator('span[style]')).to_have_text('First edit')
+    page.keyboard.press('Control+s')
+    page.keyboard.type(' and another')
+    page.reload()
+    expect(body).to_have_text('First edit and another')
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    expect(body).to_have_text('First edit')
+    expect(body).to_have_attribute('contenteditable','false')
+    button('Restore version').click()
+    expect(body).to_have_text('First edit')
+    expect(body).to_have_attribute('contenteditable','true')
+    if width<1000:
+        button('Open sidebar').click()
+    button('New document').click()
+    button('New rounds').click()
+    page.get_by_label('Bed',exact=True).fill('A-01')
+    page.get_by_label('Primary issue',exact=True).fill('A & B')
+    page.locator('dialog form button').click()
+    expect(body.locator('h1')).to_have_text('Bed A-01 A & B')
+    expect(body.locator('h1 time')).to_have_count(2)
+    expect(body.locator('h2 time')).to_have_count(0)
+    expect(body.locator('h2[data-band]')).to_have_count(11)
+    expect(body.locator(':scope > *').first).to_have_text('Bed A-01 A & B')
+    button('Patient list (1)').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Remove bed A-01').click()
+    expect(button('Patient list (0)')).to_be_visible()
+    button('Undo').click()
+    expect(button('Patient list (1)')).to_be_visible()
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    html = capture.value.path().read_text()
+    assert 'A &amp; B' in html and 'Revision test' not in html and '<script' not in html
+    button('Document options').click()
+    button('Move to Trash').click()
+    if width<1000:
+        button('Open sidebar').click()
+    button('Trash').click()
+    button('Restore').click()
+    expect(button('Patient list (1)')).to_be_visible()
+    assert not errors, errors
+    print(browser.browser_type.name, width, 'passed',flush=True)
+
+def timed_edits(browser, width):
+    page = browser.new_page(viewport={'width':width,'height':940}, has_touch=width<1000)
+    errors = []
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.set_default_timeout(3000)
+    def button(name):
+        return page.get_by_role('button',name=name,exact=True)
+    def clock(minute):
+        page.clock.set_fixed_time(f'2026-12-28T15:{minute}:15Z')
+    clock(10)
+    page.goto(url)
+    body = page.locator('.tiptap')
+    expect(body.locator('time')).to_have_count(0)
+    if width<1000:
+        button('Open sidebar').click()
+    button('New document').click()
+    button('Blank document').click()
+    body.click()
+    page.keyboard.type('Before')
+    first = body.locator('time').first
+    expect(first).to_have_text('Before')
+    expect(first).to_have_attribute('datetime','2026-12-28T15:10:15.000Z')
+    clock(11)
+    button('Timed edits').click()
+    button('Italic edits').click()
+    page.screenshot(path=artifacts / f'timed-dialog-{width}.png')
+    button('Apply style').click()
+    page.keyboard.type(' After')
+    expect(first).to_have_text('Before')
+    expect(first).to_have_css('font-weight','400')
+    second = body.locator('time').nth(1)
+    expect(second).to_have_text('After')
+    expect(second).to_have_css('color','rgb(36, 90, 187)')
+    expect(second).to_have_css('font-style','italic')
+    expect(second).to_have_css('font-weight','700')
+    expect(second).to_have_attribute('datetime','2026-12-28T15:11:15.000Z')
+    page.keyboard.press('Control+s')
+    clock(12)
+    page.keyboard.press('Enter')
+    page.evaluate('''() => {
+        const data = new DataTransfer()
+        data.setData('text/html','<p><time datetime="1999-01-01T00:00Z">Pasted</time> note</p>')
+        document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste',
+            {bubbles:true,cancelable:true,clipboardData:data}))
+    }''')
+    pasted = body.locator('time').last
+    expect(pasted).to_have_text('Pasted note')
+    expect(pasted).to_have_attribute('datetime','2026-12-28T15:12:15.000Z')
+    expect(pasted).to_have_css('font-style','italic')
+    clock(13)
+    button('Undo').click()
+    expect(body).not_to_contain_text('Pasted')
+    button('Redo').click()
+    expect(pasted).to_have_attribute('datetime','2026-12-28T15:12:15.000Z')
+    page.reload()
+    expect(button('Timed edits')).to_have_attribute('aria-pressed','true')
+    if width<1000:
+        second.tap()
+    else:
+        second.hover()
+    hint = page.locator('#addedHint')
+    expect(hint).to_be_visible()
+    expected = second.evaluate("el => 'Added '+new Date(el.dateTime).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'})")
+    expect(hint).to_have_text(expected)
+    page.screenshot(path=artifacts / f'timed-hover-{width}.png')
+    button('Timed edits').click()
+    page.locator('#since').fill(page.evaluate('''() => {
+        const d = new Date('2026-12-28T15:12:00Z')
+        return new Date(+d - d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+    }'''))
+    button('Bold edits').click()
+    button('Italic edits').click()
+    page.locator('#editInk').fill('#c00000')
+    button('Apply style').click()
+    expect(second).to_have_css('color','rgb(36, 90, 187)')
+    expect(pasted).to_have_css('color','rgb(192, 0, 0)')
+    expect(pasted).to_have_css('font-weight','400')
+    expect(pasted).to_have_css('font-style','normal')
+    expect(pasted).to_have_attribute('datetime','2026-12-28T15:12:15.000Z')
+    first.click()
+    page.keyboard.type('XYZ')
+    inserted = body.locator('time').filter(has_text='XYZ')
+    expect(inserted).to_have_text('XYZ')
+    expect(inserted).to_have_css('color','rgb(192, 0, 0)')
+    expect(inserted).to_have_attribute('datetime','2026-12-28T15:13:15.000Z')
+    expect(first).to_have_attribute('datetime','2026-12-28T15:10:15.000Z')
+    button('Timed edits').click()
+    button('Stop styling').click()
+    clock(14)
+    page.keyboard.type('plain')
+    expect(body.locator('time').filter(has_text='plain')).to_have_css('color','rgb(32, 40, 35)')
+    button('History').click()
+    page.locator('.version').filter(has_text='Saved version').first.click()
+    expect(body).to_have_text('Before After')
+    expect(second).to_have_attribute('datetime','2026-12-28T15:11:15.000Z')
+    button('Restore version').click()
+    expect(second).to_have_attribute('datetime','2026-12-28T15:11:15.000Z')
+    button('Timed edits').click()
+    button('Choose time').click()
+    page.locator('#since').fill(page.evaluate('''() => {
+        const d = new Date('2026-12-28T15:16:00Z')
+        return new Date(+d - d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+    }'''))
+    button('Apply style').click()
+    first.click()
+    page.keyboard.press('Home')
+    page.keyboard.press('Enter')
+    page.keyboard.press('ArrowUp')
+    page.keyboard.type('Waiting')
+    expect(body.locator('time').filter(has_text='Waiting')).to_have_css('font-weight','400')
+    clock(16)
+    page.keyboard.type('Started')
+    expect(body.locator('time').filter(has_text='Started')).to_have_text('Started')
+    expect(body.locator('time').filter(has_text='Started')).to_have_css('font-weight','700')
+    expect(body.locator('time').filter(has_text='Started')).to_have_attribute('datetime','2026-12-28T15:16:15.000Z')
+    assert not errors, errors
+    print(browser.browser_type.name, 'timed edits passed',flush=True)
+
+def rounds_paste(browser, width):
+    page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
+    page.set_default_timeout(3000)
+    errors = []
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(url)
+    body = page.locator('.tiptap')
+    def button(name):
+        return page.get_by_role('button', name=name, exact=True)
+    def new_doc(kind):
+        if width < 1000: button('Open sidebar').click()
+        button('New document').click()
+        button(kind).click()
+    def paste(text='',html=''):
+        page.evaluate("""([text,html]) => {
+            const data = new DataTransfer()
+            if(text) data.setData('text/plain',text)
+            if(html) data.setData('text/html',html)
+            document.activeElement.dispatchEvent(new ClipboardEvent('paste',
+                {bubbles:true,cancelable:true,clipboardData:data}))
+        }""",[text,html])
+    new_doc('New rounds')
+    paste('BED\tPATIENT / PRIMARY ISSUE\r\nX99-1\tCase A (Observation)\r\nX99-12\tCase B')
+    expect(button('Patient list (2)')).to_be_visible()
+    expect(body.locator('h1')).to_have_text(['Bed X99-1 Case A (Observation)','Bed X99-12 Case B'])
+    expect(body.locator('h2[data-band]')).to_have_count(22)
+    button('Undo').click()
+    expect(button('Patient list (0)')).to_be_visible()
+    button('Redo').click()
+    expect(button('Patient list (2)')).to_be_visible()
+    body.click()
+    page.keyboard.press('ControlOrMeta+a')
+    paste('''NEURO ICU ROUNDS
+BED
+PATIENT / PRIMARY ISSUE
+X99-1
+Case A (Observation)
+X99-12
+Case B (Second issue)
+Page 2 of 3
+BED X99-1  Case A (Observation)
+Example summary.
+INTERVAL HISTORY: First update
+ NEURO
+# Example
+- Keep this text
+CARDIO/VASC: Example B
+RESP: Example C
+RENAL/GU: Example D
+GI: Example E
+ENDO: Example F
+HEME: Example G
+ID/INFECT: Example H
+L/D/A: Example I
+DISPO: Example J
+REVIEW FLAGS
+*** verify
+Page 3 of 3
+BED X99-12  Case B (Second
+issue)
+Second summary.
+Interval History
+Another update
+Neuro: Second exam''')
+    expect(button('Patient list (2)')).to_be_visible()
+    expect(body.locator('h2[data-band]')).to_have_count(13)
+    expect(body.locator('h2[data-band="9"] + p')).to_have_text('Example I')
+    expect(body.locator('p[data-band="dispo"]')).to_contain_text('Example J')
+    expect(body.locator('h2[data-band="1"] + p')).to_have_text(['# Example','Second exam'])
+    expect(body.locator('h2[data-band="flags"] + p')).to_have_text('*** verify')
+    expect(body).to_contain_text('- Keep this text')
+    expect(body).not_to_contain_text('Page 2 of')
+    page.reload()
+    button('Patient list (2)').click()
+    expect(page.locator('dialog tr')).to_have_count(3)
+    button('Case B (Second issue)').click()
+    page.screenshot(path=artifacts / f'folio-jump-{width}.png')
+    expect(body.locator('h1').last).to_be_in_viewport()
+    button('Timed edits').click()
+    button('Apply style').click()
+    paste(html='''<table><tr><td><b>BED A-03</b> &nbsp; Case &amp; C</td></tr></table>
+    <p>Summary</p><p><strong>Interval history:</strong> No change</p>
+    <p>NEURO<br>Test &lt; 5</p><p>CV: Text</p><p>Dispo: Later</p>''')
+    expect(button('Patient list (3)')).to_be_visible()
+    expect(body.locator('h1').first).to_have_text('Bed A-03 Case & C')
+    expect(body.locator('h2[data-band="1"] + p')).to_have_text(['Test < 5','# Example','Second exam'])
+    expect(body.locator('h2[data-band="2"] + p time').first).to_have_css('color','rgb(36, 90, 187)')
+    new_doc('Blank document')
+    body.click()
+    paste('1. First idea\n2. Second idea\nBed linens and towels')
+    expect(body.locator('h1')).to_have_count(0)
+    expect(body).to_contain_text('Second idea')
+    page.keyboard.press('ControlOrMeta+a')
+    paste(html='<table><tr><th>Bed</th><th>Patient / Primary Issue</th></tr><tr><td>01</td><td>A &amp; B</td></tr><tr><td>02</td><td>Example</td></tr></table>')
+    expect(button('Patient list (2)')).to_be_visible()
+    expect(body.locator('h1')).to_have_text(['Bed 01 A & B','Bed 02 Example'])
+    button('Undo').click()
+    expect(page.locator('#tag')).not_to_be_visible()
+    expect(body).to_contain_text('Second idea')
+    button('Redo').click()
+    button('Patient list (2)').click()
+    field = page.get_by_label('Paste patient list')
+    field.focus()
+    paste('Bed\tPatient\tPrimary issue\tNeuro\tCV\tDispo\nA-03\tExample C\tTest\tAwake\tExample D\tPending\nA-04\tExample F\tCheck\tAlert\tExample G\tLater')
+    expect(button('Patient list (4)')).to_be_visible()
+    expect(body.locator('h1').last).to_have_text('Bed A-04 Example F · Check')
+    expect(body.locator('[data-band="1"] + p').last).to_have_text('Alert')
+    expect(body.locator('[data-band="2"] + p').last).to_have_text('Example G')
+    button('Patient list (4)').click()
+    button('Show sections for bed A-04').click()
+    page.screenshot(path=artifacts / f'folio-sections-{width}.png')
+    page.locator('dialog').get_by_role('button',name='Neuro',exact=True).click()
+    expect(body.locator('[data-band="1"]').last).to_be_in_viewport()
+    button('Patient list (4)').click()
+    field.focus()
+    paste('BED A-03 Another example\nResp: Duplicate bed test')
+    expect(button('Patient list (5)')).to_be_visible()
+    button('Patient list (5)').click()
+    expect(page.locator('dialog')).to_contain_text('Repeated bed')
+    button('Close').click()
+    new_doc('Blank document')
+    paste('Bed 04 – Example\nNeuro: Update\nResp: More details')
+    expect(button('Patient list (1)')).to_be_visible()
+    expect(body.locator('h1')).to_have_text('Bed 04 Example')
+    body.locator('p').last.click()
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    paste('GI: New section\nEndo: Another section')
+    expect(body.locator('[data-band="6"] + p')).to_have_text('Another section')
+    new_doc('Blank document')
+    body.click()
+    paste('10:00 Meeting\n12:00 Lunch')
+    expect(body.locator('h1')).to_have_count(0)
+    expect(body).to_contain_text('Lunch')
+    new_doc('Blank document')
+    body.click()
+    paste('H22-10 O’Example, A\nNeuro: Ten\n2304 Test-Alpha\nNeuro: Alpha\n1200 mL\n'
+          'G2012 Beta\nNeuro: Twelve\nH22 2 Gamma\nNeuro: Two\n1101: Delta\nNeuro: One\n'
+          'G20-3 Épsilon\nNeuro: Three')
+    headings = body.locator('h1')
+    rooms = ['1101','2304','G20-3','G2012','H22-2','H22-10']
+    expect(headings).to_have_text(['Bed 1101 Delta','Bed 2304 Test-Alpha','Bed G20-3 Épsilon',
+                                  'Bed G2012 Beta','Bed H22-2 Gamma','Bed H22-10 O’Example, A'])
+    expect(body.locator('[data-band="1"] + p')).to_have_text(['One','Alpha','Three','Twelve','Two','Ten'])
+    expect(body).to_contain_text('1200 mL')
+    expect(page.locator('.beds b')).to_have_text(rooms)
+    button('Patient list (6)').click()
+    expect(page.locator('dialog tr td:first-child')).to_have_text(rooms)
+    field.focus()
+    paste('1202 Zeta')
+    expect(headings.nth(1)).to_have_text('Bed 1202 Zeta')
+    button('Undo').click()
+    expect(headings).to_have_count(6)
+    button('Redo').click()
+    expect(headings.nth(1)).to_have_text('Bed 1202 Zeta')
+    button('Patient list (7)').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Remove bed 2304').click()
+    expect(body).not_to_contain_text('Alpha')
+    expect(body).not_to_contain_text('1200 mL')
+    expect(body.locator('[data-band="1"] + p')).to_have_text(['One','','Three','Twelve','Two','Ten'])
+    button('Patient list (6)').click()
+    page.locator('dialog').get_by_role('button',name='Add patient').click()
+    page.get_by_label('Bed',exact=True).fill('1102')
+    page.get_by_label('Primary issue',exact=True).fill('Manual')
+    page.locator('dialog form button').click()
+    expect(headings.nth(1)).to_have_text('Bed 1102 Manual')
+    new_doc('Blank document')
+    body.click()
+    paste('1200 mL\n1500 mg\n08:00 Meeting')
+    expect(headings).to_have_count(0)
+    paste('H22\nDemo\nNeuro: Second\n1111\nTest\nNeuro: First\nG20  07 Sample\nNeuro: Third')
+    expect(headings).to_have_text(['Bed 1111 Test','Bed G20-07 Sample','Bed H22 Demo'])
+    expect(body).to_contain_text('1500 mg')
+    expect(body.locator('[data-band="1"] + p')).to_have_text(['First','Third','Second'])
+    new_doc('Blank document')
+    body.click()
+    paste('2345 Example')
+    expect(headings).to_have_text('Bed 2345 Example')
+    # Simulate a document saved by the previous build, with some rooms still in plain text.
+    saved = '''<p>Shift list</p><h1 data-band="patient">Bed H22-12 Existing</h1><p>Keep me</p>
+        <p>G20-9 <em><time datetime="2026-12-01T10:00:00.000Z">Example</time></em><br>Neuro: <strong>Earlier</strong></p>
+        <p>2002</p><p>Test</p><p>Resp: Unchanged</p>
+        <ul><li><p>1001 Example-B</p></li><li><p>Neuro: Follow-up</p></li></ul>
+        <table><tr><td>H22-4</td><td><em>Tablecase</em></td></tr></table>'''
+    page.evaluate("""html => {
+        const data = JSON.parse(localStorage.getItem('folio.workspace.1'))
+        const doc = data.docs.find(d => d.id===data.active)
+        delete doc.roomsScanned
+        doc.versions = [{html,title:'Existing',at:Date.now()-100000}]
+        localStorage.setItem('folio.workspace.1',JSON.stringify(data))
+    }""",saved)
+    page.reload()
+    expect(headings).to_have_text(['Bed 1001 Example-B','Bed 2002 Test','Bed G20-9 Example',
+                                   'Bed H22-4 Tablecase','Bed H22-12 Existing'])
+    expect(headings.nth(3).locator('em')).to_have_text('Tablecase')
+    expect(body.locator('p').first).to_have_text('Shift list')
+    expect(body.locator('h1 + p').first).to_have_text('Keep me')
+    stamp = body.locator('em time')
+    expect(stamp).to_have_attribute('datetime','2026-12-01T10:00:00.000Z')
+    expect(body.locator('time')).to_have_count(1)
+    expect(body.locator('[data-band="1"] + p strong')).to_have_text('Earlier')
+    expect(body.locator('[data-band="3"] + p')).to_have_text('Unchanged')
+    body.click()
+    paste('1002 Newentry\nResp: New')
+    expect(headings.nth(1)).to_have_text('Bed 1002 Newentry')
+    expect(stamp).to_have_attribute('datetime','2026-12-01T10:00:00.000Z')
+    expect(body.locator('[data-band="1"] + p time')).to_have_count(0)
+    button('Undo').click()
+    expect(headings).to_have_count(5)
+    page.reload()
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(headings).to_have_count(1)
+    expect(body.locator('p').filter(has_text='2002')).to_have_text('2002')
+    expect(body.locator('ul li').first).to_have_text('1001 Example-B')
+    expect(body.locator('td em')).to_have_text('Tablecase')
+    button('Restore version').click()
+    expect(headings).to_have_count(1)
+    expect(stamp).to_have_attribute('datetime','2026-12-01T10:00:00.000Z')
+    assert not errors,errors
+    print(browser.browser_type.name,'rounds paste passed',flush=True)
+
+def review(browser, width):
+    page = browser.new_page(viewport={'width':width,'height':940},has_touch=width<1000)
+    page.set_default_timeout(3500)
+    errors = []
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(url)
+    body = page.locator('.tiptap')
+    def button(name):
+        return page.get_by_role('button',name=name,exact=True)
+    def select(locator, text):
+        locator.evaluate("""(el,text) => {
+            const walk = document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+            let node, offset
+            while(node=walk.nextNode()) {
+                offset=node.data.indexOf(text)
+                if(offset>=0) break
+            }
+            if (!node) throw Error('Missing target '+text)
+            const range = document.createRange()
+            range.setStart(node,offset)
+            range.setEnd(node,offset+text.length)
+            el.closest('.tiptap').focus()
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            document.dispatchEvent(new Event('selectionchange'))
+        }""",text)
+        expect(page.locator('.reviewTool.ready')).to_have_count(2)
+    def room(value,move=None):
+        button('Assign to room').click()
+        page.locator('#roomChoice').select_option(value)
+        if move:
+            button('Move to note').click()
+            page.locator('#destination').select_option(label=move)
+            button('Move text').click()
+        else:
+            page.locator('dialog .primary').click()
+    target = 'Morning imaging completed.'
+    select(body,target)
+    button('Add comment').click()
+    field = page.get_by_label('Comment',exact=True)
+    field.fill('Question for next shift <b>plain</b>')
+    button('Save comment').click()
+    cards = page.locator('#commentCards')
+    expect(cards).to_contain_text('Question for next shift <b>plain</b>')
+    expect(body.locator('[data-comment]')).to_have_text(target)
+    expect(body.locator('[data-comment] strong')).to_have_text(target)
+    expect(page.locator('#commentsToggle b')).to_have_text('1')
+    button('Edit comment').click()
+    field.fill('Review with next shift')
+    button('Save comment').click()
+    expect(cards).to_contain_text('Review with next shift')
+    select(body,target)
+    room('1')
+    badge = body.locator('.roomBadge')
+    expect(badge).to_have_text('Bed 07')
+    expect(cards).to_contain_text('Bed 07')
+    expect(body.locator('h1').first).to_have_text('Bed 04 Postoperative monitoring')
+    expect(page.locator('[data-room-link]')).to_have_text(target)
+    select(body,target)
+    if browser.browser_type.name=='chromium':
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert target in copied and 'Review with next shift' not in copied and 'data-room-link' not in copied
+        page.emulate_media(media='print')
+        expect(page.locator('#comments')).not_to_be_visible()
+        expect(badge).to_be_visible()
+        page.emulate_media(media='screen')
+    page.screenshot(path=artifacts / f'folio-review-{width}.png')
+    page.reload()
+    expect(badge).to_have_text('Bed 07')
+    expect(body.locator('[data-comment]')).to_have_text(target)
+    body.locator('[data-comment]').click()
+    expect(cards).to_contain_text('Bed 07')
+    button('Resolve comment').click()
+    expect(page.locator('#commentsToggle b')).not_to_be_visible()
+    button('Resolved').click()
+    expect(cards).to_contain_text('Review with next shift')
+    button('Reopen comment').click()
+    button('Open').click()
+    expect(cards).to_contain_text('Review with next shift')
+    button('Close comments').click()
+    button('Patient list (3)').click()
+    search = page.get_by_label('Find a room or patient')
+    search.fill('seizure')
+    expect(page.locator('dialog tr:visible')).to_have_count(2)
+    search.fill('09')
+    expect(page.locator('dialog tr:visible')).to_have_count(2)
+    search.fill('')
+    page.locator('.linkedPassage').click()
+    expect(page.locator('.reviewTool.ready')).to_have_count(2)
+    button('Clear formatting').click()
+    expect(badge).to_have_text('Bed 07')
+    expect(body.locator('[data-comment]')).to_have_text(target)
+    button('Undo').click()
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert target in exported and 'Review with next shift' not in exported
+    assert '[Bed 07]' in exported
+    assert 'data-room-link' not in exported and 'data-comment' not in exported and 'roomBadge' not in exported
+    select(body.locator('h1').nth(1),'07')
+    page.keyboard.type('06')
+    expect(badge).to_have_text('Bed 06')
+    if width<1000: badge.tap()
+    else: badge.click()
+    expect(page.locator('#roomChoice')).to_have_value('1')
+    button('Move to note').click()
+    page.locator('#destination').select_option(label='Neuro')
+    page.screenshot(path=artifacts / f'folio-assign-{width}.png')
+    button('Move text').click()
+    expect(badge).to_have_count(0)
+    expect(body.locator('[data-comment]')).to_have_text(target)
+    expect(body.locator('h2[data-band="1"] + p + p').last).to_have_text(target)
+    expect(body.locator('[data-comment] strong')).to_have_text(target)
+    expect(body.locator('[data-comment] time')).to_have_count(0)
+    button('Undo').click()
+    expect(badge).to_have_text('Bed 06')
+    button('Redo').click()
+    expect(badge).to_have_count(0)
+    expect(body.locator('[data-comment]')).to_have_text(target)
+    button('Comments').click()
+    expect(cards).to_contain_text('Bed 06')
+    button('Edit comment').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Delete').click()
+    expect(body.locator('[data-comment]')).to_have_count(0)
+    expect(body).to_contain_text(target)
+    button('Close comments').click()
+    if width<1000: button('Open sidebar').click()
+    button('New document').click()
+    button('Blank document').click()
+    body.click()
+    page.keyboard.type('Earlier note')
+    stamp = body.locator('time').first.get_attribute('datetime')
+    select(body,'Earlier note')
+    button('Assign to room').click()
+    page.get_by_label('Room',exact=True).fill('1234')
+    page.get_by_label('Patient / primary issue',exact=True).fill('Example')
+    page.locator('dialog .primary').click()
+    expect(badge).to_have_text('Bed 1234')
+    expect(body.locator('h1')).to_have_text('Bed 1234 Example')
+    button('Patient list (1)').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Remove bed 1234').click()
+    expect(badge).to_have_text('Reassign')
+    button('Undo').click()
+    expect(badge).to_have_text('Bed 1234')
+    badge.click()
+    button('Unlink').click()
+    expect(badge).to_have_count(0)
+    expect(body).to_contain_text('Earlier note')
+    select(body,'Earlier note')
+    room('0','Resp')
+    expect(body.locator('[data-band="3"] + p time')).to_have_attribute('datetime',stamp)
+    expect(body.locator('[data-band="3"] + p')).to_have_text('Earlier note')
+    page.reload()
+    expect(body.locator('[data-band="3"] + p')).to_have_text('Earlier note')
+    assert not errors,errors
+    print(browser.browser_type.name,'room assignment and comments passed',flush=True)
+
+def workspace(browser, width):
+    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    page = context.new_page()
+    errors = []
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.set_default_timeout(3000)
+    page.goto(url)
+    body = page.locator('.tiptap')
+    key = 'folio.workspace.1'
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def sidebar():
+        if button('Open sidebar').is_visible():
+            button('Open sidebar').click()
+    def note():
+        if width<1000 and not button('Open sidebar').is_visible():
+            page.keyboard.press('Escape')
+            expect(button('Open sidebar')).to_be_visible()
+    def stored(on=page):
+        return json.loads(on.evaluate('key => localStorage.getItem(key)',key))
+    def active(data):
+        return next(d for d in data['docs'] if d['id']==data['active'])
+    def restore(path):
+        sidebar()
+        button('Backup').click()
+        page.get_by_label('Backup file').set_input_files(path)
+
+    # A workspace saved before compact history opens with every version intact.
+    data = stored()
+    doc = active(data)
+    full = doc['versions'][0]['html']
+    old = [full.replace('No acute events',f'Fictional event {i}') for i in range(30)]
+    doc['versions'] += [{'title':f'Old {i}','html':html,'at':doc['created']-1000*(i+1),'label':f'Kept {i}'} for i,html in enumerate(old)]
+    doc.pop('pool',None)
+    before = json.dumps(data)
+    # Write after the page has gone so its own save cannot run last.
+    page.goto('about:blank')
+    page.goto(url)
+    page.evaluate('([key,value]) => localStorage.setItem(key,value)',[key,before])
+    page.reload()
+    saved = active(stored())
+    assert saved['versions'][0]['html']==full
+    for version,html in zip(saved['versions'][1:],old,strict=True):
+        assert 'html' not in version
+        assert ''.join(saved['pool'][i] for i in version['parts'])==html
+    assert len(json.dumps(saved)) < len(before)/4
+    button('History').click()
+    page.locator('.version').filter(has_text='Kept 7').click()
+    expect(body).to_contain_text('Fictional event 7')
+    button('Restore version').click()
+    expect(body).to_contain_text('Fictional event 7')
+    assert active(stored())['versions'][0]['html']==old[7]
+    page.reload()
+    expect(body).to_contain_text('Fictional event 7')
+
+    # Open items follow edits, checklists and room boundaries.
+    expect(button('Open items (2)')).to_be_visible()
+    page.screenshot(path=artifacts / f'folio-open-bar-{width}.png')
+    neuro = body.locator('p').filter(has_text='Awake and conversant')
+    neuro.click()
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    button('Checklist').click()
+    page.keyboard.type('Call the fictional lab')
+    button('Open items (3)').click()
+    dialog = page.locator('dialog')
+    expect(dialog.locator('h3')).to_have_text(['Bed 04 · Postoperative monitoring','Bed 07 · Seizure monitoring'])
+    expect(dialog.locator('.openGroup').nth(1).locator('button')).to_have_text(['Call the fictional lab','Confirm EEG report.'])
+    page.screenshot(path=artifacts / f'folio-open-items-{width}.png')
+    button('Call the fictional lab').click()
+    assert page.evaluate('getSelection().toString()')=='Call the fictional lab'
+    body.locator('li input[type=checkbox]').check()
+    expect(button('Open items (2)')).to_be_visible()
+    with page.expect_download() as info:
+        button('Document options').click()
+        button('Download HTML').click()
+    assert 'Open items' not in Path(info.value.path()).read_text(encoding='utf-8').split('<body>')[1]
+
+    # Search reaches note text and opens the passage.
+    sidebar()
+    page.get_by_label('Search documents').fill('creative act')
+    hit = page.locator('nav .match')
+    expect(hit).to_have_count(1)
+    expect(hit).to_contain_text('The Creative Act')
+    page.screenshot(path=artifacts / f'folio-search-{width}.png')
+    hit.click()
+    expect(page.get_by_label('Document title')).to_have_value('Reading List')
+    assert page.evaluate('getSelection().toString()')=='Creative Act'
+
+    # Round-trip a backup. Repeating it is harmless, and a missing note comes back whole.
+    sidebar()
+    button('Backup').click()
+    page.screenshot(path=artifacts / f'folio-backup-{width}.png')
+    with page.expect_download() as info:
+        button('Download backup').click()
+    backup = artifacts / f'backup-{width}.json'
+    info.value.save_as(backup)
+    button('Close').click()
+    original = stored()
+    restore(backup)
+    expect(page.locator('dialog')).to_be_hidden()
+    expect(page.locator('#toast')).to_have_text('Everything in that backup is already here')
+    assert len(stored()['docs'])==len(original['docs'])
+    note()
+    body.click()
+    page.keyboard.type('Later edit')
+    restore(backup)
+    expect(page.locator('dialog')).to_be_hidden()
+    assert len(stored()['docs'])==len(original['docs'])
+    note()
+    button('Document options').click()
+    button('Move to Trash').click()
+    sidebar()
+    button('Trash').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Delete permanently').click()
+    expect(page.locator('dialog')).to_be_hidden()
+    restore(backup)
+    expect(page.locator('dialog')).to_be_hidden()
+    expect(page.locator('#toast')).to_have_text('1 document restored')
+    returned = {d['id']:d for d in stored()['docs']}
+    for doc in original['docs']:
+        assert returned[doc['id']]['versions'][-1]==doc['versions'][-1]
+        assert len(returned[doc['id']]['versions'])>=len(doc['versions'])
+
+    # A diverged note arrives beside the local one.
+    data = json.loads(backup.read_text())
+    changed = data['docs'][0]
+    changed['versions'][0] |= {'html':'<p>Diverged<img src="x" onerror="window.bad=1"></p>','at':changed['versions'][0]['at']+5}
+    diverged = artifacts / f'diverged-{width}.json'
+    diverged.write_text(json.dumps(data))
+    count = len(stored()['docs'])
+    restore(diverged)
+    expect(page.locator('dialog')).to_be_hidden()
+    expect(page.locator('#toast')).to_have_text('1 document restored')
+    docs = stored()['docs']
+    assert len(docs)==count+1 and len({d['id'] for d in docs})==len(docs)
+    page.reload()
+    sidebar()
+    page.locator('nav > button').first.click()
+    expect(body).to_have_text('Diverged')
+    assert page.evaluate('window.bad')is None and body.locator('img:not(.ProseMirror-separator)').count()==0
+
+    # Malformed files change nothing.
+    unchanged = stored()
+    for i,bad in enumerate(['not json','{}','{"folio":1,"docs":[{"id":"x","created":1,"versions":[{"title":"x","at":1,"parts":[4]}]}]}']):
+        path = artifacts / f'bad-{width}-{i}.json'
+        path.write_text(bad)
+        restore(path)
+        expect(page.locator('#backupNote')).to_contain_text('could not be read')
+        button('Close').click()
+    note()
+    assert stored()==unchanged
+
+    # An idle tab adopts work saved elsewhere. A tab with unsaved work never reloads over it.
+    second = context.new_page()
+    second.set_default_timeout(3000)
+    second.goto(url)
+    other = second.locator('.tiptap')
+    other.click()
+    second.keyboard.type('From the second tab ')
+    expect(second.locator('#status')).to_have_text('Saved locally')
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(body).to_contain_text('From the second tab')
+    second.evaluate("dispatchEvent(new Event('focus'))")
+    other.click()
+    second.keyboard.type('Again ')
+    expect(second.locator('#status')).to_have_text('Saved locally')
+    body.click()
+    page.keyboard.type('Unsaved here ')
+    expect(page.locator('#status')).to_contain_text('Not saved')
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(body).to_contain_text('Unsaved here')
+    expect(page.locator('#status')).to_contain_text('Not saved')
+    assert not errors,errors
+    context.close()
+    print(browser.browser_type.name,'workspace passed',flush=True)
+
+if __name__ == '__main__':
+    chosen = sys.argv[1:] or ['chromium','webkit']
+    print('Test artifacts in',artifacts,flush=True)
+    with sync_playwright() as pw:
+        def run(browser,width):
+            for scenario in (review,rounds_paste,timed_edits,workspace,exercise):
+                scenario(browser,width)
+        if 'chromium' in chosen:
+            with pw.chromium.launch() as chromium:
+                run(chromium,1440)
+        if 'webkit' in chosen:
+            webkit_exe = Path.home()/'Library/Caches/ms-playwright/webkit-2336/pw_run.sh'
+            # Prefer the installed Playwright revision. Older development Macs may have only this cached build.
+            fallback = not Path(pw.webkit.executable_path).is_file() and webkit_exe.is_file()
+            with pw.webkit.launch(executable_path=str(webkit_exe) if fallback else None) as webkit:
+                run(webkit,820)

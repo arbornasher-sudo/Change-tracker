@@ -41,7 +41,6 @@ function legacyMark(text) {
   try { for (const doc of JSON.parse(text)?.docs ?? []) seen[doc.id] = doc.versions[0].at } catch { /* Not readable. */ }
   return {digest:digest(text),seen,at:Date.now()}
 }
-export class NotesUnavailable extends Error {}
 
 // Notes live in IndexedDB. `heads` holds a small revision record for each entry in `docs`.
 // Without IndexedDB, the whole workspace is kept in one localStorage value as before.
@@ -331,11 +330,11 @@ export function createStore({documents,onStatus,onRemote}) {
       }
     } catch (error) {
       // The old value may be long out of date after a move, so it must not pass for current notes.
-      if (wasMoved) throw new NotesUnavailable('Notes unavailable',{cause:error})
+      if (wasMoved) throw new Error('Notes unavailable',{cause:error})
       limited = true
       legacyText = text
       const old = text === null ? {docs:samples()} : JSON.parse(text)
-      if (!Array.isArray(old?.docs)) throw new NotesUnavailable('Notes unavailable',{cause:error})
+      if (!Array.isArray(old?.docs)) throw new Error('Notes unavailable',{cause:error})
       return {docs:old.docs,active:old.active,damaged:[],fresh:text===null}
     }
     local.set(movedKey,'1')
@@ -349,7 +348,7 @@ export function createStore({documents,onStatus,onRemote}) {
         return {key,head:values[i],doc:await wait(request).catch(() => null)}
       }))
       return {id,active,info,legacy,rows}
-    }).catch(error => { throw new NotesUnavailable('Notes unavailable',{cause:error}) })
+    }).catch(error => { throw new Error('Notes unavailable',{cause:error}) })
     storeId = loaded.id
     backup = loaded.info || {}
     moved = loaded.legacy

@@ -48,12 +48,18 @@ const roundKey = new PluginKey('round')
 export const roundPosition = state => roundKey.getState(state)?.pos ?? null
 export const setRound = (tr,pos) => tr.setMeta(roundKey,{pos})
 
-function roomRanges(doc) {
+// Every patient in document order, with the range of their note and its sections.
+export function roomRanges(doc) {
   const rows = []
   doc.forEach((node,pos) => {
-    if (!headingRoom(node)) return
+    const room = headingRoom(node), {band} = node.attrs
+    if (!room) {
+      if (band) rows.at(-1)?.sections.push({name:band==='dispo' ? 'Dispo' : node.textContent,pos,band})
+      return
+    }
     if (rows.length) rows.at(-1).to = pos
-    rows.push({pos,to:doc.content.size})
+    rows.push({pos,to:doc.content.size,id:node.attrs.patientId,seen:node.attrs.seen,bed:room.bed,
+      issue:room.issue || 'Untitled patient',sections:[]})
   })
   return rows
 }

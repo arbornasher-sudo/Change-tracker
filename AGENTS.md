@@ -26,7 +26,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
-The export command verifies the ZIP entries. Run tests separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`.
+The export command does not run the tests. Run them separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`.
 
 ## Find the owning code
 
@@ -67,7 +67,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - Four-digit rooms and H22/G20 codes followed by a surname are important inputs. Cover tabs, single spaces, split lines, lists, tables, measurements and ordinary prose. Never infer that a repeated room number identifies the same person.
 - The patient heading is an H1 with `data-band="patient"`. Numeric H2 bands map to the ordered `sections` array. Dispo and review flags use special bands. Keep prior band meanings stable when extending this list.
-- `patients()` calculates each physical range before sorting for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
+- `patients()` sorts the physical ranges from `roomRanges()` in `rounding.js` for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.

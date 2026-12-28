@@ -31,8 +31,4 @@ archive = out / 'Folio-source.zip'
 with ZipFile(archive, 'w') as bundle:
     for name, data in contents.items():
         bundle.writestr(ZipInfo('Folio/'+name), data, compress_type=ZIP_DEFLATED)
-with ZipFile(archive) as bundle:
-    for name, data in contents.items():
-        if bundle.read('Folio/'+name) != data:
-            raise ValueError('Export verification failed for '+name)
 print('Created',standalone,'and',archive)

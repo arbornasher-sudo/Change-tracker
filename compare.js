@@ -174,7 +174,7 @@ function changedParts(before,after) {
   for (const key of keys) {
     const a = before.parts.find(p => p.key===key), b = after.parts.find(p => p.key===key)
     const blocks = changedBlocks(a,b)
-    if (blocks.some(block => block.parts)) changed.push({key,at:b,name:(b || a).name,blocks})
+    if (blocks.some(block => block.parts)) changed.push({at:b,name:(b || a).name,blocks})
   }
   return changed
 }

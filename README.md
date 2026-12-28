@@ -28,6 +28,14 @@ Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement sta
 
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
 
+## Round through the day
+
+- **Copy rounds for today** (Document options) starts today's note from yesterday's. Sections with text are muted and labeled **Carried from** with the date of the older note. Editing a section clears its label, and so does choosing the label to mark it reviewed. **To review** lists what is left. Text that is still waiting keeps its original date when copied again.
+- **Start rounding** shows one patient at a time with their open items, **Previous** and **Next**, and **Mark seen**. Other patients cannot be edited by accident while they are off screen. Printing and downloads always include everyone. Seen marks apply to the current day.
+- **Patient list → Update from a new list** matches a refreshed census to the notes you have. Rooms and names that agree are suggested, and anything unclear is yours to choose. Patients missing from the list stay unless you tick **Remove**. Nothing changes until **Update list**, and one Undo reverses it. Kept notes keep their text and heading. Only the bed changes.
+- **Show what changed** (Document options or History) compares the current note with an earlier version or another document in the same folder. It covers wording and checkboxes, not formatting or comments. A different name in the same bed is shown as a separate patient unless you confirm they are the same.
+- **Handoff sheet** (Document options) gathers bed, primary issue, dispo and open items to copy or print. It notes sections not yet reviewed and leaves comments out.
+
 ## Edit and review
 
 - **Timed edits** applies a color, bold and italic setting from now or a selected local time. Hover or tap tracked text to see its insertion time. Stopping the style leaves timestamps intact.

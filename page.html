@@ -37,11 +37,12 @@
     <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-haspopup="true"></button>
   </header>
   <div id="tools" role="group" aria-label="Formatting"></div>
+  <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
   <div id="work">
     <div id="scroll">
       <article>
         <textarea rows="1" aria-label="Document title" id="title" placeholder="Untitled document" maxlength="160"></textarea>
-        <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="tag">Patient list</button></div>
+        <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="carried" hidden></button><button id="tag">Patient list</button><button id="round">Start rounding</button></div>
         <div id="printList"></div><div id="editor"></div>
       </article>
     </div>
@@ -57,6 +58,7 @@
       <div class="heading">Version history<button id="closeHistory" data-icon="X" aria-label="Close history"></button></div>
       <p>Edits are grouped as you type. Save a version to mark a stopping point.</p>
       <button class="primary" id="save" data-icon="BookmarkPlus">Save version</button>
+      <button class="outlined" id="compare">Show what changed</button>
       <div id="timeline"></div>
     </aside>
   </div>
@@ -113,6 +115,7 @@
     </div>
   </form>
 </template>
+<div id="printSheet"></div>
 <div id="toast" role="status" hidden></div>
 <script>/* app */</script>
 </body>

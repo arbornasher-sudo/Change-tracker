@@ -1,7 +1,7 @@
 import { parseRounds, byRoom, headingRoom, recognizeSavedRooms } from './rounds-paste.js'
 import { Fragment, Slice } from '@tiptap/pm/model'
-import { Plugin } from '@tiptap/pm/state'
-import { Editor, Extension, createNodeFromContent } from '@tiptap/core'
+import { Plugin, TextSelection } from '@tiptap/pm/state'
+import { Editor, Extension, createNodeFromContent, getHTMLFromFragment } from '@tiptap/core'
 import { closeHistory as separateUndo } from '@tiptap/pm/history'
 import StarterKit from '@tiptap/starter-kit'
 import { TextStyle, Color } from '@tiptap/extension-text-style'
@@ -17,11 +17,14 @@ import {
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
+  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, samples, patientNote, sections } from './samples.js'
 import { packHistory, htmlOf, readBackup, mergeDocs } from './workspace.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
+import { compareNotes, suggestMatches, outline } from './compare.js'
+import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
@@ -180,8 +183,8 @@ function syncRounds() {
   if (active === rounds) return
   rounds = active
   $('article').classList.toggle('rounds',rounds)
-  $('#tag').hidden = !rounds
-  if (!rounds) $('#openItems').hidden = true
+  $('#tag').hidden = $('#round').hidden = !rounds
+  if (!rounds) $('#openItems').hidden = $('#carried').hidden = true
   renderNav()
 }
 function editLocation() {
@@ -240,6 +243,7 @@ function showPage(index=0) {
       Code.extend({excludes:'code'}), CodeBlock.extend({marks:'added bold italic textStyle roomLink comment'}),
       Comment, RoomLink,
       Added.configure({getStyle:() => current.timed}),
+      RoomStatus.configure({readOnly:() => !!preview,review:markReviewed}),
       bands, TextStyle, Color, Highlight.configure({multicolor:true}), TableKit, TaskList, TaskItem,
     ],
     editorProps:{handlePaste:pasteRounds,transformCopied:withoutAnnotations,transformPasted:withoutAnnotations,
@@ -400,6 +404,7 @@ $('#history').onclick = () => {
 $('#closeHistory').onclick = closeHistory
 
 function openDialog(label, ...children) {
+  dialog.className = ''
   $('#dialogTitle').textContent = label
   $('#contents').replaceChildren(...children)
   dialog.showModal()
@@ -472,7 +477,7 @@ function patients(doc=editor.state.doc) {
       return
     }
     if (rows.length) rows.at(-1).to = pos
-    rows.push({pos,to:doc.content.size,id:node.attrs.patientId,bed:room.bed,issue:room.issue || 'Untitled patient',sections:[]})
+    rows.push({pos,to:doc.content.size,id:node.attrs.patientId,seen:node.attrs.seen,bed:room.bed,issue:room.issue || 'Untitled patient',sections:[]})
   })
   return rows.sort(byRoom)
 }
@@ -488,6 +493,7 @@ function orderRooms(tr) {
 }
 function jump(pos) {
   dialog.close()
+  showRoom(pos)
   if (narrow.matches) setSidebar(false)
   if (!preview) {
     editor.commands.setTextSelection(pos+1)
@@ -500,6 +506,7 @@ function excerpt({from,to}) {
 }
 function reveal({from,to}) {
   dialog.close()
+  showRoom(from)
   if (narrow.matches) setSidebar(false)
   if (!preview) {
     editor.commands.setTextSelection({from,to})
@@ -733,6 +740,11 @@ function updateCensus() {
   const count = openItems().length
   $('#openItems').hidden = !count
   $('#openItems').replaceChildren(icon(ListTodo),'Open items ('+count+')')
+  const waiting = carriedSections(editor.state.doc).length
+  $('#carried').hidden = !waiting
+  $('#carried').replaceChildren(icon(ClipboardCheck),'To review ('+waiting+')')
+  $('#round').disabled = !!preview || !rows.length
+  renderRound(rows)
   const group = $('.beds')
   if (!group) return
   group.replaceChildren()
@@ -751,7 +763,7 @@ function listPatients(interactive=false) {
   if (interactive && !preview) row.lastChild.colSpan = 2
   const rows = patients()
   const passages = interactive ? annotations(editor.state.doc).links : []
-  rows.forEach(({bed,issue,pos,to,sections,id},i) => {
+  rows.forEach(({bed,issue,pos,to,sections,id,seen},i) => {
     const tr = table.insertRow()
     const code = tr.insertCell()
     code.textContent = bed
@@ -765,6 +777,7 @@ function listPatients(interactive=false) {
       code.append(element('small','Repeated bed','duplicate'))
     }
     detail.append(button(issue,ChevronRight,() => jump(pos)))
+    if (seenToday(seen)) detail.append(element('small',seenLabel(seen),'seenNote'))
     for (const range of passages.filter(l => l.ref===id)) {
       const passage = button(excerpt(range),BedDouble,() => reveal(range))
       passage.className = 'linkedPassage'
@@ -792,7 +805,7 @@ function listPatients(interactive=false) {
         if (!confirm('Remove bed '+bed+' and its note from this list?'+warning+' The previous version will remain in History.')) return
         editingSince = 0
         editor.view.dispatch(separateUndo(editor.state.tr))
-        editor.commands.deleteRange({from:pos,to})
+        editor.chain().setMeta('wholeRooms',true).deleteRange({from:pos,to}).run()
         dialog.close()
       },true)
       tr.insertCell().append(remove)
@@ -814,7 +827,10 @@ $('#tag').onclick = () => {
     empty.hidden = rows.some(row => !row.hidden)
   }
   const items = [filter,table,empty]
-  if (!preview) items.push(pasteField(),button('Add patient',UserPlus,addPatient))
+  if (!preview) {
+    items.push(pasteField(),button('Add patient',UserPlus,addPatient))
+    if (table.rows.length>1) items.push(button('Update from a new list',RefreshCw,updateList))
+  }
   openDialog('Patient list',...items)
 }
 // Unchecked tasks, *** placeholders and review flags, in room order.
@@ -886,6 +902,394 @@ function addPatient() {
   else bed.focus()
 }
 
+// Patient-by-patient rounding. The same editor stays open with the other notes hidden.
+const roundBar = $('#roundBar')
+const seenLabel = at => 'Seen '+new Date(at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
+const isRounding = () => editor && !editor.isDestroyed && roundPosition(editor.state)!==null
+const activeRoom = rows => rows.findIndex(p => p.pos===roundPosition(editor.state))
+function moveRound(pos,scroll=true) {
+  const tr = setRound(editor.state.tr,pos)
+  if (pos!==null) tr.setSelection(TextSelection.near(tr.doc.resolve(pos+1)))
+  editor.view.dispatch(tr)
+  renderRound()
+  if (scroll) $('#scroll').scrollTop = 0
+}
+// Links from lists and comments bring their patient on screen first.
+function showRoom(pos) {
+  if (!isRounding()) return
+  const room = patients().find(p => pos>=p.pos && pos<p.to)
+  moveRound(room ? room.pos : null,false)
+}
+function renderRound(rows=patients()) {
+  const at = isRounding() ? activeRoom(rows) : -1, on = at>=0
+  roundBar.hidden = !on
+  document.body.classList.toggle('rounding',on)
+  if (!on) return
+  const focus = roundBar.contains(document.activeElement) && document.activeElement.dataset.action
+  const room = rows[at], seen = seenToday(room.seen)
+  const action = (name,symbol,click,key,iconOnly) => {
+    const el = button(name,symbol,click,iconOnly)
+    el.dataset.action = key
+    return el
+  }
+  const back = action('Previous patient',ChevronLeft,() => moveRound(rows[at-1].pos),'back',true)
+  const next = action('Next patient',ChevronRight,() => moveRound(rows[at+1].pos),'next',true)
+  back.disabled = !at
+  next.disabled = at===rows.length-1
+  const name = action('Bed '+room.bed+' · '+room.issue,null,() => $('#tag').click(),'list')
+  name.className = 'roundName'
+  name.title = 'Open patient list'
+  name.append(element('small',(at+1)+' of '+rows.length+' · '+rows.filter(p => seenToday(p.seen)).length+' seen'))
+  const mark = action(seen ? seenLabel(room.seen) : 'Mark seen',seen ? CircleCheck : Circle,() => {
+    commitReview(editor.state.tr.setNodeAttribute(room.pos,'seen',seen ? null : Date.now()))
+  },'seen')
+  mark.className = 'seenButton'
+  mark.ariaPressed = String(seen)
+  const main = element('div','','roundMain')
+  main.append(back,name,next,mark,action('End rounding',X,() => moveRound(null),'end',true))
+  const items = element('div','','roundItems')
+  for (const item of openItems()) {
+    if (item.from<=room.pos || item.from>=room.to) continue
+    const open = button(item.text,ListTodo,() => reveal(item))
+    open.title = 'Go to open item'
+    items.append(open)
+  }
+  const waiting = carriedSections(editor.state.doc).filter(s => s.bed===room.pos)
+  if (waiting.length) {
+    const review = button('Mark '+waiting.length+' carried section'+(waiting.length===1?'':'s')+' reviewed',ClipboardCheck,
+      () => markReviewed(waiting.map(s => s.pos)))
+    items.append(review)
+  }
+  roundBar.replaceChildren(main)
+  if (items.childElementCount) roundBar.append(items)
+  if (focus) roundBar.querySelector(`[data-action="${focus}"]`)?.focus()
+}
+$('#round').prepend(icon(Stethoscope))
+$('#round').onclick = () => {
+  if (preview) return
+  toggleComments(false)
+  if (!versions.hidden) closeHistory()
+  const rows = patients()
+  if (rows.length) moveRound((rows.find(p => !seenToday(p.seen)) || rows[0]).pos)
+}
+
+// Text brought over from an earlier day, until it is edited or marked reviewed.
+function markReviewed(positions) {
+  if (preview) return
+  const {tr} = editor.state
+  for (const pos of positions) tr.setNodeAttribute(pos,'carried',null)
+  commitReview(tr)
+  notify(positions.length===1 ? 'Section marked reviewed' : positions.length+' sections marked reviewed')
+}
+$('#carried').onclick = () => {
+  const waiting = carriedSections(editor.state.doc), groups = []
+  const general = {pos:undefined}
+  for (const room of [general,...patients()]) {
+    const rows = waiting.filter(s => s.bed===room.pos)
+    if (!rows.length) continue
+    const name = room===general ? 'General' : 'Bed '+room.bed+' · '+room.issue
+    const group = element('section','','openGroup')
+    group.append(element('h3',name),...rows.map(s => {
+      const link = button(s.name,ChevronRight,() => jump(s.pos))
+      link.append(element('small',carriedLabel(s.node.attrs.carried)))
+      return link
+    }))
+    if (!preview) {
+      const all = button('Mark all reviewed',Check,() => markReviewed(rows.map(s => s.pos)))
+      all.ariaLabel = 'Mark all reviewed for '+name
+      all.className = 'reviewAll'
+      group.append(all)
+    }
+    groups.push(group)
+  }
+  openDialog('To review',element('small','Text copied from an earlier day. Editing a section clears it from this list.'),...groups)
+}
+
+// Compare the current note with an earlier version or another document.
+const parseNote = html => createNodeFromContent(html,editor.schema,{slice:false})
+function showChanges() {
+  const now = latest(current), today = new Date().setHours(0,0,0,0)
+  const older = current.versions.slice(1), choices = []
+  const stamp = v => new Date(v.at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+  const usual = preview ? current.versions[preview] : older.find(v => v.at<today) || older.at(-1)
+  // Long histories stay readable: recent edits, saved versions and the last edit of each day.
+  older.forEach((v,i) => {
+    const lastOfDay = new Date(v.at).toDateString() !== new Date(current.versions[i].at).toDateString()
+    if (i<15 || v.label || lastOfDay || v===usual || i===older.length-1) choices.push({doc:current,version:v,
+      name:stamp(v)+(v.label ? ' · '+v.label : v.location ? ' · '+v.location : '')})
+  })
+  const own = choices.length
+  for (const doc of workspace.docs) if (doc!==current && !doc.trashed && doc.folder===current.folder) {
+    choices.push({doc,version:latest(doc),name:nameOf(latest(doc))+' · '+stamp(latest(doc))})
+  }
+  if (!choices.length) return openDialog('What changed',element('p','There is no earlier version to compare with yet.'))
+  const pick = element('select',''), result = element('div','','changes')
+  for (const [label,from,to] of [['This document',0,own],['Other documents',own,choices.length]]) {
+    if (from===to) continue
+    const group = element('optgroup','')
+    group.label = label
+    for (let i=from;i<to;i++) group.append(new Option(choices[i].name,String(i)))
+    pick.append(group)
+  }
+  pick.value = String(Math.max(0,choices.findIndex(c => c.version===usual)))
+  const target = preview ? parseNote(now.html) : editor.state.doc
+  let confirmed = new Map()
+  function render() {
+    const {doc,version} = choices[pick.value]
+    const rows = compareNotes(parseNote(htmlOf(doc,version)),target,confirmed)
+    const count = status => rows.filter(r => r.bed!==undefined && r.status===status).length
+    const isList = rows.some(r => r.bed!==undefined)
+    const summary = element('p',!rows.some(r => r.status!=='same') ? 'No text changes.' :
+      isList ? [['changed','changed'],['new','new'],['removed','removed'],['same','unchanged']]
+        .filter(([key]) => count(key)).map(([key,word]) => count(key)+' '+word).join(' · ') : 'Changed text')
+    summary.className = 'changeSummary'
+    summary.role = 'status'
+    result.replaceChildren(summary)
+    for (const row of rows) {
+      if (row.status==='same') continue
+      const box = element('section','','changeGroup '+row.status)
+      const head = element('h3',row.bed===undefined ? (isList ? 'General' : 'Text') : 'Bed '+row.bed+' · '+row.label)
+      if (row.status!=='changed') head.append(element('span',row.status==='new' ? 'New' : 'Removed'))
+      box.append(head)
+      if (row.pos!==undefined && !preview) head.append(button('Go to note',ChevronRight,() => jump(row.pos)))
+      for (const hit of row.candidates || []) {
+        const same = button('Same patient as bed '+hit.bed+' · '+hit.label+'? Compare them',GitCompare,() => {
+          confirmed.set(row.index,hit.index)
+          render()
+        })
+        same.className = 'samePatient'
+        box.append(same)
+      }
+      for (const part of row.parts) {
+        if (isList) box.append(element('h4',part.name))
+        const text = element('div','','diff')
+        for (const block of part.blocks) {
+          if (block.lines) {
+            const lines = block.lines.length>3 ? [block.lines[0],'…',block.lines.at(-1)] : block.lines
+            for (const line of lines) text.append(element('p',line,'same'))
+            continue
+          }
+          const line = element('p','')
+          block.parts.forEach((p,i) => {
+            if (i) line.append(' ')
+            line.append(p.type==='same' ? p.text : element(p.type,p.text))
+          })
+          text.append(line)
+        }
+        box.append(text)
+      }
+      result.append(box)
+    }
+  }
+  pick.onchange = () => { confirmed = new Map(); render() }
+  const label = element('label','Compare the current note with','changePick')
+  label.append(pick)
+  openDialog('What changed',label,result,element('small','Compares wording and checkboxes. Formatting and comments are not included.'))
+  dialog.className = 'wide'
+  render()
+}
+$('#compare').prepend(icon(GitCompare))
+$('#compare').onclick = showChanges
+
+// Match a refreshed census against the open list. Nothing changes until the user applies it.
+function updateList() {
+  const box = element('form','','updateForm'), paste = element('textarea','','newList')
+  paste.rows = 7
+  paste.required = true
+  paste.spellcheck = false
+  paste.ariaLabel = 'New patient list'
+  paste.placeholder = '1234 Example\nH22-3 Sample'
+  const hint = element('small','Paste the whole list, one patient per line. You can review every match before anything changes. Use de-identified information only.')
+  hint.role = 'status'
+  box.append(hint,paste,element('button','Review changes','primary'))
+  box.onsubmit = event => {
+    event.preventDefault()
+    const data = {getData:type => type==='text/plain' ? paste.value : ''}
+    const parsed = parseRounds(editor.schema,data,null,true,true,true)
+    if (!parsed?.count) {
+      hint.textContent = 'No patients found. Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
+      return paste.focus()
+    }
+    reviewList(parsed)
+  }
+  openDialog('Update from a new list',box)
+  paste.focus()
+}
+function reviewList(parsed) {
+  const {doc,schema} = editor.state, existing = patients()
+  const list = schema.node('doc',null,parsed.content), incoming = patients(list)
+  const notes = outline(list), {links} = annotations(doc)
+  const spare = notes[0].parts.flatMap(p => p.lines)
+  const form = element('form','','updateForm'), gone = element('div',''), problem = element('small','')
+  problem.role = 'alert'
+  const rowName = p => 'Bed '+p.bed+' · '+p.issue
+  const suggestions = suggestMatches(existing,incoming), picks = [], remove = new Set()
+  form.append(element('small','Kept notes stay as written. Only the bed changes when a patient has moved.'))
+  if (spare.length) form.append(element('small','Not recognized as patients, so not added: '+spare.join(' / '),'attention'))
+  incoming.forEach((row,i) => {
+    const {match,reason} = suggestions[i]
+    const label = element('label','','listRow'), pick = element('select','')
+    label.append(element('b',rowName(row)))
+    if (reason) {
+      label.classList.add('unsure')
+      label.append(element('small',reason+' · Choose who this is'))
+    }
+    pick.required = true
+    pick.ariaLabel = 'Match for '+rowName(row)
+    if (reason) pick.add(new Option('Choose…',''))
+    pick.add(new Option('New patient','-1'))
+    existing.forEach((p,j) => pick.add(new Option('Keep note from '+rowName(p),String(j))))
+    pick.value = reason ? '' : String(match)
+    const extra = notes.find(n => n.pos===row.pos).parts.flatMap(p => p.lines)
+    const warning = element('small','List text not added to the kept note: '+extra.join(' / '),'attention')
+    label.append(pick,warning)
+    pick.onchange = () => {
+      warning.hidden = !extra.length || !pick.value || pick.value==='-1'
+      showGone()
+    }
+    warning.hidden = !extra.length || !pick.value || pick.value==='-1'
+    picks.push(pick)
+    form.append(label)
+  })
+  function showGone() {
+    problem.textContent = ''
+    const used = new Set(picks.map(p => p.value))
+    const rows = existing.filter((p,j) => !used.has(String(j)))
+    gone.replaceChildren()
+    if (!rows.length) return
+    gone.append(element('h3','Not on the new list'),element('small','These notes stay unless you tick Remove.'))
+    for (const p of rows) {
+      const label = element('label','','goneRow'), check = element('input','')
+      check.type = 'checkbox'
+      check.checked = remove.has(p)
+      check.onchange = () => check.checked ? remove.add(p) : remove.delete(p)
+      label.append(check,element('span','Remove '+rowName(p)))
+      if (links.some(l => l.ref===p.id && p.id && (l.from<p.pos || l.to>p.to))) {
+        label.append(element('small','Linked text elsewhere will need reassignment.'))
+      }
+      gone.append(label)
+    }
+  }
+  showGone()
+  form.append(gone,problem,element('button','Update list','primary'))
+  form.onsubmit = event => {
+    event.preventDefault()
+    if (editor.state.doc!==doc) return dialog.close()
+    const matched = picks.map(p => Number(p.value)), kept = matched.filter(j => j>=0)
+    if (new Set(kept).size<kept.length) {
+      problem.textContent = 'Two rows keep the same note. Choose a different match for one of them.'
+      return
+    }
+    const {tr} = editor.state
+    let added = 0, moved = 0, removed = 0
+    incoming.forEach((row,i) => {
+      const old = existing[matched[i]]
+      if (!old) {
+        tr.insert(tr.doc.content.size,list.content.cut(row.pos,row.to))
+        added++
+      } else if (byRoom(old,row)) {
+        const [from,to] = bedRange(doc.nodeAt(old.pos),old)
+        tr.insertText(row.bed,old.pos+1+from,old.pos+1+to)
+        moved++
+      }
+    })
+    existing.forEach((p,j) => {
+      if (!remove.has(p) || kept.includes(j)) return
+      // New notes were added after every original position, and bed edits only shift later ones.
+      tr.delete(tr.mapping.map(p.pos,1),tr.mapping.map(p.to,-1))
+      removed++
+    })
+    if (!tr.docChanged) {
+      dialog.close()
+      return notify('The list already matches')
+    }
+    commitReview(tr.setMeta('patientTemplate',parsed.template).setMeta('sortRooms',true).setMeta('wholeRooms',true))
+    const beds = patients().map(p => p.bed.toLowerCase())
+    notify(new Set(beds).size<beds.length ? 'Repeated bed · Review separate entries in Patient list' :
+      [[added,'added'],[moved,'moved'],[removed,'removed']].filter(([n]) => n).map(([n,word]) => n+' '+word).join(' · '))
+  }
+  openDialog('Review list changes',form)
+  dialog.className = 'wide'
+}
+// Where the room code sits in a heading, so a move keeps the label and its formatting.
+function bedRange(node,{bed,issue}) {
+  const text = node.textContent
+  const start = /^\s*(?:(?:bed|room|rm)\b[ .:#\t-]*)?/i.exec(text)[0].length
+  if (bed==='—') return [start,start]
+  const label = text.indexOf(issue,start)
+  const code = text.slice(start,label<0 ? text.length : label).replace(/[\s.):|,–—-]+$/,'')
+  return [start,start+code.length]
+}
+
+// One compact page for handoff. Comments are never included.
+function handoffRows() {
+  const items = openItems(), waiting = carriedSections(editor.state.doc)
+  const rows = outline(editor.state.doc).map(({pos,bed,label,parts}) => {
+    const to = patients().find(p => p.pos===pos)?.to
+    const mine = item => pos===undefined ? !patients().some(p => item.from>p.pos && item.from<p.to) : item.from>pos && item.from<to
+    return {bed,label,dispo:parts.filter(p => p.band==='dispo').flatMap(p => p.lines),
+      items:items.filter(mine).map(item => item.text),
+      stale:waiting.filter(s => s.bed===pos).length}
+  })
+  const [general,...rooms] = rows
+  rooms.sort(byRoom)
+  return {general,rooms}
+}
+function handoffSheet() {
+  const {general,rooms} = handoffRows()
+  const heading = nameOf(current.versions[preview])
+  const when = new Date().toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+  const stale = n => n+' section'+(n===1?'':'s')+' carried forward, not reviewed'
+  const sheet = element('div','','handoff'), table = element('table',''), top = table.createTHead().insertRow()
+  sheet.append(element('h2',heading),element('p','Handoff · '+when))
+  if (general.items.length) sheet.append(element('p','General: '+general.items.join('; ')))
+  for (const name of ['Bed','Patient / primary issue','Dispo','Open items']) top.append(element('th',name))
+  const body = table.createTBody(), text = [heading,'Handoff · '+when]
+  if (general.items.length) text.push('',...general.items.map(item => '- '+item))
+  for (const room of rooms) {
+    const row = body.insertRow(), list = element('ul','')
+    row.append(element('td',room.bed),element('td',room.label),element('td',room.dispo.join('\n') || '—'))
+    list.append(...room.items.map(item => element('li',item)))
+    const last = row.insertCell()
+    last.append(room.items.length ? list : '—')
+    if (room.stale) last.append(element('small',stale(room.stale)))
+    text.push('','Bed '+room.bed+' · '+room.label)
+    if (room.dispo.length) text.push('Dispo: '+room.dispo.join(' / '))
+    text.push(...room.items.map(item => '- '+item))
+    if (room.stale) text.push('('+stale(room.stale)+')')
+  }
+  sheet.append(table)
+  // Borders have to travel inside the copied markup.
+  const rich = sheet.cloneNode(true)
+  rich.querySelector('table').style.borderCollapse = 'collapse'
+  for (const cell of rich.querySelectorAll('th,td')) cell.style.cssText = 'border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:top'
+  const copy = button('Copy',Copy,() => {
+    let copied = false
+    getSelection().selectAllChildren(sheet)
+    document.addEventListener('copy',event => {
+      event.clipboardData.setData('text/plain',text.join('\n'))
+      event.clipboardData.setData('text/html',rich.outerHTML)
+      event.preventDefault()
+      event.stopPropagation()
+      copied = true
+    },{once:true,capture:true})
+    document.execCommand('copy')
+    copy.querySelector('span').textContent = copied ? 'Copied' : 'Press ⌘C or Ctrl+C to copy'
+  })
+  copy.className = 'primary'
+  const actions = element('div','','editActions')
+  actions.append(copy,button('Print',Printer,() => window.print()))
+  // While this dialog is open, printing produces the sheet instead of the full notes.
+  $('#printSheet').replaceChildren(sheet.cloneNode(true))
+  document.body.classList.add('printHandoff')
+  openDialog('Handoff sheet',element('small','Dispo and open items for each patient. Check it against the notes before use.'),sheet,actions)
+  dialog.className = 'wide'
+}
+dialog.addEventListener('close',() => {
+  document.body.classList.remove('printHandoff')
+  $('#printSheet').replaceChildren()
+})
+
 function menu(anchor,items,className='') {
   popup.replaceChildren(...items)
   popup.className = className
@@ -907,7 +1311,12 @@ $('#new').onclick = e => menu(e.currentTarget,[
 function download() {
   const copy = $('article').cloneNode(true)
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
-  copy.querySelectorAll('#tag,#openItems').forEach(el => el.remove())
+  copy.querySelectorAll('#tag,#openItems,#carried,#round,.carriedBadge').forEach(el => el.remove())
+  copy.querySelectorAll('.offstage,.carriedText').forEach(el => el.classList.remove('offstage','carriedText'))
+  copy.querySelectorAll('[data-carried],[data-seen]').forEach(el => {
+    el.removeAttribute('data-carried')
+    el.removeAttribute('data-seen')
+  })
   copy.querySelectorAll('.roomBadge').forEach(el => el.replaceWith(element('span',' ['+el.textContent+']','linkedRoom')))
   copy.querySelectorAll('[data-comment],[data-room-link]').forEach(el => el.replaceWith(...el.childNodes))
   copy.querySelectorAll('[data-patient-id]').forEach(el => el.removeAttribute('data-patient-id'))
@@ -998,11 +1407,15 @@ $('#trash').onclick = () => {
   openDialog('Trash',...items.length ? items : [element('p','Trash is empty')])
 }
 $('#more').onclick = e => {
-  const actions = [option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download)]
+  const actions = []
+  if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
+  actions.push(option('Show what changed',GitCompare,showChanges),option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (!preview) actions.push(
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
       const name = rounds ? roundsName() : nameOf(latest(current))+' copy'
-      newDoc(current.folder,makeDoc(current.folder,name,editor.getHTML(),rounds))
+      const {tr,schema} = editor.state
+      const html = rounds ? getHTMLFromFragment(carryForward(tr,latest(current).at).doc.content,schema) : editor.getHTML()
+      newDoc(current.folder,makeDoc(current.folder,name,html,rounds))
     }),
     option('Move to '+(current.folder==='NICU'?'Personal':'NICU'),FolderInput,() => {
       current.folder = current.folder==='NICU'?'Personal':'NICU'

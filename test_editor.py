@@ -3,6 +3,7 @@
 Add chromium or webkit to run one browser, for example to run both at the same time.
 """
 import json
+import re
 import sys
 from pathlib import Path
 from tempfile import mkdtemp
@@ -605,7 +606,8 @@ def review(browser, width):
     button('New document').click()
     button('Blank document').click()
     body.click()
-    page.keyboard.type('Earlier note')
+    # One insertion, so a clock tick cannot split the passage into two timestamps.
+    page.keyboard.insert_text('Earlier note')
     stamp = body.locator('time').first.get_attribute('datetime')
     select(body,'Earlier note')
     button('Assign to room').click()
@@ -811,12 +813,467 @@ def workspace(browser, width):
     context.close()
     print(browser.browser_type.name,'workspace passed',flush=True)
 
+def start(browser,width,errors):
+    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    page = context.new_page()
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.set_default_timeout(3000)
+    page.goto(url)
+    return page
+
+def add_list(page,text):
+    """Append patients through the existing paste field."""
+    page.locator('#tag').click()
+    page.locator('.patientPaste').evaluate('''(field,text) => {
+        const data = new DataTransfer()
+        data.setData('text/plain',text)
+        field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    }''',text)
+    expect(page.locator('dialog')).to_be_hidden()
+
+def new_rounds(page,text):
+    if page.get_by_role('button',name='Open sidebar').is_visible():
+        page.get_by_role('button',name='Open sidebar').click()
+    page.get_by_role('button',name='New document',exact=True).click()
+    page.get_by_role('button',name='New rounds',exact=True).click()
+    page.get_by_role('button',name='Close',exact=True).click()
+    add_list(page,text)
+
+def carried(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def html():
+        return page.evaluate("""() => { const w = JSON.parse(localStorage['folio.workspace.1'])
+            return w.docs.find(d => d.id===w.active).versions[0].html }""")
+    total = page.locator('#carried')
+    expect(total).to_be_hidden()
+    option('Copy rounds for today')
+    # Only sections with text wait for review. Empty template sections do not.
+    count = html().count('data-carried=')
+    expect(total).to_have_text(f'To review ({count})')
+    expect(body.locator('.carriedBadge')).to_have_count(count)
+    heme = body.locator('h2[data-band="7"]')
+    expect(heme.nth(0)).to_have_attribute('data-carried',str(page.evaluate("Number(document.querySelector('h2[data-carried]').dataset.carried)")))
+    assert heme.nth(1).get_attribute('data-carried') is None
+    page.screenshot(path=artifacts / f'folio-carried-{width}.png')
+    # Comparing right after the copy finds nothing, since only review status differs.
+    option('Show what changed')
+    expect(dialog.locator('.changeSummary')).to_have_text('No text changes.')
+    button('Close').click()
+    # An edit clears its own section and its neighbours stay. Undo restores the text and the status.
+    resp = body.locator('p').filter(has_text='Comfortable on room air')
+    resp.click()
+    page.keyboard.press('End')
+    page.keyboard.type(' Edited')
+    expect(total).to_have_text(f'To review ({count-1})')
+    assert body.locator('h2[data-band="3"]').first.get_attribute('data-carried') is None
+    assert body.locator('h2[data-band="4"]').first.get_attribute('data-carried')
+    button('Undo').click()
+    expect(resp).not_to_contain_text('Edited')
+    expect(total).to_have_text(f'To review ({count})')
+    button('Redo').click()
+    expect(total).to_have_text(f'To review ({count-1})')
+    # Formatting is not a review.
+    page.locator('.tiptap p').filter(has_text='Sinus rhythm').click(click_count=3)
+    button('Bold').click()
+    expect(total).to_have_text(f'To review ({count-1})')
+    button('Mark Cardio/Vasc reviewed').first.click()
+    expect(total).to_have_text(f'To review ({count-2})')
+    # Sorting in a new patient neither clears nor moves the status.
+    add_list(page,'02 | Fictional arrival')
+    expect(body.locator('h1').first).to_contain_text('Bed 02')
+    expect(total).to_have_text(f'To review ({count-2})')
+    expect(body.locator('h1').first).not_to_have_attribute('data-carried',re.compile('.'))
+    total.click()
+    page.screenshot(path=artifacts / f'folio-carried-list-{width}.png')
+    before = html().count('data-carried=')
+    dialog.get_by_role('button',name='Mark all reviewed for Bed 09 · Stroke observation').click()
+    assert html().count('data-carried=') < before
+    button('Undo').click()
+    assert html().count('data-carried=') == before
+    page.reload()
+    expect(total).to_have_text(f'To review ({before})')
+    # Text still waiting keeps its first date when it is copied again.
+    page.evaluate("""() => { const w = JSON.parse(localStorage['folio.workspace.1'])
+        const v = w.docs.find(d => d.id===w.active).versions[0]
+        v.html = v.html.replace(/data-carried="\\d+"/g,'data-carried="1700000000000"').replace(/data-carried="1700000000000"/,'data-carried="x"')
+        window.changed = JSON.stringify(w) }""")
+    changed = page.evaluate('window.changed')
+    page.goto('about:blank')
+    page.goto(url)
+    page.evaluate("v => localStorage.setItem('folio.workspace.1',v)",changed)
+    page.reload()
+    expect(total).to_have_text(f'To review ({before-1})')
+    option('Copy rounds for today')
+    assert html().count('data-carried="1700000000000"') == before-1
+    # Status never leaves in a download.
+    button('Document options').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    out = info.value.path().read_text().split('<body>')[1]
+    assert 'Comfortable on room air' in out
+    for private in ('data-carried','data-seen','carriedBadge','carriedText','Carried from','To review','Start rounding'):
+        assert private not in out,private
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'carried forward passed',flush=True)
+
+def rounding(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, bar = page.locator('.tiptap'), page.locator('#roundBar')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def texts():
+        return body.locator('h1').all_text_contents()
+    heads = texts()
+    button('Start rounding').click()
+    expect(bar).to_contain_text('Bed 04 · Postoperative monitoring')
+    expect(bar).to_contain_text('1 of 3 · 0 seen')
+    expect(body.locator('h1:visible')).to_have_count(1)
+    expect(button('Previous patient')).to_be_disabled()
+    expect(bar.locator('.roundItems button')).to_have_count(1)
+    assert page.evaluate('document.body.scrollWidth <= innerWidth')
+    page.screenshot(path=artifacts / f'folio-rounding-{width}.png')
+    button('Mark seen').click()
+    expect(bar).to_contain_text('1 of 3 · 1 seen')
+    button('Next patient').click()
+    expect(body.locator('h1:visible')).to_contain_text('Bed 07')
+    expect(button('Mark seen')).to_be_visible()
+
+    # Joins at either edge, and select-all, must not touch a hidden neighbour.
+    full = body.inner_html()
+    def caret(where):
+        page.evaluate("""where => {
+            const h = [...document.querySelectorAll('.tiptap > *')].filter(e => e.offsetParent)
+            const el = where==='start' ? h[0] : h.at(-1), range = document.createRange()
+            range.selectNodeContents(el)
+            range.collapse(where==='start')
+            document.querySelector('.tiptap').focus()
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            document.dispatchEvent(new Event('selectionchange'))
+        }""",where)
+    caret('start')
+    page.keyboard.press('Backspace')
+    caret('end')
+    page.keyboard.press('Delete')
+    assert texts()==heads
+    assert body.inner_html().count('<p')==full.count('<p')
+    others = body.locator('.offstage').all_text_contents()
+    page.keyboard.press('Control+a')
+    page.keyboard.type('Replaced')
+    expect(body.locator('h1:visible')).to_contain_text('Replaced')
+    assert body.locator('.offstage').all_text_contents()==others
+    expect(body.locator('h1')).to_have_count(3)
+    for _ in range(4):
+        if texts()==heads: break
+        button('Undo').click()
+    assert texts()==heads
+
+    # Ordinary editing works and stays with the visible patient.
+    note = body.locator('p').filter(has_text='Awake and conversant')
+    note.click()
+    page.keyboard.press('End')
+    page.keyboard.type(' *** Fictional task')
+    expect(bar.locator('.roundItems button')).to_have_count(2)
+    # Adding a patient sorts it into place and shows it. Undo returns to a real patient.
+    page.locator('.roundName').click()
+    button('Add patient',page.locator('dialog')).click()
+    page.get_by_label('Bed',exact=True).fill('05')
+    page.get_by_label('Primary issue',exact=True).fill('Fictional arrival')
+    page.locator('dialog form button').click()
+    expect(bar).to_contain_text('Bed 05 · Fictional arrival')
+    expect(bar).to_contain_text('2 of 4 · 1 seen')
+    expect(body.locator('h1:visible')).to_have_count(1)
+    button('Next patient').click()
+    expect(body.locator('h1:visible')).to_contain_text('Bed 07')
+    # Another patient can be removed from the list without leaving the round.
+    page.locator('.roundName').click()
+    expect(page.locator('dialog .seenNote')).to_have_count(1)
+    page.once('dialog',lambda d:d.accept())
+    button('Remove bed 05').click()
+    expect(bar).to_contain_text('Bed 07 · Seizure monitoring')
+    expect(bar).to_contain_text('2 of 3 · 1 seen')
+    # Removing the visible patient moves on to the next.
+    page.locator('.roundName').click()
+    page.once('dialog',lambda d:d.accept())
+    button('Remove bed 07').click()
+    expect(bar).to_contain_text('Bed 09')
+    button('Undo').click()
+    expect(body.locator('h1')).to_have_count(3)
+    expect(body.locator('h1:visible')).to_have_count(1)
+
+    # Exports always hold every patient.
+    button('End rounding').click()
+    button('Start rounding').click()
+    expect(bar).to_contain_text('Bed 07')
+    page.emulate_media(media='print')
+    expect(body.locator('h1:visible')).to_have_count(3)
+    expect(bar).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    assert 'class="offstage' not in info.value.path().read_text()
+    button('End rounding').click()
+    expect(bar).to_be_hidden()
+    expect(body.locator('h1:visible')).to_have_count(3)
+    page.reload()
+    button('Start rounding').click()
+    expect(bar).to_contain_text('2 of 3 · 1 seen')
+    # A patient seen on an earlier day counts as not seen, and a new day starts clean.
+    page.clock.set_fixed_time('2030-01-02T15:00:00Z')
+    button('End rounding').click()
+    button('Start rounding').click()
+    expect(bar).to_contain_text('Bed 04')
+    expect(bar).to_contain_text('0 seen')
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    expect(bar).to_be_hidden()
+    expect(body.locator('[data-seen]')).to_have_count(0)
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'rounding passed',flush=True)
+
+def changes(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def show():
+        button('Document options').click()
+        button('Show what changed').click()
+    def group(text):
+        return dialog.locator('.changeGroup').filter(has=page.locator('h3',has_text=text))
+    show()
+    expect(dialog.locator('.changePick option')).to_have_count(1)
+    button('Close').click()
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    # Replace a word, delete a line, and add one that looks like markup.
+    def edit(old,new):
+        body.locator('p').filter(has_text=old).evaluate("""(p,old) => {
+            const walk = document.createTreeWalker(p,NodeFilter.SHOW_TEXT)
+            let n; while ((n = walk.nextNode()) && !n.data.includes(old)) {}
+            const at = n.data.indexOf(old), range = document.createRange()
+            range.setStart(n,at); range.setEnd(n,at+old.length)
+            p.closest('.tiptap').focus()
+            getSelection().removeAllRanges(); getSelection().addRange(range)
+            document.dispatchEvent(new Event('selectionchange'))
+        }""",old)
+        if new: page.keyboard.type(new)
+        else: page.keyboard.press('Delete')
+    edit('room air','two litres')
+    edit('Afebrile overnight.','')
+    edit('No interval change.','<img src=x onerror=window.bad=1>')
+    show()
+    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 2 unchanged')
+    resp = group('Bed 04')
+    expect(resp.locator('del').first).to_have_text('room air.')
+    expect(resp.locator('ins').first).to_have_text('two litres.')
+    expect(resp.locator('del').filter(has_text='Afebrile overnight.')).to_have_count(1)
+    expect(resp.locator('ins').filter(has_text='<img')).to_have_count(1)
+    assert page.evaluate('window.bad') is None
+    page.screenshot(path=artifacts / f'folio-changes-{width}.png')
+    # Choosing the original document gives the same answer.
+    dialog.locator('select').select_option(label=dialog.locator('option').filter(has_text='Neuro ICU Rounds').inner_text())
+    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 2 unchanged')
+    button('Go to note').click()
+    expect(dialog).to_be_hidden()
+    # A different name in the same bed is never treated as the same patient unasked.
+    body.locator('h1 strong').nth(2).evaluate("""n => {
+        const range = document.createRange(); range.selectNodeContents(n)
+        n.closest('.tiptap').focus(); getSelection().removeAllRanges(); getSelection().addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+    }""")
+    page.keyboard.type('Another person')
+    show()
+    expect(dialog.locator('.changeSummary')).to_have_text('1 changed · 1 new · 1 removed · 1 unchanged')
+    dialog.get_by_role('button',name='Same patient as bed 09').click()
+    expect(dialog.locator('.changeSummary')).to_have_text('2 changed · 1 unchanged')
+    expect(group('Bed 09').locator('h4')).to_have_text(['Heading'])
+    button('Close').click()
+    # From History, the comparison starts at the version on screen.
+    button('History').click()
+    page.locator('.version').last.click()
+    button('Show what changed').click()
+    expect(dialog.locator('.changeSummary')).to_contain_text('1 changed')
+    button('Close').click()
+    button('Close history').click()
+    # Plain documents compare without patient groups, checkboxes included.
+    if width<1000: button('Open sidebar').click()
+    button('New document').click()
+    button('Blank document').click()
+    body.click()
+    button('Checklist').click()
+    page.keyboard.type('Buy fictional milk')
+    page.keyboard.press('Control+s')
+    body.locator('input[type=checkbox]').check()
+    show()
+    dialog.locator('select').select_option(index=0)
+    expect(dialog.locator('del')).to_have_text('☐')
+    expect(dialog.locator('ins')).to_have_text('☑')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'changes passed',flush=True)
+
+def new_list(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def review(text):
+        page.locator('#tag').click()
+        button('Update from a new list').click()
+        page.get_by_label('New patient list').fill(text)
+        button('Review changes').click()
+    def match(name):
+        return page.get_by_label('Match for '+name,exact=True)
+    def heads():
+        return [h.strip() for h in body.locator('h1').all_text_contents()]
+    new_rounds(page,'1234 Sample\nNeuro: Sample note\nH22-2 Test\nNeuro: Test note\nH22-10 Example\nNeuro: Example note\nG20-3 Demo\nNeuro: Demo note')
+    original = heads()
+    page.locator('#tag').click()
+    button('Update from a new list').click()
+    page.get_by_label('New patient list').fill('nothing useful here at all')
+    button('Review changes').click()
+    expect(dialog).to_contain_text('No patients found')
+    button('Close').click()
+    # Same, renamed bed, moved, brand new, and one missing.
+    review('Census\n1234 Sample\nH22-2 Newcomer\nH22-7 Example\nG20-9 Arrival')
+    expect(match('Bed 1234 · Sample')).to_have_value('0')
+    expect(match('Bed H22-2 · Newcomer')).to_have_value('')
+    expect(match('Bed H22-7 · Example')).to_have_value('')
+    expect(match('Bed G20-9 · Arrival')).to_have_value('-1')
+    expect(dialog.locator('.unsure')).to_have_count(2)
+    expect(dialog.locator('.goneRow')).to_have_count(3)
+    expect(dialog).to_contain_text('Census')
+    page.screenshot(path=artifacts / f'folio-new-list-{width}.png')
+    button('Update list').click()
+    expect(dialog).to_be_visible()
+    assert heads()==original
+    match('Bed H22-2 · Newcomer').select_option('-1')
+    match('Bed H22-7 · Example').select_option(label='Keep note from Bed 1234 · Sample')
+    button('Update list').click()
+    expect(dialog.get_by_role('alert')).to_contain_text('Two rows keep the same note')
+    match('Bed H22-7 · Example').select_option(label='Keep note from Bed H22-10 · Example')
+    expect(dialog.locator('.goneRow')).to_have_count(2)
+    page.get_by_label('Remove Bed H22-2 · Test').check()
+    button('Update list').click()
+    expect(page.locator('#toast')).to_have_text('2 added · 1 moved · 1 removed')
+    assert [h.replace('Bed ','') for h in heads()]==['1234 Sample','G20-3 Demo','G20-9 Arrival','H22-2 Newcomer','H22-7 Example'],heads()
+    # Every kept note stays under its own heading, and the removed note is gone.
+    def under(bed):
+        return body.evaluate("""(b,bed) => { let out='',on=false
+            for (const e of b.children) { if (e.tagName==='H1') on = e.textContent.includes(bed); else if (on) out += e.textContent+'\\n' }
+            return out }""",bed)
+    assert 'Example note' in under('H22-7') and 'Sample note' in under('1234') and 'Demo note' in under('G20-3')
+    assert 'note' not in under('H22-2')
+    assert 'Test note' not in body.inner_text()
+    button('Undo').click()
+    assert heads()==original
+    assert 'Test note' in under('H22-2')
+    button('Redo').click()
+    assert len(heads())==5
+    # The same list again changes nothing, and leaving notes unticked keeps them.
+    review('1234 Sample\nG20-9 Arrival')
+    button('Update list').click()
+    expect(page.locator('#toast')).to_have_text('The list already matches')
+    assert len(heads())==5
+    # Two patients swapping rooms keep their own notes.
+    review('1234 Demo\nG20-3 Sample')
+    match('Bed 1234 · Demo').select_option(label='Keep note from Bed G20-3 · Demo')
+    match('Bed G20-3 · Sample').select_option(label='Keep note from Bed 1234 · Sample')
+    button('Update list').click()
+    expect(dialog).to_be_hidden()
+    assert 'Demo note' in under('1234') and 'Sample note' in under('G20-3')
+    # Removing a later patient stays exact after an earlier bed code changes length.
+    review('H22-30 Demo')
+    match('Bed H22-30 · Demo').select_option(label='Keep note from Bed 1234 · Demo')
+    page.get_by_label('Remove Bed G20-9 · Arrival').check()
+    button('Update list').click()
+    expect(dialog).to_be_hidden()
+    assert [h.replace('Bed ','') for h in heads()]==['G20-3 Sample','H22-2 Newcomer','H22-7 Example','H22-30 Demo'],heads()
+    assert 'Sample note' in under('G20-3') and 'Demo note' in under('H22-30')
+    button('Undo').click()
+    # Note text in the list is offered for new patients and disclosed for kept ones.
+    review('1234 Demo\nNeuro: Later text')
+    expect(dialog.locator('.attention:visible')).to_contain_text('Later text')
+    button('Close').click()
+    # A repeated bed is always the user's decision.
+    review('H22-7 Example\nH22-7 Example')
+    expect(dialog.locator('.unsure')).to_have_count(2)
+    page.reload()
+    assert len(heads())==5
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'new list passed',flush=True)
+
+def handoff(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    # A private comment must not reach the sheet.
+    body.locator('p').filter(has_text='Confirm EEG report.').click(click_count=3)
+    page.locator('#tools').get_by_role('button',name='Comment').click()
+    page.locator('dialog textarea').fill('Private remark')
+    button('Save comment').click()
+    button('Close comments').click()
+    option('Copy rounds for today')
+    option('Handoff sheet')
+    rows = dialog.locator('.handoff tbody tr')
+    expect(rows).to_have_count(3)
+    expect(rows.nth(0)).to_contain_text('Neuro ICU · Family meeting at 11 AM')
+    expect(rows.nth(0)).not_to_contain_text('DISPO')
+    expect(rows.nth(0).locator('li')).to_have_text(['*** Confirm final imaging report before handoff.'])
+    expect(rows.nth(1)).to_contain_text('carried forward, not reviewed')
+    expect(rows.nth(2).locator('td').last).to_contain_text('—')
+    page.screenshot(path=artifacts / f'folio-handoff-{width}.png')
+    page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.sent = {}
+        DataTransfer.prototype.setData = function(type,value) { window.sent[type] = value; return set.call(this,type,value) } }""")
+    button('Copy').click()
+    expect(button('Copied')).to_be_visible()
+    sent = page.evaluate('window.sent')
+    assert 'Bed 07 · Seizure monitoring\nDispo: Neuro ICU\n- Confirm EEG report.' in sent['text/plain'],sent['text/plain']
+    for text in sent.values():
+        assert 'Private remark' not in text and 'data-' not in text
+    page.emulate_media(media='print')
+    expect(page.locator('#printSheet table')).to_be_visible()
+    expect(body).to_be_hidden()
+    expect(dialog).to_be_hidden()
+    if width==1440:
+        page.pdf(path=artifacts / 'folio-handoff.pdf',prefer_css_page_size=True,print_background=True)
+    page.emulate_media(media='null')
+    button('Close').click()
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    expect(page.locator('#printSheet')).to_be_hidden()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'handoff passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,exercise,carried,rounding,changes,new_list,handoff)
+
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']
     print('Test artifacts in',artifacts,flush=True)
     with sync_playwright() as pw:
         def run(browser,width):
-            for scenario in (review,rounds_paste,timed_edits,workspace,exercise):
+            for scenario in scenarios:
                 scenario(browser,width)
         if 'chromium' in chosen:
             with pw.chromium.launch() as chromium:

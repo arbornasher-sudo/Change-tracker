@@ -69,10 +69,10 @@ header{height:64px;padding:0 23px 0 28px;gap:14px}
 article{max-width:880px;margin:auto;background:white;min-height:calc(100dvh - 150px);border:1px solid #dfe3de;border-radius:6px;padding:42px clamp(32px,4vw,58px) 72px;box-shadow:0 2px 9px #20282308}
 #title{display:block;resize:none;overflow:hidden;border:0;outline:0;padding:0;width:100%;font:700 38px/1.18 Georgia,serif;letter-spacing:-1.35px}
 .metadata{font-size:13.5px;color:var(--muted);margin:8px 0 24px;border-bottom:1px solid var(--line);padding-bottom:16px;gap:16px;flex-wrap:wrap}
-#date svg,#tag svg,#openItems svg{width:16px}
+#date svg,#tag svg,#openItems svg,#carried svg,#round svg{width:16px}
 #date{gap:7px}
-#tag,#openItems{color:var(--green);font-weight:550;font-size:13.5px;gap:6px;min-height:30px;margin-left:auto}
-#openItems:not([hidden])+#tag{margin-left:0}
+#tag,#openItems,#carried,#round{color:var(--green);font-weight:550;font-size:13.5px;gap:6px;min-height:30px}
+#date{margin-right:auto}
 #editor{cursor:text}
 .tiptap{outline:0;white-space:pre-wrap;overflow-wrap:anywhere;min-height:55vh;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .tiptap:has(>p:only-child>br:only-child):before{content:"Start writing…";color:#929a95;float:left;height:0;pointer-events:none}
@@ -166,7 +166,7 @@ dialog::backdrop{background:#1628224d}
   #tools .format{width:97px}
   #folder,.slash,#status:not(.warning) span,#history span{display:none}
   .metadata{gap:4px;font-size:12px;padding-bottom:9px;margin-bottom:16px}
-  #tag,#openItems{font-size:12px;padding:0 3px}
+  #tag,#openItems,#carried,#round{font-size:12px;padding:0 3px}
   #scroll{padding:0}
   article{border:0;padding:24px 16px;min-height:100%;border-radius:0}
   #title{font-size:29px}
@@ -184,7 +184,7 @@ dialog::backdrop{background:#1628224d}
   :root{background:white}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   html,body,main,#work,#scroll,article{display:block!important;overflow:visible!important;height:auto;min-height:0;padding:0!important;margin:0!important;background:white;border:0;box-shadow:none;max-width:none}
-  #sidebar,#shade,header,#tools,#versions,#toast,#tag,#openItems,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
+  #sidebar,#shade,header,#tools,#versions,#toast,#tag,#openItems,#carried,#round,#roundBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
   .rounds #printList{display:block}
   .rounds .metadata{border-bottom:2px solid #ffd966;margin-bottom:10px;padding-bottom:8px}
   #title{font:700 18pt Arial;letter-spacing:0}
@@ -313,3 +313,96 @@ nav>button.match span{flex:1}
 #contents #backupNote{margin:16px 0 0;line-height:1.5}
 #contents>p{line-height:1.5}
 @media(max-width:1020px){.openGroup button,#trash,#backup{min-height:41px}}
+
+/* Rounding one patient at a time */
+.rounds .metadata{gap:6px 7px}
+.metadata button{padding:0 6px}
+#printSheet{display:none}
+#round{border:1px solid #b5daca;padding:0 9px}
+#carried{color:#7d5a00}
+#roundBar{background:white;border-bottom:1px solid var(--line);flex:none;padding:8px clamp(10px,3vw,40px)}
+.roundMain{display:flex;align-items:center;gap:6px;max-width:880px;margin:auto}
+.roundMain button{min-height:46px;min-width:46px}
+.roundMain .roundName{flex:1 1 0;min-width:0;flex-direction:column;gap:1px;font-weight:650;font-size:16px}
+.roundName span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.roundName small{font-weight:400;color:var(--muted);font-size:12.5px}
+.seenButton{border:1px solid var(--line)}
+.roundItems{display:flex;flex-wrap:wrap;gap:6px;max-width:880px;margin:8px auto 2px;max-height:110px;overflow:auto}
+.roundItems button{flex-shrink:1;max-width:100%;min-height:36px;background:#fff8e1;font-size:13px;line-height:1.35;padding:5px 10px}
+.roundItems svg{width:15px}
+.rounding :is(#title,.metadata){display:none}
+#contents small.seenNote{color:var(--green);margin:-2px 0 4px}
+
+/* Text carried from an earlier day */
+@media screen{
+  .offstage{display:none!important}
+  .tiptap .carriedText{opacity:.72;border-left:2px dashed #b99a4b;padding-left:8px}
+  .rounds .tiptap h1+p.carriedText{opacity:1;border-left:0;padding-left:17px}
+  .rounds .tiptap p[data-band=dispo].carriedText{opacity:1}
+  .carriedBadge{float:right;min-height:0;padding:2px 8px;border-radius:5px;background:#fff3cf;color:#5f4500;font:600 11.5px/1.5 Arial,sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap}
+  button.carriedBadge:hover:not(:disabled){background:#ffe59c}
+}
+#contents .openGroup button small{margin:0;white-space:nowrap;order:1}
+.openGroup button:has(small) span{order:2;margin-right:auto}
+.openGroup .reviewAll{justify-content:flex-end;color:var(--green);font-weight:600}
+
+/* Comparison, list update and handoff */
+dialog.wide{width:min(820px,95vw)}
+#compare{width:100%;margin:-12px 0 16px}
+.changePick{display:block;font-weight:550}
+#contents :is(.changePick,.updateForm) select{width:100%;min-height:44px;font:inherit;font-weight:400;font-size:16px;color:var(--ink);background:white;border:1px solid #c6cfc9;border-radius:7px;padding:8px;margin-top:6px}
+.changeSummary{font-weight:600}
+.changeGroup{border:1px solid var(--line);border-radius:9px;padding:12px 16px;margin:12px 0}
+.changeGroup h3{display:flex;align-items:center;gap:10px;margin:0;font-size:16px;overflow-wrap:anywhere}
+.changeGroup h3 span{font-size:12px}
+.changeGroup h3>span{padding:2px 8px;border-radius:5px;background:var(--mint);color:var(--green)}
+.changeGroup.removed h3>span{background:#fbe4df;color:#8f2413}
+.changeGroup h3 button{margin-left:auto;color:var(--green);flex-direction:row-reverse;gap:3px}
+.changeGroup h4{margin:12px 0 4px;font-size:13px;color:var(--muted)}
+.diff p{margin:3px 0;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff .same{color:var(--muted)}
+.diff ins{background:#d6f0e1;color:#0b4a38;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.diff del{background:#fbe4df;color:#8f2413}
+.samePatient{margin-top:8px;background:#fff8e1;font-size:13px;flex-shrink:1;line-height:1.4;padding:6px 10px}
+.updateForm textarea{width:100%;border:1px solid #c6cfc9;border-radius:7px;padding:10px;margin-bottom:12px;font-size:16px;resize:vertical}
+.updateForm h3{font-size:15px;margin:20px 0 4px}
+.listRow{display:grid;grid-template-columns:1fr 1.3fr;align-items:center;gap:2px 14px;border-top:1px solid var(--line);padding:8px 0}
+.listRow b{overflow-wrap:anywhere}
+#contents .listRow select{margin:0;grid-column:2;grid-row:1}
+.listRow.unsure{background:#fff8e1;margin:0 -10px;padding:8px 10px}
+#contents .listRow small{margin:0;grid-column:1/-1;line-height:1.4}
+#contents .updateForm small.attention{color:#7d3b00}
+.goneRow{display:flex;align-items:center;gap:10px;min-height:41px;flex-wrap:wrap}
+#contents .goneRow input{width:19px;height:19px;margin:0;accent-color:var(--green)}
+#contents .goneRow small{margin:0}
+#contents small[role=alert]{color:#a12217;margin:10px 0}
+.handoff{overflow-x:auto}
+.handoff h2{font-size:18px;margin:0}
+.handoff p{margin:4px 0 12px;color:var(--muted)}
+.handoff td{vertical-align:top;white-space:pre-line}
+#contents .handoff td{border-width:1px;padding:8px 10px;width:auto!important}
+.handoff :is(td,th):first-child{white-space:nowrap}
+.handoff ul{margin:0;padding-left:16px;white-space:normal}
+#contents .handoff small{margin:4px 0 0;color:#7d5a00}
+.handoff+.editActions{margin-top:16px}
+@media(max-width:1020px){#carried,#round{min-height:41px}}
+@media(max-width:760px){
+  .listRow{grid-template-columns:1fr}
+  #contents .listRow select{grid-column:1;grid-row:auto}
+  .roundMain{flex-wrap:wrap;justify-content:space-between}
+  .roundMain .roundName{order:-1;flex-basis:100%}
+  .handoff table{min-width:560px}
+  #compare{margin:0}
+}
+@media print{
+  .carriedBadge{display:none}
+  .printHandoff main{display:none!important}
+  .printHandoff #printSheet{display:block}
+  #printSheet h2{font:700 14pt Arial}
+  #printSheet p{margin:2pt 0 8pt}
+  #printSheet :is(td,th){font:9.5pt/1.3 Arial;padding:4pt 6pt}
+  #printSheet th{background:#2e3a4e;color:white}
+  #printSheet :is(td,th):first-child{width:11%;font-weight:bold}
+  #printSheet tr{break-inside:avoid}
+  #printSheet small{display:block;margin-top:3pt}
+}

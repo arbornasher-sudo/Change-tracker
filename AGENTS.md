@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs five scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs ten scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -36,6 +36,8 @@ The export command verifies the ZIP entries. Run tests separately. The standalon
 | `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
 | `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
 | `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
+| `compare.js` | Plain-text outline of a note, line and word comparison, patient pairing, match suggestions for a new list |
+| `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `samples.js` | Fictional starter content, section order, blank patient template, initial document shape |
 | `timed-edits.js` | Insertion timestamps, style cutoff, hover and tap hints |
@@ -61,6 +63,10 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - The patient heading is an H1 with `data-band="patient"`. Numeric H2 bands map to the ordered `sections` array. Dispo and review flags use special bands. Keep prior band meanings stable when extending this list.
 - `patients()` calculates each physical range before sorting for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
 
+- Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
+- The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
+- `compareNotes()` and `suggestMatches()` pair patients only on room and name together. Anything else must be confirmed by the user. Never remove a note because it is missing from a pasted list.
+
 **Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
 
 - `assignRoom()` links by a stable heading ID. Room labels can change. Removed destinations must offer reassignment. Restrict moves that would split a comment or swallow headings and tables.
@@ -75,6 +81,11 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
 | `timed_edits` | Time cutoffs, styling, timestamps, undo, history, hover and touch hints |
 | `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups and two-tab refresh |
+| `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
+| `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
+| `changes` | Added and removed text, patient pairing, comparison from History, checkboxes |
+| `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
+| `handoff` | Sheet contents, copy, print and comment privacy |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
 
 Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.

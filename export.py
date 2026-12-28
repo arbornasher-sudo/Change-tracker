@@ -12,7 +12,7 @@ files = [
     'README.md', 'AGENTS.md', '.superdesign/design-system.md', '.gitignore',
     'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
     'page.html', 'editor.css', 'editor.js', 'annotations.js', 'timed-edits.js',
-    'rounds-paste.js', 'workspace.js', 'samples.js', 'test_editor.py', 'index.html',
+    'rounds-paste.js', 'compare.js', 'rounding.js', 'workspace.js', 'samples.js', 'test_editor.py', 'index.html',
 ]
 contents = {name: (root / name).read_bytes() for name in files}
 licenses = {}

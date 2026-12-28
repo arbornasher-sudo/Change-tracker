@@ -36,7 +36,8 @@ The export command verifies the ZIP entries. Run tests separately. The standalon
 | `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
 | `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
 | `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
-| `compare.js` | Plain-text outline of a note, line and word comparison, patient pairing, match suggestions for a new list |
+| `compare.js` | Outline of a note with word positions, line and word comparison, patient pairing, match suggestions for a new list |
+| `compare-view.js` | Read-only view of a comparison: marks on the newer note, match prompts and patients missing from it |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `samples.js` | Fictional starter content, section order, blank patient template, initial document shape |
@@ -65,7 +66,8 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
-- `compareNotes()` and `suggestMatches()` pair patients only on room and name together. Anything else must be confirmed by the user. Never remove a note because it is missing from a pasted list.
+- `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
+- The comparison is a second, read-only view. The live editor stays in the page, hidden on screen only, so print and download never contain marks or old text. Keep it out of storage. A failed comparison must say so and never read as "No text changes". Avoid "new", "removed" and "discharged" for patients, since the note cannot show that.
 
 **Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
 
@@ -83,7 +85,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups and two-tab refresh |
 | `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
 | `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
-| `changes` | Added and removed text, patient pairing, comparison from History, checkboxes |
+| `changes` | Marks in the note, Changes only, patient pairing, default earlier note, tables, checkboxes, failure message, clean storage, print and download |
 | `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
 | `handoff` | Sheet contents, copy, print and comment privacy |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |

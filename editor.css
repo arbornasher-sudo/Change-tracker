@@ -349,21 +349,42 @@ nav>button.match span{flex:1}
 /* Comparison, list update and handoff */
 dialog.wide{width:min(820px,95vw)}
 #compare{width:100%;margin:-12px 0 16px}
-.changePick{display:block;font-weight:550}
-#contents :is(.changePick,.updateForm) select{width:100%;min-height:44px;font:inherit;font-weight:400;font-size:16px;color:var(--ink);background:white;border:1px solid #c6cfc9;border-radius:7px;padding:8px;margin-top:6px}
-.changeSummary{font-weight:600}
-.changeGroup{border:1px solid var(--line);border-radius:9px;padding:12px 16px;margin:12px 0}
-.changeGroup h3{display:flex;align-items:center;gap:10px;margin:0;font-size:16px;overflow-wrap:anywhere}
-.changeGroup h3 span{font-size:12px}
-.changeGroup h3>span{padding:2px 8px;border-radius:5px;background:var(--mint);color:var(--green)}
-.changeGroup.removed h3>span{background:#fbe4df;color:#8f2413}
-.changeGroup h3 button{margin-left:auto;color:var(--green);flex-direction:row-reverse;gap:3px}
-.changeGroup h4{margin:12px 0 4px;font-size:13px;color:var(--muted)}
-.diff p{margin:3px 0;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-.diff .same{color:var(--muted)}
-.diff ins{background:#d6f0e1;color:#0b4a38;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-.diff del{background:#fbe4df;color:#8f2413}
-.samePatient{margin-top:8px;background:#fff8e1;font-size:13px;flex-shrink:1;line-height:1.4;padding:6px 10px}
+#contents .updateForm select{width:100%;min-height:44px;font:inherit;font-weight:400;font-size:16px;color:var(--ink);background:white;border:1px solid #c6cfc9;border-radius:7px;padding:8px;margin-top:6px}
+#compareBar{background:white;border-bottom:1px solid var(--line);flex:none;padding:8px clamp(10px,3vw,40px);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#compareBar[hidden]{display:none}
+#compareBar label{white-space:nowrap;display:flex;align-items:center;gap:8px;font-weight:550;flex:1 1 300px;min-width:0}
+#comparePick{min-width:0;max-width:330px;min-height:42px;font:inherit;font-weight:400;color:var(--ink);background:white;border:1px solid #c6cfc9;border-radius:7px;padding:6px 8px}
+#compareSummary{flex:1 1 340px;font-size:14px}
+#compareSummary.failed{color:#8f2413}
+#compareBar button{min-height:42px;min-width:42px}
+#compareBar button[aria-pressed]{border:1px solid var(--line)}
+#compareBar small{color:var(--muted);font-size:12.5px}
+#compared ins,#compareBar ins{background:#d6f0e1;color:#0b4a38;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+#compared del,#compareBar del{background:#fbe4df;color:#8f2413;text-decoration:line-through}
+#compared :is(ins,del) *{color:inherit}
+#compared .changeMark{white-space:pre-wrap}
+#compared .compareNote~br{display:none}
+#compared del{white-space:pre-wrap;overflow-wrap:anywhere}
+#compared .removedLines{display:block;padding:3px 10px;margin:4px 0}
+.removedSection{margin:12px 0;padding:8px 10px;border:1px dashed #d9a79c;border-radius:5px}
+.removedSection strong{display:block;font-size:13px;margin-bottom:4px}
+.compareNote{display:block;font:500 13px/1.5 Arial,sans-serif;letter-spacing:0;margin-top:5px;text-transform:none;color:#dfe8f2}
+.compareNote.unmatched{background:#fff8e1;color:#5f4500;padding:5px 10px;border-radius:5px}
+.compareNote>span{display:block}
+.compareNote button{display:inline-flex;min-height:36px;padding:3px 10px;font-size:13px;background:white;color:#125741;border:1px solid #b5daca}
+.compareNote button:hover{background:#dcefe6}
+.changesOnly .unchanged{display:none}
+#compared .tiptap{min-height:0}
+#compared li[data-checked=true]>div>p{text-decoration:none}
+.missingNotes{border-top:1px solid var(--line);margin-top:28px;padding-top:8px}
+.missingNotes h2{font-size:17px}
+.missingNotes details{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:0 14px}
+.missingNotes summary{cursor:pointer;font-weight:600;padding:11px 0}
+.missingNotes h3{font-size:13px;color:var(--muted);margin:8px 0 2px}
+.missingNotes p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px;line-height:1.5}
+@media screen{.comparing :is(#editor,#tools,#roundBar,#openItems,#carried,#tag,#round){display:none!important}}
+@media(max-width:760px){#compareBar label{flex-basis:100%}#comparePick{flex:1;max-width:none}}
+@media print{#compareBar,#compared{display:none!important}}
 .updateForm textarea{width:100%;border:1px solid #c6cfc9;border-radius:7px;padding:10px;margin-bottom:12px;font-size:16px;resize:vertical}
 .updateForm h3{font-size:15px;margin:20px 0 4px}
 .listRow{display:grid;grid-template-columns:1fr 1.3fr;align-items:center;gap:2px 14px;border-top:1px solid var(--line);padding:8px 0}

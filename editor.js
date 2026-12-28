@@ -24,6 +24,7 @@ import { makeDoc, samples, patientNote, sections } from './samples.js'
 import { packHistory, htmlOf, readBackup, mergeDocs } from './workspace.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
+import { showComparison, countOf } from './compare-view.js'
 import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
@@ -58,7 +59,7 @@ const storageKey = 'folio.workspace.1'
 const latest = doc => doc.versions[0]
 const nameOf = version => version.title.trim() || 'Untitled document'
 let persisted, workspace, locked = false, dirty = false
-let editor, rounds, editingSince = 0, preview = 0, toastTimeout
+let editor, rounds, editingSince = 0, preview = 0, comparing = null, toastTimeout
 const folded = new Set()
 function notify(message) {
   clearTimeout(toastTimeout)
@@ -117,7 +118,7 @@ window.addEventListener('beforeunload', e => {
 })
 // Pick up another tab's saved work when this one has nothing unsaved to lose.
 window.addEventListener('focus',() => {
-  if (locked || dirty || dialog.open || preview) return
+  if (locked || dirty || dialog.open || preview || comparing) return
   try {
     const stored = localStorage.getItem(storageKey)
     if (!stored || stored === persisted) return
@@ -227,6 +228,7 @@ title.onkeydown = e => {
   if (e.key === 'Enter') { e.preventDefault(); editor.commands.focus('start') }
 }
 function showPage(index=0) {
+  if (comparing) stopComparing()
   preview = index
   const v = current.versions[index]
   $('#printList').replaceChildren()
@@ -411,7 +413,7 @@ function openDialog(label, ...children) {
 }
 $('#close').onclick = () => dialog.close()
 function pasteRounds(view,event,slice,plain) {
-  if (preview || !event.clipboardData) return false
+  if (preview || comparing || !event.clipboardData) return false
   const {doc,schema,selection} = view.state
   const outside = dialog.open || event.target === title
   const replace = editor.isEmpty || (!outside && selection.from <= 1 && selection.to >= doc.content.size-1)
@@ -493,6 +495,10 @@ function orderRooms(tr) {
 }
 function jump(pos) {
   dialog.close()
+  if (comparing) {
+    if (narrow.matches) setSidebar(false)
+    return comparing.view.nodeDOM(pos)?.scrollIntoView({block:'start'})
+  }
   showRoom(pos)
   if (narrow.matches) setSidebar(false)
   if (!preview) {
@@ -754,7 +760,7 @@ function updateCensus() {
     item.title = 'Bed '+bed+' · '+issue
     group.append(item)
   }
-  if (!preview) group.append(button('Add patient',Plus,addPatient))
+  if (!preview && !comparing) group.append(button('Add patient',Plus,addPatient))
 }
 function listPatients(interactive=false) {
   const table = element('table','')
@@ -1007,86 +1013,164 @@ $('#carried').onclick = () => {
 
 // Compare the current note with an earlier version or another document.
 const parseNote = html => createNodeFromContent(html,editor.schema,{slice:false})
-function showChanges() {
-  const now = latest(current), today = new Date().setHours(0,0,0,0)
-  const older = current.versions.slice(1), choices = []
+const isRounds = doc => doc.rounds || latest(doc).html.includes('data-band="patient"')
+// Notes the one on screen can be compared with, and the most useful one to start from.
+function earlierNotes() {
+  const now = current.versions[preview], dayStart = new Date(now.at).setHours(0,0,0,0)
+  const older = current.versions.slice(preview+1), choices = []
   const stamp = v => new Date(v.at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
-  const usual = preview ? current.versions[preview] : older.find(v => v.at<today) || older.at(-1)
+  const others = workspace.docs.filter(d => d!==current && !d.trashed &&
+    (d.folder===current.folder || (rounds && isRounds(d))))
+  const previousRounds = rounds && others.filter(d => isRounds(d) && d.created<current.created)
+    .sort((a,b) => b.created-a.created)[0]
+  let usual = older.find(v => v.at<dayStart)
+  // A note pasted today starts from a blank version, so yesterday's document is the better start.
+  if (!usual) usual = previousRounds ? latest(previousRounds) : rounds ? older[0] : older.at(-1)
   // Long histories stay readable: recent edits, saved versions and the last edit of each day.
   older.forEach((v,i) => {
-    const lastOfDay = new Date(v.at).toDateString() !== new Date(current.versions[i].at).toDateString()
+    const lastOfDay = new Date(v.at).toDateString() !== new Date(current.versions[preview+i].at).toDateString()
     if (i<15 || v.label || lastOfDay || v===usual || i===older.length-1) choices.push({doc:current,version:v,
       name:stamp(v)+(v.label ? ' · '+v.label : v.location ? ' · '+v.location : '')})
   })
-  const own = choices.length
-  for (const doc of workspace.docs) if (doc!==current && !doc.trashed && doc.folder===current.folder) {
-    choices.push({doc,version:latest(doc),name:nameOf(latest(doc))+' · '+stamp(latest(doc))})
+  for (const doc of others) choices.push({doc,version:latest(doc),name:nameOf(latest(doc))+' · '+stamp(latest(doc))})
+  return {choices,usual}
+}
+// The live note stays in the page, hidden on screen only, so printing and downloads never show marks.
+function showChanges() {
+  if (comparing) return
+  const {choices,usual} = earlierNotes()
+  if (!choices.length) return notify('There is no earlier note to compare with yet')
+  const bar = $('#compareBar'), container = $('#compared'), scroll = $('#scroll')
+  const target = editor.state.doc
+  const clean = target.copy(withoutAnnotations(new Slice(target.content,0,0)).content)
+  const pick = element('select',''), summary = element('strong','')
+  pick.id = 'comparePick'
+  summary.id = 'compareSummary'
+  summary.role = 'status'
+  const start = choices.findIndex(c => c.version===usual)
+  if (start<0) pick.append(new Option('Choose a note…',''))
+  for (const [label,group] of [['This document',choices.filter(c => c.doc===current)],
+    ['Other documents',choices.filter(c => c.doc!==current)]]) {
+    if (!group.length) continue
+    const options = element('optgroup','')
+    options.label = label
+    for (const choice of group) options.append(new Option(choice.name,String(choices.indexOf(choice))))
+    pick.append(options)
   }
-  if (!choices.length) return openDialog('What changed',element('p','There is no earlier version to compare with yet.'))
-  const pick = element('select',''), result = element('div','','changes')
-  for (const [label,from,to] of [['This document',0,own],['Other documents',own,choices.length]]) {
-    if (from===to) continue
-    const group = element('optgroup','')
-    group.label = label
-    for (let i=from;i<to;i++) group.append(new Option(choices[i].name,String(i)))
-    pick.append(group)
-  }
-  pick.value = String(Math.max(0,choices.findIndex(c => c.version===usual)))
-  const target = preview ? parseNote(now.html) : editor.state.doc
-  let confirmed = new Map()
-  function render() {
-    const {doc,version} = choices[pick.value]
-    const rows = compareNotes(parseNote(htmlOf(doc,version)),target,confirmed)
-    const count = status => rows.filter(r => r.bed!==undefined && r.status===status).length
-    const isList = rows.some(r => r.bed!==undefined)
-    const summary = element('p',!rows.some(r => r.status!=='same') ? 'No text changes.' :
-      isList ? [['changed','changed'],['new','new'],['removed','removed'],['same','unchanged']]
-        .filter(([key]) => count(key)).map(([key,word]) => count(key)+' '+word).join(' · ') : 'Changed text')
-    summary.className = 'changeSummary'
-    summary.role = 'status'
-    result.replaceChildren(summary)
-    for (const row of rows) {
-      if (row.status==='same') continue
-      const box = element('section','','changeGroup '+row.status)
-      const head = element('h3',row.bed===undefined ? (isList ? 'General' : 'Text') : 'Bed '+row.bed+' · '+row.label)
-      if (row.status!=='changed') head.append(element('span',row.status==='new' ? 'New' : 'Removed'))
-      box.append(head)
-      if (row.pos!==undefined && !preview) head.append(button('Go to note',ChevronRight,() => jump(row.pos)))
-      for (const hit of row.candidates || []) {
-        const same = button('Same patient as bed '+hit.bed+' · '+hit.label+'? Compare them',GitCompare,() => {
-          confirmed.set(row.index,hit.index)
-          render()
-        })
-        same.className = 'samePatient'
-        box.append(same)
-      }
-      for (const part of row.parts) {
-        if (isList) box.append(element('h4',part.name))
-        const text = element('div','','diff')
-        for (const block of part.blocks) {
-          if (block.lines) {
-            const lines = block.lines.length>3 ? [block.lines[0],'…',block.lines.at(-1)] : block.lines
-            for (const line of lines) text.append(element('p',line,'same'))
-            continue
-          }
-          const line = element('p','')
-          block.parts.forEach((p,i) => {
-            if (i) line.append(' ')
-            line.append(p.type==='same' ? p.text : element(p.type,p.text))
-          })
-          text.append(line)
-        }
-        box.append(text)
-      }
-      result.append(box)
+  pick.value = start<0 ? '' : String(start)
+  let confirmed = new Map(), at = -1
+  function describe(rows,total) {
+    const beds = rows.filter(r => r.bed!==undefined), count = test => beds.filter(test).length
+    const text = total ? [countOf(total,'change')] : []
+    const here = count(r => r.status!=='missing')
+    if (total && here) text.push(count(r => r.status==='changed')+' of '+countOf(here,'patient'))
+    for (const [n,label] of [[count(r => r.candidates?.length),'to match'],
+      [count(r => r.candidates?.length===0),'not in earlier note'],[count(r => r.status==='missing' && !r.possible),'not in this note']]) {
+      if (n) text.push(n+' '+label)
     }
+    return text.join(' · ') || 'No text changes'
   }
-  pick.onchange = () => { confirmed = new Map(); render() }
-  const label = element('label','Compare the current note with','changePick')
+  function render() {
+    comparing.view?.destroy()
+    at = -1
+    let rows, drawn
+    summary.classList.remove('failed')
+    if (!pick.value) summary.textContent = 'Choose a note to compare with'
+    else try {
+      const {doc,version} = choices[pick.value]
+      rows = compareNotes(parseNote(htmlOf(doc,version)),target,confirmed)
+      drawn = showComparison(container,clean,rows,(index,old) => {
+        const top = scroll.scrollTop
+        confirmed.set(index,old)
+        render()
+        scroll.scrollTop = top
+        pick.focus({preventScroll:true})
+      })
+      summary.textContent = describe(rows,drawn.total)
+    } catch {
+      // Never let a failure read as an unchanged note.
+      summary.textContent = 'Couldn’t compare these notes'
+      summary.classList.add('failed')
+      drawn = undefined
+    }
+    comparing.view = (drawn ?? showComparison(container,clean)).view
+    for (const step of [back,next]) step.disabled = !stops().length
+  }
+  // The first mark of each change on screen, then patients that need a decision.
+  function stops() {
+    const seen = new Set()
+    return Array.from(container.querySelectorAll('[data-change],.compareNote.unmatched,.missingNotes')).filter(el => {
+      const id = el.dataset.change
+      if (!el.getClientRects().length || (id && seen.has(id))) return false
+      if (id) seen.add(id)
+      return true
+    })
+  }
+  function step(by) {
+    const all = stops()
+    if (!all.length) return
+    at = at<0 ? (by>0 ? 0 : all.length-1) : (at+by+all.length)%all.length
+    all[at].scrollIntoView({block:'center'})
+    // An animation leaves the view's own markup alone.
+    all[at].animate([{outline:'3px solid #d09824',outlineOffset:'2px'},{outline:'3px solid transparent',outlineOffset:'2px'}],1400)
+  }
+  const back = button('Previous change',ChevronLeft,() => step(-1),true)
+  const next = button('Next change',ChevronRight,() => step(1),true)
+  const only = button('Changes only',null,() => {
+    const on = only.ariaPressed !== 'true'
+    only.ariaPressed = String(on)
+    container.classList.toggle('changesOnly',on)
+    at = -1
+  })
+  only.ariaPressed = 'false'
+  const done = button('Done',null,leaveComparison)
+  done.className = 'primary'
+  const label = element('label','Compared with')
   label.append(pick)
-  openDialog('What changed',label,result,element('small','Compares wording and checkboxes. Formatting and comments are not included.'))
-  dialog.className = 'wide'
+  const key = element('small','')
+  key.append(element('ins','Added'),' ',element('del','Removed'),' Wording and checkboxes only')
+  bar.replaceChildren(label,back,next,only,done,summary,key)
+  pick.onchange = () => { confirmed = new Map(); render(); scroll.scrollTop = 0 }
+
+  editingSince = 0
+  toggleComments(false)
+  comparing = {top:scroll.scrollTop,history:!versions.hidden}
+  versions.hidden = true
+  bar.hidden = container.hidden = false
+  document.body.classList.add('comparing')
+  title.readOnly = true
+  for (const control of [commentsToggle,timedButton,$('#history')]) control.disabled = true
   render()
+  updateCensus()
+  resizeTitle()
+  scroll.scrollTop = 0
+  pick.focus({preventScroll:true})
+}
+function stopComparing() {
+  const state = comparing
+  comparing = null
+  state.view?.destroy()
+  $('#compared').replaceChildren()
+  $('#compared').className = ''
+  $('#compareBar').replaceChildren()
+  $('#compareBar').hidden = $('#compared').hidden = true
+  document.body.classList.remove('comparing')
+  title.readOnly = !!preview
+  commentsToggle.disabled = !!preview
+  $('#history').disabled = false
+  updateTimedButton()
+  return state
+}
+function leaveComparison() {
+  const {top,history} = stopComparing()
+  if (history) {
+    versions.hidden = false
+    renderHistory()
+  }
+  updateCensus()
+  resizeTitle()
+  $('#scroll').scrollTop = top
+  $('#more').focus()
 }
 $('#compare').prepend(icon(GitCompare))
 $('#compare').onclick = showChanges
@@ -1310,6 +1394,7 @@ $('#new').onclick = e => menu(e.currentTarget,[
 ])
 function download() {
   const copy = $('article').cloneNode(true)
+  copy.querySelector('#compared').remove()
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
   copy.querySelectorAll('#tag,#openItems,#carried,#round,.carriedBadge').forEach(el => el.remove())
   copy.querySelectorAll('.offstage,.carriedText').forEach(el => el.classList.remove('offstage','carriedText'))
@@ -1524,7 +1609,8 @@ for (const el of [tools,popup]) el.onmousedown = event => {
 document.addEventListener('keydown',event => {
   if (dialog.open) return
   if (event.key==='Escape' && !popup.matches(':popover-open')) {
-    if (!versions.hidden) closeHistory()
+    if (comparing) leaveComparison()
+    else if (!versions.hidden) closeHistory()
     else if (!comments.hidden) toggleComments(false)
     else if (narrow.matches) setSidebar(false)
   }

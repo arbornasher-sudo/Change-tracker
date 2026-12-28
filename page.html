@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Folio</title>
+<style>/* styles */</style>
+</head>
+<body>
+<aside id="sidebar" aria-label="Documents">
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#80b9a2" d="M1 12 17 4l17 8-16 9z"/>
+      <path fill="#38947b" d="M1 18 17 10l17 8-16 9z"/>
+      <path fill="#126452" d="M1 24 17 16l17 8-16 9z"/>
+      <path fill="#f8f9f6" d="m1 12 17 8 16-8-16 10zM1 18l17 8 16-8-16 10z"/>
+    </svg>Folio
+    <button id="collapse" aria-label="Collapse sidebar" data-icon="PanelLeftClose"></button>
+  </div>
+  <button id="new" class="primary" data-icon="Plus">New document</button>
+  <label class="search" data-icon="Search"><input id="find" type="search" placeholder="Search documents" aria-label="Search documents"><kbd>⌘ K</kbd></label>
+  <nav></nav>
+  <button id="backup" data-icon="Archive">Backup</button>
+  <button id="trash" data-icon="Trash2">Trash</button>
+  <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. Use fictional or de-identified information only.">Use de-identified notes only</div>
+</aside>
+<button id="shade" aria-label="Dismiss sidebar"></button>
+<main>
+  <header>
+    <button id="expand" aria-label="Open sidebar" data-icon="PanelLeftOpen"></button>
+    <div class="crumb"><span id="folder" data-icon="Folder"></span><span class="slash">/</span><strong id="name"></strong></div>
+    <div id="status" role="status" data-icon="CloudCheck"><span>Saved locally</span></div>
+    <button id="commentsToggle" data-icon="MessageSquare" class="outlined" aria-label="Comments" aria-controls="comments" aria-expanded="false"><span>Comments</span><b hidden></b></button>
+    <button id="timed" data-icon="Clock3" class="outlined" aria-label="Timed edits" aria-haspopup="dialog"><span>Timed edits</span></button>
+    <button id="history" data-icon="History" class="outlined" aria-label="History"><span>History</span></button>
+    <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-haspopup="true"></button>
+  </header>
+  <div id="tools" role="group" aria-label="Formatting"></div>
+  <div id="work">
+    <div id="scroll">
+      <article>
+        <textarea rows="1" aria-label="Document title" id="title" placeholder="Untitled document" maxlength="160"></textarea>
+        <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="tag">Patient list</button></div>
+        <div id="printList"></div><div id="editor"></div>
+      </article>
+    </div>
+    <aside id="comments" aria-label="Comments" hidden>
+      <div class="heading">Comments<button id="closeComments" data-icon="X" aria-label="Close comments"></button></div>
+      <div class="timeChoice">
+        <button id="openThreads" aria-pressed="true">Open</button>
+        <button id="closedThreads" aria-pressed="false">Resolved</button>
+      </div>
+      <div id="commentCards"></div>
+    </aside>
+    <aside id="versions" aria-label="Version history" hidden>
+      <div class="heading">Version history<button id="closeHistory" data-icon="X" aria-label="Close history"></button></div>
+      <p>Edits are grouped as you type. Save a version to mark a stopping point.</p>
+      <button class="primary" id="save" data-icon="BookmarkPlus">Save version</button>
+      <div id="timeline"></div>
+    </aside>
+  </div>
+</main>
+<div id="popup" popover></div>
+<dialog aria-labelledby="dialogTitle">
+  <div class="heading"><span id="dialogTitle"></span><button aria-label="Close" data-icon="X" id="close"></button></div>
+  <div id="contents"></div>
+</dialog>
+<template id="commentForm">
+  <form class="reviewForm">
+    <blockquote></blockquote>
+    <label>Comment<textarea rows="4" maxlength="3000" required placeholder="Write a comment…" spellcheck="false"></textarea></label>
+    <div class="editActions"><button type="button" class="delete">Delete</button><button class="primary">Save comment</button></div>
+  </form>
+</template>
+<template id="assignForm">
+  <form class="reviewForm">
+    <blockquote></blockquote>
+    <label>Patient / room<select id="roomChoice" required></select></label>
+    <fieldset id="newRoom" hidden disabled>
+      <label>Room<input required maxlength="16" pattern="\S+" placeholder="H22-3"></label>
+      <label>Patient / primary issue<input required maxlength="100"></label>
+    </fieldset>
+    <div class="timeChoice">
+      <button type="button" id="linkChoice" aria-pressed="true">Link in place</button>
+      <button type="button" id="moveChoice" aria-pressed="false">Move to note</button>
+    </div>
+    <label id="destLabel" hidden>Destination section<select id="destination"></select></label>
+    <small id="assignHint"></small>
+    <div class="editActions"><button type="button" class="delete">Unlink</button><button class="primary">Assign to room</button></div>
+  </form>
+</template>
+<template id="timedForm">
+  <form class="timedForm">
+    <p>Style text typed or pasted in this document from the time you choose. Hover or tap an addition to see when it was made.</p>
+    <div class="timeChoice">
+      <button type="button" id="fromNow">From now</button>
+      <button type="button" id="chooseTime">Choose time</button>
+    </div>
+    <label id="sinceLabel">Start date and time
+      <input type="datetime-local" id="since" required step="1">
+    </label>
+    <div class="editStyle">
+      <label><input type="color" id="editInk" aria-label="Edit color"> Text color</label>
+      <button type="button" id="editBold" aria-label="Bold edits"><b>B</b></button>
+      <button type="button" id="editItalic" aria-label="Italic edits"><i>I</i></button>
+    </div>
+    <div id="editSample">New text will look like this.</div>
+    <small>Only additions with recorded times can be styled. Earlier versions stay in History.</small>
+    <div class="editActions">
+      <button type="button" id="stopStyle">Stop styling</button>
+      <button class="primary">Apply style</button>
+    </div>
+  </form>
+</template>
+<div id="toast" role="status" hidden></div>
+<script>/* app */</script>
+</body>
+</html>

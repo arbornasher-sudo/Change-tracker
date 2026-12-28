@@ -1,0 +1,38 @@
+"""Run through npm run export so the editor is rebuilt first."""
+import json
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+root = Path(__file__).resolve().parent
+out = root / 'exports'
+out.mkdir(exist_ok=True)
+
+# Only package project inputs. A working folder can also contain private documents.
+files = [
+    'README.md', 'AGENTS.md', '.superdesign/design-system.md', '.gitignore',
+    'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
+    'page.html', 'editor.css', 'editor.js', 'annotations.js', 'timed-edits.js',
+    'rounds-paste.js', 'workspace.js', 'samples.js', 'test_editor.py', 'index.html',
+]
+contents = {name: (root / name).read_bytes() for name in files}
+licenses = {}
+for path, package in json.loads(contents['package-lock.json'])['packages'].items():
+    if path and not package.get('dev'):
+        license_file = next((root / path).glob('LICENSE*'))
+        text = license_file.read_text(encoding='utf-8').strip()
+        licenses.setdefault(text, []).append(path.removeprefix('node_modules/')+' '+package['version'])
+notices = '\n\n'.join('\n'.join(names)+'\n\n'+text for text,names in licenses.items())
+contents['THIRD_PARTY_NOTICES.txt'] = notices.encode()
+
+standalone = out / 'Folio.html'
+standalone.write_bytes(contents['index.html'] + b'\n<!-- Third-party notices\n' +
+                       notices.replace('-->', '-- >').encode() + b'\n-->\n')
+archive = out / 'Folio-source.zip'
+with ZipFile(archive, 'w') as bundle:
+    for name, data in contents.items():
+        bundle.writestr(ZipInfo('Folio/'+name), data, compress_type=ZIP_DEFLATED)
+with ZipFile(archive) as bundle:
+    for name, data in contents.items():
+        if bundle.read('Folio/'+name) != data:
+            raise ValueError('Export verification failed for '+name)
+print('Created',standalone,'and',archive)

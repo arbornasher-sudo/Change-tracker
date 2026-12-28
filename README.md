@@ -1,1 +1,55 @@
-# Change-tracker
+# Folio
+
+Folio is an offline rich text editor for personal writing and Neuro ICU rounding notes on desktops and tablets. It runs as a single HTML file with fictional examples. It has no account, server, or sync service.
+
+## Open the app
+
+Open `Folio.html` in a current desktop browser. In the source ZIP, extract the `Folio` folder first and open `index.html`. Both run without a build or internet connection. On a tablet, use a browser that runs the HTML and JavaScript, since some file viewers only preview documents.
+
+**Use fictional or de-identified text only.** Folio saves notes, comments and prior versions in browser storage without app-level encryption. Check for **Saved locally** before leaving. A new file path, browser, device or private window can have a separate workspace. Keep your existing file and browser profile if you need to return to existing notes.
+
+## Try a rounding list
+
+Choose **New document → New rounds** and paste the following fictional text into the list field.
+
+```text
+H22-10 Example
+Neuro: Example ten
+1200 mL
+1234 Sample
+Resp: Example four
+G20-3 Demo
+Interval history: Example three
+H22-2 Test
+Neuro: Example two
+```
+
+Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement stays with Example ten. Use **Patient list** to search for a room and jump to a section. Review detected boundaries and repeated rooms before relying on the result. The parser uses text patterns and can misclassify ambiguous lines.
+
+Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
+
+## Edit and review
+
+- **Timed edits** applies a color, bold and italic setting from now or a selected local time. Hover or tap tracked text to see its insertion time. Stopping the style leaves timestamps intact.
+- Select text and choose **Assign** (bed icon). **Link in place** keeps the passage where it is and adds a shortcut under the chosen patient. **Move to note** moves eligible body text to a section. Choose **+ New room** to create a destination. Click a room badge to change or remove the link.
+- Select a passage and choose **Comment** (speech bubble with a plus). Use **Comments** to jump to the passage, edit, resolve or reopen a comment.
+- **History** previews or restores earlier versions. Use **Cmd/Ctrl + S** to mark a version and **Cmd/Ctrl + K** to search document titles and text.
+- Under **Document options**, choose **Print / Save as PDF** or **Download HTML** to share a static snapshot. These outputs include visible room labels and omit comment text. They still contain the note itself.
+
+## Back up your notes
+
+Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and leaves existing ones alone. If a document has changed separately in both places, the backup arrives as a second copy.
+
+History is stored compactly, but browser storage is still limited to about 5 MB. If the status shows **Not saved**, download a backup before closing the page. If Folio is open in two tabs, a tab with nothing unsaved picks up the other tab's changes when you return to it.
+
+After opening your notes in this version, avoid opening them in an older copy of Folio. An older copy shows the current text but cannot preview earlier versions.
+
+**The project export contains the software and fictional samples.** Browser-saved notes and version history stay in the original workspace. Downloaded HTML snapshots cannot restore a workspace. Use a backup file for that.
+
+## Continue development with another tool
+
+Give the tool `Folio-source.zip` and ask it to extract the folder and read [AGENTS.md](AGENTS.md). If ZIP upload is unavailable, provide the unpacked project folder. The generated HTML alone is sufficient for running the editor. The source files make edits and testing much easier.
+
+Suggested first prompt
+
+> Read AGENTS.md and README.md in the Folio folder. Implement [describe the change] in the source files. Preserve offline operation, existing saved documents, room boundaries, comments and insertion times. Use fictional fixtures. Run the relevant regression tests, rebuild the app and return the updated standalone HTML and source ZIP. Tell me what you verified and what remains untested.

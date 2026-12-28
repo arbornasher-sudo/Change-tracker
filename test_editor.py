@@ -1619,6 +1619,15 @@ def handoff(browser,width):
     page.emulate_media(media='print')
     expect(body).to_be_visible()
     expect(page.locator('#printSheet')).to_be_hidden()
+    page.emulate_media(media='null')
+    # Items above the first patient belong to nobody. A bed out of order keeps its own.
+    seed(page,json.dumps({'docs':[{'id':'general','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'General items','at':1,'html':'<p>*** Call the lab</p>'
+         '<h1 data-band="patient">Bed 09 <strong>Second</strong></h1><p>*** Nine</p>'
+         '<h1 data-band="patient">Bed 04 <strong>First</strong></h1><p>*** Four</p>'}]}]}))
+    option('Handoff sheet')
+    expect(dialog.locator('.handoff > p').last).to_have_text('General: *** Call the lab')
+    expect(rows.locator('li')).to_have_text(['*** Four','*** Nine'])
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'handoff passed',flush=True)

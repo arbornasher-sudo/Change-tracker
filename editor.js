@@ -26,7 +26,7 @@ import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
-import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roundPosition, setRound } from './rounding.js'
+import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
@@ -55,6 +55,8 @@ const title = $('#title'), tools = $('#tools'), sidebar = $('#sidebar'), popup =
 const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
+const localTime = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'})
+const shortTime = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
 const roundsName = () => 'Rounds · '+dateText(Date.now())
 const latest = doc => doc.versions[0]
 const nameOf = version => version.title.trim() || 'Untitled document'
@@ -442,7 +444,7 @@ function renderHistory() {
     })
     row.className = 'version'
     row.setAttribute('aria-pressed',i===preview)
-    row.append(element('small',new Date(version.at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'})))
+    row.append(element('small',localTime(version.at)))
     if (version.location) row.append(element('small',version.location))
     if (!i && version.label) row.append(element('small',version.label))
     timeline.append(row)
@@ -517,7 +519,7 @@ function pasteRounds(view,event,slice,plain) {
       return true
     }
   }
-  const message = count ? count+' patient'+(count===1?'':'s')+' recognized' : subsectionCount+' sections recognized'
+  const message = count ? countOf(count,'patient')+' recognized' : subsectionCount+' sections recognized'
   notify(message+' · Review before use')
   return true
 }
@@ -545,21 +547,11 @@ function pasteField() {
   box.append(paste,hint)
   return box
 }
-function patients(doc=editor.state.doc) {
-  const rows = []
-  doc.forEach((node,pos) => {
-    const room = headingRoom(node)
-    if (!room) {
-      if (node.attrs.band) {
-        const name = node.attrs.band === 'dispo' ? 'Dispo' : node.textContent
-        rows.at(-1)?.sections.push({name,pos,band:node.attrs.band})
-      }
-      return
-    }
-    if (rows.length) rows.at(-1).to = pos
-    rows.push({pos,to:doc.content.size,id:node.attrs.patientId,seen:node.attrs.seen,bed:room.bed,issue:room.issue || 'Untitled patient',sections:[]})
-  })
-  return rows.sort(byRoom)
+const patients = (doc=editor.state.doc) => roomRanges(doc).sort(byRoom)
+const bedListed = (rows,bed) => rows.some(p => p.bed.toLowerCase()===bed.toLowerCase())
+function blankPatient(bed,issue) {
+  const escape = text => element('span',text).innerHTML
+  return patientNote(escape(bed),escape(issue.trim()))
 }
 function orderRooms(tr) {
   const rows = patients(tr.doc)
@@ -679,7 +671,7 @@ function renderComments() {
   const badge = commentsToggle.querySelector('b')
   badge.hidden = !count
   badge.textContent = count
-  commentsToggle.title = count+' open comment'+(count===1?'':'s')
+  commentsToggle.title = countOf(count,'open comment')
   commentsToggle.disabled = !!preview
   if (comments.hidden) return
   $('#openThreads').ariaPressed = String(!showResolved)
@@ -695,8 +687,7 @@ function renderComments() {
     const head = element('div','','commentHead')
     const meta = element('small','')
     if (room) meta.append(element('b','Bed '+room.bed))
-    const when = new Date(item.created)
-    meta.append(when.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}))
+    meta.append(shortTime(item.created))
     meta.title = localTime(item.created)
     head.append(meta)
     const edit = button('Edit comment',Pencil,() => commentForm(item),true)
@@ -771,12 +762,11 @@ function assignRoom({from,to,ref}=editor.state.selection) {
     let row = rows[choice.value]
     if (choice.value==='new') {
       if (!issue.value.trim()) return issue.focus()
-      if (rows.some(r => r.bed.toLowerCase()===bed.value.toLowerCase())) {
+      if (bedListed(rows,bed.value)) {
         bed.setCustomValidity('That room is already listed. Select it above.')
         return bed.reportValidity()
       }
-      const escape = text => element('span',text).innerHTML
-      tr.insert(doc.content.size,createNodeFromContent(patientNote(escape(bed.value),escape(issue.value.trim())),schema))
+      tr.insert(doc.content.size,createNodeFromContent(blankPatient(bed.value,issue.value),schema))
       tr.setMeta('sortRooms',true)
       row = patients(tr.doc).find(p => p.pos===doc.content.size)
     }
@@ -967,17 +957,16 @@ function addPatient() {
   form.onsubmit = event => {
     event.preventDefault()
     if (!issue.value.trim()) return issue.focus()
-    if (patients().some(p => p.bed.toLowerCase() === bed.value.toLowerCase())) {
+    if (bedListed(patients(),bed.value)) {
       bed.setCustomValidity('That bed is already in this list.')
       bed.reportValidity()
       return
     }
-    const escape = text => element('span',text).innerHTML
     editingSince = 0
     const pos = editor.isEmpty ? 0 : editor.state.doc.content.size
     editor.view.dispatch(separateUndo(editor.state.tr))
     editor.chain().setMeta('patientTemplate',true).setMeta('sortRooms',true)
-      .insertContentAt(pos,patientNote(escape(bed.value),escape(issue.value.trim()))).run()
+      .insertContentAt(pos,blankPatient(bed.value,issue.value)).run()
     jump(patients().find(p => p.bed.toLowerCase()===bed.value.toLowerCase())?.pos ?? 0)
   }
   bed.oninput = () => bed.setCustomValidity('')
@@ -1040,7 +1029,7 @@ function renderRound(rows=patients()) {
   }
   const waiting = carriedSections(editor.state.doc).filter(s => s.bed===room.pos)
   if (waiting.length) {
-    const review = button('Mark '+waiting.length+' carried section'+(waiting.length===1?'':'s')+' reviewed',ClipboardCheck,
+    const review = button('Mark '+countOf(waiting.length,'carried section')+' reviewed',ClipboardCheck,
       () => markReviewed(waiting.map(s => s.pos)))
     items.append(review)
   }
@@ -1096,7 +1085,6 @@ const isRounds = doc => doc.rounds || latest(doc).html.includes('data-band="pati
 function earlierNotes() {
   const now = current.versions[preview], dayStart = new Date(now.at).setHours(0,0,0,0)
   const older = current.versions.slice(preview+1), choices = []
-  const stamp = v => new Date(v.at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
   const others = workspace.docs.filter(d => d!==current && !d.trashed &&
     (d.folder===current.folder || (rounds && isRounds(d))))
   const previousRounds = rounds && others.filter(d => isRounds(d) && d.created<current.created)
@@ -1108,9 +1096,9 @@ function earlierNotes() {
   older.forEach((v,i) => {
     const lastOfDay = new Date(v.at).toDateString() !== new Date(current.versions[preview+i].at).toDateString()
     if (i<15 || v.label || lastOfDay || v===usual || i===older.length-1) choices.push({doc:current,version:v,
-      name:stamp(v)+(v.label ? ' · '+v.label : v.location ? ' · '+v.location : '')})
+      name:shortTime(v.at)+(v.label ? ' · '+v.label : v.location ? ' · '+v.location : '')})
   })
-  for (const doc of others) choices.push({doc,version:latest(doc),name:nameOf(latest(doc))+' · '+stamp(latest(doc))})
+  for (const doc of others) choices.push({doc,version:latest(doc),name:nameOf(latest(doc))+' · '+shortTime(latest(doc).at)})
   return {choices,usual}
 }
 // The live note stays in the page, hidden on screen only, so printing and downloads never show marks.
@@ -1386,9 +1374,9 @@ function bedRange(node,{bed,issue}) {
 // One compact page for handoff. Comments are never included.
 function handoffRows() {
   const items = openItems(), waiting = carriedSections(editor.state.doc)
-  const rows = outline(editor.state.doc).map(({pos,bed,label,parts}) => {
-    const to = patients().find(p => p.pos===pos)?.to
-    const mine = item => pos===undefined ? !patients().some(p => item.from>p.pos && item.from<p.to) : item.from>pos && item.from<to
+  const rows = outline(editor.state.doc).map(({pos,to,bed,label,parts}) => {
+    // Text before the first patient has no position of its own.
+    const mine = item => item.from>(pos ?? 0) && item.from<to
     return {bed,label,dispo:parts.filter(p => p.band==='dispo').flatMap(p => p.lines),
       items:items.filter(mine).map(item => item.text),
       stale:waiting.filter(s => s.bed===pos).length}
@@ -1400,8 +1388,8 @@ function handoffRows() {
 function handoffSheet() {
   const {general,rooms} = handoffRows()
   const heading = nameOf(current.versions[preview])
-  const when = new Date().toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
-  const stale = n => n+' section'+(n===1?'':'s')+' carried forward, not reviewed'
+  const when = shortTime(Date.now())
+  const stale = n => countOf(n,'section')+' carried forward, not reviewed'
   const sheet = element('div','','handoff'), table = element('table',''), top = table.createTHead().insertRow()
   sheet.append(element('h2',heading),element('p','Handoff · '+when))
   if (general.items.length) sheet.append(element('p','General: '+general.items.join('; ')))
@@ -1521,7 +1509,7 @@ async function restoreBackup(file) {
     renderNav()
   }
   dialog.close()
-  notify(added.length ? added.length+' document'+(added.length===1?'':'s')+' restored' : 'Everything in that backup is already here')
+  notify(added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')
 }
 function downloadBackup() {
   // Later typing must not overwrite the version this file contains.
@@ -1733,7 +1721,6 @@ window.addEventListener('beforeprint',() => {
   if (rounds) $('#printList').replaceChildren(listPatients())
 })
 const timedButton = $('#timed')
-const localTime = ms => new Date(ms).toLocaleString(undefined,{dateStyle:'medium', timeStyle:'medium'})
 function updateTimedButton() {
   const style = current.timed
   timedButton.disabled = !!preview
@@ -1817,9 +1804,9 @@ async function start() {
   else if (loaded.fresh && !store.limited) notices.push({restore:true,text:'These are sample notes. Notes stay in this browser on this device. Use a backup to bring notes from another one.'})
   if (store.limited) notices.push({text:'Folio could not use this browser’s larger storage, so space is limited. Your notes are unchanged. Download backups often.'})
   const damaged = loaded.damaged.length
-  if (damaged) notices.push({restore:true,text:damaged+' document'+(damaged===1?'':'s')+' could not be read and '+(damaged===1?'was':'were')+' left alone. A backup may hold a good copy.'})
+  if (damaged) notices.push({restore:true,text:countOf(damaged,'document')+' could not be read and '+(damaged===1?'was':'were')+' left alone. A backup may hold a good copy.'})
   if (loaded.separate) notices.push({text:'Unsaved text was recovered, but its document had changed since. It is in a separate document marked “(recovered)”.'})
-  if (loaded.imported) notices.push({text:loaded.imported+' document'+(loaded.imported===1?'':'s')+' changed in an older copy of Folio '+(loaded.imported===1?'was':'were')+' added.'})
+  if (loaded.imported) notices.push({text:countOf(loaded.imported,'document')+' changed in an older copy of Folio '+(loaded.imported===1?'was':'were')+' added.'})
   let opened
   try { opened = sessionStorage.getItem('folio.open') } catch { /* Open the last one used. */ }
   const usable = id => workspace.docs.find(d => d.id === id && !d.trashed)

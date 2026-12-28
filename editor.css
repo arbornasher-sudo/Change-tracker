@@ -184,7 +184,7 @@ dialog::backdrop{background:#1628224d}
   :root{background:white}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   html,body,main,#work,#scroll,article{display:block!important;overflow:visible!important;height:auto;min-height:0;padding:0!important;margin:0!important;background:white;border:0;box-shadow:none;max-width:none}
-  #sidebar,#shade,header,#tools,#versions,#toast,#tag,#openItems,#carried,#round,#roundBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
+  #sidebar,#shade,header,#banner,#tools,#versions,#toast,#tag,#openItems,#carried,#round,#roundBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
   .rounds #printList{display:block}
   .rounds .metadata{border-bottom:2px solid #ffd966;margin-bottom:10px;padding-bottom:8px}
   #title{font:700 18pt Arial;letter-spacing:0}
@@ -427,3 +427,12 @@ dialog.wide{width:min(820px,95vw)}
   #printSheet tr{break-inside:avoid}
   #printSheet small{display:block;margin-top:3pt}
 }
+
+/* Saving and backup messages */
+#banner{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;flex:none;padding:8px 28px;background:#fff8e1;border-bottom:1px solid #eadfb8;font-size:13.5px;line-height:1.45}
+#banner span:first-child{flex:1 1 260px}
+#banner button{background:white;border:1px solid #d9d2b4;font-weight:550}
+#lastBackup{flex:none;color:var(--muted);font-size:12px;padding:0 9px 6px 36px}
+#oldCopy{border-top:1px solid var(--line);margin-top:16px}
+#oldCopy:empty{display:none}
+@media(max-width:1020px){#banner{padding:8px 16px}#banner button{min-height:41px}}

@@ -20,8 +20,9 @@ import {
   ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
-import { makeDoc, samples, patientNote, sections } from './samples.js'
+import { makeDoc, patientNote, sections } from './samples.js'
 import { packHistory, htmlOf, readBackup, mergeDocs } from './workspace.js'
+import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
@@ -55,10 +56,10 @@ const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
 const roundsName = () => 'Rounds · '+dateText(Date.now())
-const storageKey = 'folio.workspace.1'
 const latest = doc => doc.versions[0]
 const nameOf = version => version.title.trim() || 'Untitled document'
-let persisted, workspace, locked = false, dirty = false
+let current
+const workspace = {docs:[]}, notices = []
 let editor, rounds, editingSince = 0, preview = 0, comparing = null, toastTimeout
 const folded = new Set()
 function notify(message) {
@@ -67,70 +68,133 @@ function notify(message) {
   $('#toast').hidden = false
   toastTimeout = setTimeout(() => $('#toast').hidden = true, 2800)
 }
-function warn(message) {
-  const status = $('#status')
-  status.classList.add('warning')
-  status.querySelector('span').textContent = message
-  status.title = 'Choose Backup in the sidebar to download a copy before leaving this page.'
+const store = createStore({documents:() => Object.assign(workspace.docs,{active:current?.id}),onStatus:showStatus,onRemote:adopt})
+function showStatus(state) {
+  const status = $('#status'), message = {
+    conflict:'Changed in another tab · Not saved', failed:'Not saved · Check storage', saving:'Saving…',
+  }[state] || 'Saved locally'
+  const problem = state === 'conflict' || state === 'failed'
+  status.classList.toggle('warning',problem)
+  status.title = problem ? 'Choose Backup in the sidebar to download a copy before leaving this page.' : ''
+  if (status.textContent !== message) status.querySelector('span').textContent = message
+  renderBanner(state)
 }
-try {
-  persisted = localStorage.getItem(storageKey)
-  if (persisted) workspace = JSON.parse(persisted)
-} catch {
-  locked = true
-  warn('Storage unavailable')
+// Record a change to a document. Typing is also kept as a draft until the save is confirmed.
+function save(doc=current, how) {
+  store.touch(doc,how)
 }
-if (!workspace) workspace = { docs:samples() }
-// A refresh after another tab saves should return to the document this tab had open.
-let opened
-try {
-  opened = sessionStorage.getItem('folio.open')
-  sessionStorage.removeItem('folio.open')
-} catch {}
-let current = workspace.docs.find(d => d.id === opened && !d.trashed) ||
-  workspace.docs.find(d => d.id === workspace.active && !d.trashed) || workspace.docs.find(d => !d.trashed)
-
-function persist() {
-  dirty = true
-  if (locked) return false
-  try {
-    if (localStorage.getItem(storageKey) !== persisted) {
-      locked = true
-      warn('Changed in another tab · Not saved')
-      return false
-    }
-    workspace.active = current.id
-    workspace.docs.forEach(packHistory)
-    const data = JSON.stringify(workspace)
-    localStorage.setItem(storageKey, data)
-    persisted = data
-    dirty = false
-    $('#status').classList.remove('warning')
-    $('#status span').textContent = 'Saved locally'
-    return true
-  } catch {
-    warn('Not saved · Check storage')
-    return false
+const saved = async (doc=current) => await store.flush([doc])
+const daysAgo = at => {
+  const days = Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000)
+  return days < 1 ? 'today' : days === 1 ? 'yesterday' : days+' days ago'
+}
+let bannerShown
+// One message at a time, most urgent first.
+function renderBanner(state=store.status) {
+  if (!current) return
+  $('#lastBackup').textContent = store.lastBackup ? 'Last backup: '+daysAgo(store.lastBackup) : 'No backup yet'
+  $('#lastBackup').hidden = store.limited
+  const get = () => button('Download backup',Download,downloadBackup)
+  let text = '', actions = []
+  if (state === 'conflict' && !store.limited) {
+    const names = workspace.docs.filter(d => store.conflicts.includes(d.id)).map(d => '“'+nameOf(latest(d))+'”')
+    text = names.join(', ')+' changed in another tab. Your version here is not saved.'
+    actions = [() => button('Keep both',Copy,keepBoth),get]
+  } else if (state === 'conflict') {
+    text = 'Notes changed in another tab. Your version here is not saved. Download a backup, then reload.'
+    actions = [get]
+  } else if (state === 'failed') {
+    text = 'Recent changes are not saved. Folio keeps trying. Download a backup before closing this page.'
+    actions = [get]
+  } else if (notices.length) {
+    text = notices[0].text
+    actions = [...(notices[0].restore ? [() => button('Restore from backup',Upload,() => $('#backup').click())] : []),
+      () => button('OK',null,() => { notices.shift(); renderBanner() })]
+  } else if (store.backupDue) {
+    text = 'Changes since your last backup'+(store.lastBackup ? ' ('+daysAgo(store.lastBackup)+')' : '')+'.'
+    actions = [get,() => button('Tomorrow',null,async () => { await store.snooze(); renderBanner() })]
   }
+  if (text === bannerShown) return
+  bannerShown = text
+  $('#banner').hidden = !text
+  $('#banner').replaceChildren(element('span',text),...actions.map(make => make()))
 }
-window.addEventListener('beforeunload', e => {
-  if (dirty) { e.preventDefault(); e.returnValue = true }
+window.addEventListener('beforeunload',e => {
+  if (store.atRisk) { e.preventDefault(); e.returnValue = true }
 })
-// Pick up another tab's saved work when this one has nothing unsaved to lose.
-window.addEventListener('focus',() => {
-  if (locked || dirty || dialog.open || preview || comparing) return
-  try {
-    const stored = localStorage.getItem(storageKey)
-    if (!stored || stored === persisted) return
-    const content = text => JSON.stringify({...JSON.parse(text),active:null})
-    if (content(stored) === content(persisted)) {
-      persisted = stored
-      return
+// Show what another tab saved. The store never offers a document with unsaved changes here.
+function adopt(id, doc, orders) {
+  const at = workspace.docs.findIndex(d => d.id===id), old = workspace.docs[at]
+  if (dialog.open || comparing || (old === current && preview)) return false
+  if (!doc) {
+    if (at < 0) return true
+    workspace.docs.splice(at,1)
+  } else if (old) workspace.docs[at] = doc
+  else {
+    const below = workspace.docs.findIndex(d => orders.get(d.id) < orders.get(id))
+    workspace.docs.splice(below < 0 ? workspace.docs.length : below,0,doc)
+  }
+  if (old !== current) renderNav()
+  else if (!doc || doc.trashed) {
+    openFirst()
+    notify('This document was moved to Trash in another tab')
+  } else {
+    const same = latest(doc).html === latest(old).html && latest(doc).title === latest(old).title
+    current = doc
+    editingSince = 0
+    rounds = undefined
+    if (same) syncRounds()
+    else {
+      const top = $('#scroll').scrollTop
+      showPage()
+      $('#scroll').scrollTop = top
     }
-    sessionStorage.setItem('folio.open',current.id)
-    location.reload()
-  } catch { /* The next save reports storage problems. */ }
+    updateTimedButton()
+    renderNav()
+    if (!versions.hidden) renderHistory()
+  }
+  return true
+}
+// The other tab's note keeps its place. The one on this page becomes a new document.
+async function keepBoth() {
+  for (const id of store.conflicts) {
+    const doc = workspace.docs.find(d => d.id===id)
+    let stored
+    try { stored = await store.take(id) } catch { return notify('The other version could not be read. Try again.') }
+    if (!doc) continue
+    if (stored) {
+      if (doc === current && preview) showPage()
+      const {html,title:name} = latest(doc)
+      Object.assign(doc,{id:crypto.randomUUID(),source:id})
+      doc.versions.unshift({title:(name.trim() || 'Untitled document')+' (this tab)',html,at:Date.now(),label:'Kept from another tab'})
+      workspace.docs.splice(workspace.docs.indexOf(doc)+1,0,stored)
+      if (doc === current) {
+        editingSince = 0
+        title.value = latest(doc).title
+        resizeTitle()
+        updateName()
+        remember()
+      }
+    }
+    save(doc)
+  }
+  renderNav()
+  if (!versions.hidden) renderHistory()
+  if (await store.flush()) notify('Both versions kept')
+}
+window.addEventListener('focus',() => {
+  if (!current) return
+  // Without IndexedDB there is one shared value, so take another tab's save by reloading.
+  if (store.changedElsewhere()) {
+    if (!dialog.open && !preview && !comparing) location.reload()
+  } else store.refresh()
 })
+dialog.addEventListener('close',() => { if (current) store.refresh() })
+// This tab returns to its own document after a reload. A new tab opens the last one used.
+function remember() {
+  try { sessionStorage.setItem('folio.open',current.id) } catch { /* Only a convenience. */ }
+  store.setActive(current.id)
+}
 function resizeTitle() {
   title.style.height = 'auto'
   title.style.height = title.scrollHeight + 'px'
@@ -220,7 +284,7 @@ function record() {
   updateName()
   updateCensus()
   renderComments()
-  persist()
+  save(current,{text:true})
   if (!versions.hidden) renderHistory()
 }
 title.oninput = () => { resizeTitle(); record() }
@@ -284,13 +348,23 @@ function openDoc(doc, focusTitle=false) {
       editingSince = 0
       notify('Organized by room · Original kept in History')
     }
+    save(doc,{quietly:true})
   }
-  persist()
+  remember()
   if (focusTitle) title.select()
 }
 function newDoc(folder, doc=makeDoc(folder)) {
   workspace.docs.unshift(doc)
+  save(doc)
   openDoc(doc,true)
+}
+function openFirst() {
+  if (!workspace.docs.some(d => !d.trashed)) {
+    const doc = makeDoc('Personal')
+    workspace.docs.push(doc)
+    save(doc)
+  }
+  openDoc(workspace.docs.find(d => !d.trashed))
 }
 function setSidebar(open) {
   document.body.classList.toggle('with-sidebar',open)
@@ -377,23 +451,27 @@ function renderHistory() {
   save.replaceChildren(icon(preview ? RotateCcw : BookmarkPlus),preview ? 'Restore version' : 'Save version')
   save.onclick = preview ? restore : checkpoint
 }
-function checkpoint() {
-  if (preview) return
+async function checkpoint() {
+  if (preview || !current) return
   editingSince = 0
   latest(current).label = 'Saved version'
-  if (persist()) notify('Version saved')
+  save()
   if (!versions.hidden) renderHistory()
+  if (await saved()) notify('Version saved')
 }
-function restore() {
+async function restore() {
   const v = current.versions[preview]
   current.versions.unshift({...v,html:htmlOf(current,v),parts:undefined,at:Date.now(),label:'Restored version'})
+  save()
   openDoc(current)
-  if (!dirty) notify('Version restored · Previous edits kept in History')
+  if (await saved()) notify('Version restored · Previous edits kept in History')
 }
 function closeHistory() {
   versions.hidden = true
-  if (preview) showPage()
-  else resizeTitle()
+  if (preview) {
+    showPage()
+    store.refresh()
+  } else resizeTitle()
 }
 $('#history').onclick = () => {
   if (!versions.hidden) return closeHistory()
@@ -1432,10 +1510,11 @@ async function restoreBackup(file) {
   if (added.length) {
     const before = workspace.docs
     workspace.docs = [...added,...before]
-    if (!persist()) {
-      // Return to the last saved state. Unsaved edits in this tab stay on the page.
-      workspace.docs = before
-      persist()
+    added.forEach(doc => save(doc))
+    if (!await store.flush(added)) {
+      // Unsaved edits in this tab stay on the page.
+      workspace.docs = workspace.docs.filter(d => !added.includes(d))
+      store.forget(added)
       $('#backupNote').textContent = 'The backup could not be saved in this browser. Nothing was changed.'
       return
     }
@@ -1443,6 +1522,34 @@ async function restoreBackup(file) {
   }
   dialog.close()
   notify(added.length ? added.length+' document'+(added.length===1?'':'s')+' restored' : 'Everything in that backup is already here')
+}
+function downloadBackup() {
+  // Later typing must not overwrite the version this file contains.
+  editingSince = 0
+  workspace.docs.forEach(packHistory)
+  const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
+  saveFile(JSON.stringify({folio:1,docs:workspace.docs}),'application/json','Folio backup '+day+'.json')
+  notify('Backup downloaded')
+  store.backedUp().then(() => {
+    renderBanner()
+    if ($('#oldCopy')) $('#oldCopy').replaceWith(oldCopy())
+  })
+}
+// The notes as they were before the move to larger storage.
+function oldCopy() {
+  const row = element('div','')
+  row.id = 'oldCopy'
+  if (!store.oldCopy) return row
+  const remove = button('Remove old copy',Trash2,async () => {
+    if (!confirm('Remove the copy of your notes from before the storage update? Your current notes stay.')) return
+    try { await store.removeOldCopy() } catch { return notify('The old copy could not be removed') }
+    row.replaceChildren()
+    notify('Old copy removed')
+  })
+  remove.disabled = store.oldCopy !== 'removable'
+  row.append(element('p','Folio also keeps a copy of your notes from before they moved to larger storage. An older copy of Folio would still open it.'+
+    (remove.disabled ? ' Download a backup to be able to remove it.' : '')),remove)
+  return row
 }
 $('#backup').onclick = () => {
   const picker = element('input','')
@@ -1456,20 +1563,13 @@ $('#backup').onclick = () => {
   note.role = 'status'
   openDialog('Backup',
     element('p','A backup file holds every document, comment and saved version, including Trash. It is not encrypted, so store it as carefully as the notes themselves.'),
-    button('Download backup',Download,() => {
-      // Later typing must not overwrite the version this file contains.
-      editingSince = 0
-      workspace.docs.forEach(packHistory)
-      const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
-      saveFile(JSON.stringify({folio:1,docs:workspace.docs}),'application/json','Folio backup '+day+'.json')
-      notify('Backup downloaded')
-    }),
-    button('Restore from backup',Upload,() => picker.click()),picker,note)
+    button('Download backup',Download,downloadBackup),
+    button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy())
 }
 function moveToTrash() {
   current.trashed = true
-  if (!workspace.docs.some(d => !d.trashed)) workspace.docs.push(makeDoc('Personal'))
-  openDoc(workspace.docs.find(d => !d.trashed))
+  save()
+  openFirst()
   notify('Moved to Trash')
 }
 $('#trash').onclick = () => {
@@ -1477,14 +1577,18 @@ $('#trash').onclick = () => {
     const row = element('div','','trashRow')
     row.append(element('span', nameOf(latest(d))),button('Restore',RotateCcw,() => {
       d.trashed = false
+      save(d)
       dialog.close()
       openDoc(d)
     }))
-    row.append(button('Delete permanently',Trash2,() => {
+    row.append(button('Delete permanently',Trash2,async () => {
       if (!confirm('Permanently delete this document and all its versions? This cannot be undone.')) return
+      const result = await store.remove(d)
+      if (result === 'changed') return notify('This document changed in another tab. It was not deleted.')
+      if (result === 'failed') return notify('The document could not be deleted')
       workspace.docs.splice(workspace.docs.indexOf(d),1)
-      if (persist()) row.remove()
-      else workspace.docs.push(d)
+      if (store.limited) save()
+      row.remove()
       if (!$('#contents').childElementCount) dialog.close()
     },true))
     return row
@@ -1504,6 +1608,7 @@ $('#more').onclick = e => {
     }),
     option('Move to '+(current.folder==='NICU'?'Personal':'NICU'),FolderInput,() => {
       current.folder = current.folder==='NICU'?'Personal':'NICU'
+      save()
       openDoc(current)
     }),
     option('Move to Trash',Trash2,moveToTrash),
@@ -1636,7 +1741,7 @@ function updateTimedButton() {
   timedButton.title = style ? 'Style additions from '+localTime(style.since) : 'Style text by time added'
   timedButton.querySelector('span').textContent = style ? 'Timed edits on' : 'Timed edits'
 }
-function setTimedStyle(style, fromNow) {
+async function setTimedStyle(style, fromNow) {
   dialog.close()
   editingSince = 0
   current.timed = style
@@ -1644,8 +1749,9 @@ function setTimedStyle(style, fromNow) {
   if (style && !fromNow) styleSince(editor,style)
   editingSince = 0
   updateTimedButton()
-  if (persist()) notify(style ? 'Style set from '+localTime(style.since) : 'Styling stopped · Timestamps stay on')
+  save()
   editor.view.focus()
+  if (await saved()) notify(style ? 'Style set from '+localTime(style.since) : 'Styling stopped · Timestamps stay on')
 }
 timedButton.onclick = () => {
   const style = current.timed
@@ -1688,5 +1794,45 @@ timedButton.onclick = () => {
   }
 }
 setupTimeHints($('#editor'))
+
+const covered = [sidebar,...$('main').children].filter(el => el !== $('#banner'))
 setSidebar(!narrow.matches)
-openDoc(current)
+async function start() {
+  covered.forEach(el => el.inert = true)
+  let loaded
+  try { loaded = await store.load() }
+  catch {
+    // An empty page here could be taken for lost notes.
+    $('#work').hidden = tools.hidden = true
+    $('#status span').textContent = 'Notes not opened'
+    $('#status').classList.add('warning')
+    $('#banner').hidden = false
+    $('#banner').replaceChildren(element('span','Your notes could not be opened. Nothing was changed. Close other Folio tabs, then try again.'),
+      button('Try again',RotateCcw,() => location.reload()))
+    return
+  }
+  workspace.docs = loaded.docs
+  if (loaded.missing) notices.push({restore:true,text:loaded.fresh ? 'This browser no longer has your saved notes. If you have a backup, restore it.' :
+    'This browser cleared your saved notes. An older copy from before the storage update was opened. Restore your latest backup to get newer notes.'})
+  else if (loaded.fresh && !store.limited) notices.push({restore:true,text:'These are sample notes. Notes stay in this browser on this device. Use a backup to bring notes from another one.'})
+  if (store.limited) notices.push({text:'Folio could not use this browser’s larger storage, so space is limited. Your notes are unchanged. Download backups often.'})
+  const damaged = loaded.damaged.length
+  if (damaged) notices.push({restore:true,text:damaged+' document'+(damaged===1?'':'s')+' could not be read and '+(damaged===1?'was':'were')+' left alone. A backup may hold a good copy.'})
+  if (loaded.separate) notices.push({text:'Unsaved text was recovered, but its document had changed since. It is in a separate document marked “(recovered)”.'})
+  if (loaded.imported) notices.push({text:loaded.imported+' document'+(loaded.imported===1?'':'s')+' changed in an older copy of Folio '+(loaded.imported===1?'was':'were')+' added.'})
+  let opened
+  try { opened = sessionStorage.getItem('folio.open') } catch { /* Open the last one used. */ }
+  const usable = id => workspace.docs.find(d => d.id === id && !d.trashed)
+  covered.forEach(el => el.inert = false)
+  sidebar.inert = !document.body.classList.contains('with-sidebar')
+  current = usable(opened) || usable(loaded.active)
+  if (current) openDoc(current)
+  else openFirst()
+  renderBanner()
+  if (loaded.recovered) notify('Unsaved text restored')
+  await loaded.settle()
+  renderBanner()
+  // Ask the browser not to clear these notes when space runs low.
+  navigator.storage?.persist?.().catch(() => {})
+}
+start()

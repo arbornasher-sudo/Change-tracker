@@ -18,37 +18,39 @@ export function packHistory(doc) {
 }
 export const htmlOf = (doc,version) => version.html ?? version.parts.map(i => doc.pool[i]).join('')
 
+const check = ok => { if (!ok) throw new Error('Not a Folio document') }
+const isText = value => typeof value === 'string'
+const isTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15
+
 // A backup file is untrusted input. Copy known fields only and reject anything malformed.
 export function readBackup(text) {
-  const check = ok => { if (!ok) throw new Error('Not a Folio backup') }
-  const isText = value => typeof value === 'string'
-  const isTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15
   const data = JSON.parse(text)
   check(data?.folio === 1 && Array.isArray(data.docs))
-  return data.docs.map(doc => {
-    check(doc && isText(doc.id) && isTime(doc.created) && Array.isArray(doc.versions) && doc.versions.length)
-    const pool = doc.pool ?? []
-    check(Array.isArray(pool) && pool.every(isText))
-    const versions = doc.versions.map((v,i) => {
-      check(v && isText(v.title) && isTime(v.at))
-      const copy = {title:v.title,at:v.at}
-      if (isText(v.html)) copy.html = v.html
-      else {
-        check(Array.isArray(v.parts) && v.parts.every(n => Number.isInteger(n) && n>=0 && n<pool.length))
-        if (i) copy.parts = v.parts
-        else copy.html = htmlOf({pool},v)
-      }
-      for (const key of ['location','label']) if (isText(v[key])) copy[key] = v[key]
-      return copy
-    })
-    const copy = {id:doc.id,folder:doc.folder==='NICU'?'NICU':'Personal',created:doc.created,
-      rounds:!!doc.rounds,versions,pool,roomsScanned:!!doc.roomsScanned,trashed:!!doc.trashed}
-    const style = doc.timed
-    if (style && isTime(style.since) && /^#[0-9a-f]{6}$/i.test(style.color)) {
-      copy.timed = {since:style.since,color:style.color,bold:!!style.bold,italic:!!style.italic}
+  return data.docs.map(readDoc)
+}
+export function readDoc(doc) {
+  check(doc && isText(doc.id) && isTime(doc.created) && Array.isArray(doc.versions) && doc.versions.length)
+  const pool = doc.pool ?? []
+  check(Array.isArray(pool) && pool.every(isText))
+  const versions = doc.versions.map((v,i) => {
+    check(v && isText(v.title) && isTime(v.at))
+    const copy = {title:v.title,at:v.at}
+    if (isText(v.html)) copy.html = v.html
+    else {
+      check(Array.isArray(v.parts) && v.parts.every(n => Number.isInteger(n) && n>=0 && n<pool.length))
+      if (i) copy.parts = v.parts
+      else copy.html = htmlOf({pool},v)
     }
+    for (const key of ['location','label']) if (isText(v[key])) copy[key] = v[key]
     return copy
   })
+  const copy = {id:doc.id,folder:doc.folder==='NICU'?'NICU':'Personal',created:doc.created,
+    rounds:!!doc.rounds,versions,pool,roomsScanned:!!doc.roomsScanned,trashed:!!doc.trashed}
+  const style = doc.timed
+  if (style && isTime(style.since) && /^#[0-9a-f]{6}$/i.test(style.color)) {
+    copy.timed = {since:style.since,color:style.color,bold:!!style.bold,italic:!!style.italic}
+  }
+  return copy
 }
 
 // Add what is missing. Skip a note whose backed-up state is already in local history.

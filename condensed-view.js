@@ -16,7 +16,7 @@ const choices = [
   ['Color','color',[['Full','full'],['Light','light'],['Black and white','mono']]],
   ['Paper','paper',[['Letter','letter'],['A4','a4']]],
 ]
-function group(name,...children) {
+export function group(name,...children) {
   const box = element('div','','condensedGroup'), row = element('div','','timeChoice')
   row.role = 'group'
   row.ariaLabel = name

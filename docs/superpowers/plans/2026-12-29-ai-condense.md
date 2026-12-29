@@ -33,14 +33,14 @@ Each line is pinned in the `condense_ai` scenario.
 
 ### Task 2: Notes, requests and dialog
 
-**Files:** Create `ai-notes.js`, `ai-service.js`, `ai-view.js`. Modify `formatted.js` (export `layout`), `editor.js`, `rounding.js`, `editor.css`, `page.html`.
+**Files:** Create `ai-notes.js`, `ai-service.js`, `ai-view.js`. Modify `formatted.js`, `rounds-paste.js` and `condensed-view.js` (exports), `editor.js`, `rounding.js`, `editor.css`, `page.html`.
 
 **Interfaces:**
-- `readSources(doc) → [{bed,label,text,sections:[{key,text}],marked}]`, in document order
+- `readSources(doc) → [{bed,label,text,sections:[{key,text}],parts,marked,styled}]`, in document order
 - `compareValues(source,result) → {missing,added,fewer,sourceMarks,resultMarks}`
 - `complete(source,reply) → {sections:[{key,text}],kept:[key]}`
 - `noteText(sections) → string`, `noteHtml(sections) → element`
-- `replacement(schema,nodes,sections) → Fragment`
+- `replaceNote(tr,{from,to},source,result) → tr`
 - `condense(provider,{key,model,text,signal}) → {sections,flags}`, throws `Error` with a message for the user
 - `aiForm({doc,start,canReplace,onCopy,onReplace}) → {element,stop}`
 

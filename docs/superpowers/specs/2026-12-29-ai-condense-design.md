@@ -18,8 +18,9 @@ In a rounds document, **Document options** gains **Condense with AI**.
 
 - **Sent:** only the chosen patients' note text and the condensing rules, one request for each patient so notes cannot mix. Bed and patient headings, comments, edit times, room links and history stay in Folio.
 - **Struck-out text** is sent marked as struck out, so it is never read as current.
-- **Value check:** every number, dose unit, comparison such as `<160`, checkbox and `***` in the result must be in the original, and the reverse. Differences are highlighted. Values that appear fewer times are underlined. This does not check wording, so the user still reviews each note.
+- **Value check:** every number, dose unit, comparison such as `<160`, checkbox and `***` in the result must be in the original, and the reverse. Differences are highlighted. Values that appear a different number of times are underlined. This does not check wording, so the user still reviews each note.
 - **Missing sections:** if a section with text does not come back, its original text is kept and named in a warning.
+- **Heading text:** anything typed in a section heading beyond its name, such as "Resp: PEEP 5", is sent with the section. After a replacement the heading holds only the name.
 - **Replacing** keeps the patient heading, the section headings and any carried-forward or seen status, since condensing is not a clinical review. Comments and room links in that note are removed, with a warning first.
 - **Key:** kept in memory until the page closes or reloads. **Remember on this device** stores it in localStorage. It is never in a document, backup or export.
 - **Failure:** nothing in the note changes. The message says what to do, and **Try again** repeats one patient.
@@ -40,7 +41,9 @@ In a rounds document, **Document options** gains **Condense with AI**.
 
 ## Calls made while building, for the user to check
 
-- Direct requests instead of the vendors' code libraries, which would take the single file from about 636 KB to about 1.4 MB for one request each.
+- Direct requests instead of the vendors' code libraries, which would add about 840 KB to a 636 KB file for one request each.
 - Default models are Claude Opus 5.6 and GPT-6.3 Astra. A cheaper one is offered for each.
 - The dialog starts with one patient selected, the one at the cursor, so a whole list is never sent by accident.
+- If Claude's safety check declines a note, the request allows one retry on the model Anthropic recommends.
+- Condensed text gets the time it was inserted, like a paste, so an active Timed edits style applies to it.
 - The reply comes back as separate sections, so **Replace** can put each one under its own heading.

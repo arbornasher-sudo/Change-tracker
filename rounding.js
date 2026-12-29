@@ -119,10 +119,11 @@ export const RoomStatus = Extension.create({
         apply:(tr,previous) => tr.docChanged ? carriedView(tr.doc) : previous},
       props:{decorations(state) { return this.getState(state) }},
       // Editing a section's text counts as reviewing it. Undo brings both back together.
+      // Condensing changes the wording only, so it does not.
       appendTransaction(changes,old,state) {
         const ranges = []
         changes.forEach((change,i) => {
-          if (!change.docChanged || change.getMeta('organizeRooms') || isHistoryTransaction(change)) return
+          if (!change.docChanged || change.getMeta('organizeRooms') || change.getMeta('condensed') || isHistoryTransaction(change)) return
           change.mapping.maps.forEach((map,j) => map.forEach((a,b,start,end) => {
             for (let k=i;k<changes.length;k++) {
               const rest = changes[k].mapping.slice(k===i ? j+1 : 0)

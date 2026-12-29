@@ -192,7 +192,7 @@ export function checkNote({text,changes,sections:old},sections,only) {
   return {before:beside(text),after:result,...compareValues(text,result,{changes,repeats})}
 }
 
-const headed = new Set(['CV','RESP','RENAL/GU','GI','ENDO','HEME','ID'])
+const headed = new Set(['INTERVAL HISTORY','CV','RESP','RENAL/GU','GI','ENDO','HEME','ID','L/D/A','DISPO'])
 const titles = {DISPO:'Dispo','REVIEW FLAGS':'Review flags'}
 const problem = /^\s*# /
 // The condensed note as lines. A title is the bold start of a line: a section name, or a whole problem line.

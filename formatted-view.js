@@ -42,7 +42,7 @@ export function formattedForm({doc,title,onCopy,onFile}) {
       onFile(write(blocks,title+part),type,part+ending)
     }))))
 
-  controls.append(element('small','Section titles are in bold capitals. Text is joined into paragraphs, except Neuro. Check it before use.','formattedNote'))
+  controls.append(element('small','Section titles are in bold, underlined capitals. Text is joined into paragraphs, except Neuro. Check it before use.','formattedNote'))
   if (patients.length) {
     controls.append(group('Contents',...[['Full note',false],[briefName,true]].map(([name,value]) => {
       const el = action(name,() => { brief = value; update() })

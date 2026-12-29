@@ -2097,6 +2097,8 @@ def formatted(browser,width):
             while (walk.nextNode()) texts.push(walk.currentNode)
             const bold = texts.length && texts.every(t => !t.data.trim() || t.parentElement.closest('b'))
             return (bold ? '.' : '')+p.textContent.replace(/[\\u00a0 ]+/g,' ') })""")
+    def underlined():
+        return preview.locator('u').all_text_contents()
     def section(html,band=3):
         """Exported lines of one section."""
         show(patient('04','First',f'<h2 data-band="{band}">Resp</h2>{html}'))
@@ -2128,7 +2130,7 @@ def formatted(browser,width):
         body = re.sub(r'\\u(-?\d+)\?|\\([a-z]+)(?:-?\d+)? ?|\\([\\{}])|[{}\n]',plain,re.sub(r'\{\\fonttbl.*\n','',text))
         return text,body.encode('utf-16','surrogatepass').decode('utf-16')
 
-    # The sample list, as agreed: bold capital titles, prose, and Neuro as written.
+    # The sample list, as agreed: bold, underlined capital titles, prose, and Neuro as written.
     saved = saved_notes(page)
     option('Export formatted text')
     first = lines()[:13]
@@ -2141,6 +2143,9 @@ def formatted(browser,width):
     assert lines()[22:31]==['.LINES/DRAINS/AIRWAY','Peripheral IV × 2.','.DISPO','Neuro ICU · Family meeting at 11 AM','.REVIEW FLAGS',
         '*** Confirm final imaging report before handoff.','.Bed 07 · Seizure monitoring','Admitted for monitoring after a witnessed event.',
         '.INTERVAL HISTORY'],lines()[22:31]
+    # Every section title is underlined, and nothing else.
+    titles = ['INTERVAL HISTORY','NEURO','CARDIO/VASC','RESP','RENAL/GU','GI','ENDO','HEME','ID/INFECT','LINES/DRAINS/AIRWAY','DISPO','REVIEW FLAGS']
+    assert underlined()[:13]==[*titles,'INTERVAL HISTORY'],underlined()
     assert 'Nothing written: Cardio/Vasc, Resp, Renal/GU, GI, Endo, Heme, ID/Infect, Lines/Drains/Airway' in lines()
     expect(picker).to_have_text('Patients: all 3')
     page.screenshot(path=artifacts / f'folio-formatted-{width}.png')
@@ -2151,18 +2156,19 @@ def formatted(browser,width):
     expect(button('Copied',dialog)).to_be_visible()
     sent = page.evaluate('window.sent')
     assert '\n\nRESP\nComfortable on room air. Up in chair this morning.\n\nRENAL/GU\n' in sent['text/plain'],sent['text/plain']
-    assert '<b>RESP</b>' in sent['text/html'] and 'rgb(36, 90, 187)' in sent['text/html']
+    assert '<b><u>RESP</u></b>' in sent['text/html'] and 'rgb(36, 90, 187)' in sent['text/html']
     tree = docx()
     runs = {''.join(t.text or '' for t in r.iter(word+'t')):r for r in tree.iter(word+'r')}
     assert runs['RESP'].find(f'{word}rPr/{word}b') is not None and runs['Sinus rhythm overnight. No new events on telemetry.'].find(f'{word}rPr/{word}b') is None
+    assert [''.join(t.text or '' for t in r.iter(word+'t')) for r in tree.iter(word+'r') if r.find(f'{word}rPr/{word}u') is not None][:12]==titles
     assert runs['Final report pending.'].find(f'{word}rPr/{word}color').get(word+'val')=='126452'
     assert docx_lines(tree)[1:14]==[line.lstrip('.') for line in first],docx_lines(tree)[:14]
     source,plain = rtf()
-    assert r'{\b RESP}' in source
+    assert r'{\b\ul RESP}' in source and r'{\b\ul DISPO}' in source
     for line in first:
         assert line.lstrip('.') in plain,(line,plain)
     web = download('Web page (.html)').read_text(encoding='utf-8')
-    assert '<b>RESP</b>' in web and '<title>Neuro ICU Rounds</title>' in web
+    assert '<b><u>RESP</u></b>' in web and '<title>Neuro ICU Rounds</title>' in web
     button('Close',dialog).click()
     assert saved_notes(page)==saved
 
@@ -2254,6 +2260,7 @@ def formatted(browser,width):
     # A section with its own headings.
     found = section('<h3>Vent</h3><p>PS 5</p><p>FiO2 30%</p><h2>Psych: calm 5 mg</h2><p>Sleeping</p>')
     assert found==['.Vent','PS 5. FiO2 30%','.PSYCH','calm 5 mg. Sleeping'],found
+    assert underlined()==['RESP','PSYCH'],underlined()
     # Neuro keeps lines, blank lines, bullets and spacing.
     show(patient('04','First','<h2 data-band="1">Neuro</h2><p></p><p>Exam&nbsp; same</p><p></p><p>GCS 15<br>PERRL</p>'
         '<ul><li><p>Hold</p><ul><li><p>if low</p></li></ul></li></ul><ol><li><p>MRI</p></li></ol>'
@@ -2265,6 +2272,10 @@ def formatted(browser,width):
     show(patient('04','First','<h2 data-band="1">Neuro: stable</h2><p></p><h2 data-band="2"></h2><p>Rate controlled</p>'
         '<h2 data-band="6">Endo</h2><p></p><p data-band="dispo">Disposition: Floor<br>Tomorrow</p>'))
     assert lines()[1:]==['.NEURO','stable','.CARDIO/VASC','Rate controlled','.DISPOSITION','Floor. Tomorrow','Nothing written: Endo'],lines()
+    assert underlined()==['NEURO','CARDIO/VASC','DISPOSITION'],underlined()
+    # Dispo without its label still gets a title.
+    show(patient('04','First','<p data-band="dispo">Floor</p>'))
+    assert lines()[1:]==['.DISPO','Floor'] and underlined()==['DISPO'],lines()
 
     # Private details stay out. Room labels stay in. White text would vanish on paper.
     show(patient('04','<span style="color:#ffffff">First</span>','<h2 data-band="3" data-carried="5">Resp</h2><p>Ask <span data-comment="c1" data-message="Private remark" '
@@ -2707,7 +2718,7 @@ def ai_changes(browser,width):
 
     # An old value is marked as removed text, an invented one as new, and repeating a value in Interval history is fine.
     good = {'ONE-LINER':'62F SAH.','INTERVAL HISTORY':'Extubated to 2 L NC. EVD 10 -> 15. Na 128 -> 134. CTA done. ICP 22.','NEURO':'# SAH\n- EVD open at 15\n[x] CTA head',
-        'RESP':'2 L NC.','RENAL/GU':'Na 134.','DISPO':'Neuro ICU'}
+        'RESP':'2 L NC.','RENAL/GU':'Na 134.','L/D/A':'EVD.','DISPO':'Neuro ICU'}
     send(good)
     request = sent[-1]
     assert request['messages']==[{'role':'user','content':shown}],request['messages']
@@ -2721,13 +2732,14 @@ def ai_changes(browser,width):
     expect(cards.locator('.aiCheck')).to_contain_text('Only in removed text: 10 and 128. Check that this reads as past, not current.')
     expect(cards.locator('.aiCheck')).to_contain_text('Wording and missed events are not checked.')
     expect(cards.locator('.aiSource')).to_contain_text('removed: Na 128.')
-    expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','Dispo'])
+    expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','L/D/A','Dispo'])
     page.screenshot(path=artifacts / f'folio-ai-changes-review-{width}.png')
     page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.copied = {}
         DataTransfer.prototype.setData = function(type,value) { window.copied[type] = value; return set.call(this,type,value) } }""")
     button('Copy',cards).click()
     copied = page.evaluate('window.copied')
-    for bold in ['<b>INTERVAL HISTORY</b>: Extubated','<b><u>NEURO</u></b>','<b># SAH</b>','<b><u>RESP</u></b>: 2 L','<b>Dispo</b>: Neuro ICU']:
+    for bold in ['<b><u>INTERVAL HISTORY</u></b>: Extubated','<b><u>NEURO</u></b>','<b># SAH</b>','<b><u>RESP</u></b>: 2 L',
+            '<b><u>L/D/A</u></b>: EVD','<b><u>Dispo</u></b>: Neuro ICU']:
         assert bold in copied['text/html'],(bold,copied['text/html'])
     assert copied['text/plain']==cards.locator('.aiResult').inner_text() and 'removed' not in copied['text/plain'],copied['text/plain']
     # More copies in Interval history do not hide one lost from another section.

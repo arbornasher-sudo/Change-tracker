@@ -1,6 +1,6 @@
 # ADR-0002: Send chosen notes to an AI service with the user's own key
 
-Date: 2026-12-29. Status: accepted.
+Date: 2026-12-29. Status: accepted. Amended by [ADR-0003](ADR-0003-send-recent-changes-to-ai.md), which sends recent changes from history.
 
 ## Context
 

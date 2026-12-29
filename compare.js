@@ -131,6 +131,8 @@ function runs(list) {
   flush()
   return out
 }
+// Runs of the same, removed and added lines.
+export const lineRuns = (before,after) => runs(steps(before,after))
 const words = lines => lines.join(' \n ').split(' ')
 const join = items => items.join(' ').replace(/ ?\n ?/g,'\n')
 
@@ -138,7 +140,7 @@ const join = items => items.join(' ').replace(/ ?\n ?/g,'\n')
 // Lines tagged by changedBlocks() are never merged word by word.
 export function diffLines(before,after) {
   const blocks = []
-  const list = runs(steps(before,after))
+  const list = lineRuns(before,after)
   for (let i=0;i<list.length;i++) {
     const {type,items} = list[i], next = list[i+1]
     if (type === 'same') { blocks.push({lines:items}); continue }
@@ -179,13 +181,11 @@ function changedParts(before,after) {
   return changed
 }
 
+const alike = (a,b) => sameBed(a,b) && sameLabel(a,b)
+// Pairs two outlines as a map from new index to old index. Unclear patients are left out.
 // A room number alone never pairs two notes. Neither does an ID whose heading was retyped.
-// Unclear pairs are listed with candidates for the reader. `confirmed` maps new index to old index.
-export function compareNotes(oldDoc,newDoc,confirmed=new Map()) {
-  const before = outline(oldDoc), after = outline(newDoc), pairs = new Map([[0,0],...confirmed])
-  const taken = new Set(pairs.values())
-  const free = () => before.map((g,i) => i).filter(i => !taken.has(i))
-  const alike = (a,b) => sameBed(a,b) && sameLabel(a,b)
+export function pairNotes(before,after,confirmed=new Map()) {
+  const pairs = new Map([[0,0],...confirmed]), taken = new Set(pairs.values())
   const samePerson = (a,b) => !!a.id && a.id===b.id && sameLabel(a,b)
   for (const test of [samePerson,alike]) after.forEach((g,i) => {
     if (pairs.has(i) || !tidy(g.label || '')) return
@@ -196,6 +196,13 @@ export function compareNotes(oldDoc,newDoc,confirmed=new Map()) {
     pairs.set(i,hits[0])
     taken.add(hits[0])
   })
+  return pairs
+}
+// Unclear pairs are listed with candidates for the reader. `confirmed` holds the pairs the reader chose.
+export function compareNotes(oldDoc,newDoc,confirmed) {
+  const before = outline(oldDoc), after = outline(newDoc), pairs = pairNotes(before,after,confirmed)
+  const taken = new Set(pairs.values())
+  const free = () => before.map((g,i) => i).filter(i => !taken.has(i))
   const rows = after.map((g,i) => {
     const row = {...g,sections:g.parts,index:i}
     if (pairs.has(i)) {

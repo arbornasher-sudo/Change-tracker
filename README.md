@@ -37,15 +37,17 @@ Choose **Open items** above the note to see unchecked tasks, `***` placeholders 
 - **Handoff sheet** (Document options) gathers bed, primary issue, dispo and open items to copy or print. It notes sections not yet reviewed and leaves comments out.
 - **Condensed PDF** (Document options) fits many patients on a page, with a preview and page count. Choose text size, columns, spacing, color, paper, whether to keep each patient in one column, and which patients to include. Folio remembers the layout in this browser. The patient choice returns to everyone each time. Sections with nothing written are gathered into one line. A patient who continues in another column is named again there. Comments are left out. If any text does not fit, Folio offers the full notes instead of printing an incomplete page.
 - **Export formatted text** (Document options) copies the rounds, or downloads them as Word, rich text (RTF) or a web page. Section titles are in bold capitals. Your lines and bullets are joined into paragraphs, in your own words, except in Neuro, which stays as you wrote it. Choose which patients to include and check the preview before use, since joining adds periods and semicolons. Comments and edit times are left out. If any words would be lost, Folio copies and downloads nothing.
-- **Condense with AI** (Document options) shortens a patient's note with Claude or OpenAI. See below.
+- **Condense with AI** (Document options) shortens a patient's note, or updates its Interval History, with Claude or OpenAI. See below.
 
 ## Condense with AI
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/) or on the [OpenAI platform](https://platform.openai.com/api-keys). Requests are billed to that account by use. A Claude or ChatGPT subscription is separate.
-2. Open a rounds document and choose **Document options → Condense with AI**. Pick the service, paste the key and choose patients. The patient at the cursor is chosen for you.
-3. Read **Exact text to be sent**, then choose **Send**. Nothing leaves Folio before that. Bed numbers, patient headings, comments and history are not sent. Names inside the note text are, so check it.
-4. Compare the two versions side by side. Numbers, dose units and `***` that differ are marked. **Wording is not checked, so read each note before you use it.**
-5. Choose **Copy** or **Replace note**. One Undo reverses a replacement, and the original stays in History. Colors, tables, comments and room links in the replaced text are removed.
+2. Open a rounds document and choose **Document options → Condense with AI**. Pick a task: **Condense note** shortens every section and updates Interval History, and **Update Interval History** changes that section only. Then pick the service, paste the key and choose patients. The patient at the cursor is chosen for you.
+3. Read **Exact text to be sent**, then choose **Send**. Nothing leaves Folio before that. Bed numbers, patient headings and comments are not sent. Names inside the text are, so check it.
+4. Compare the two versions side by side. Numbers, dose units and `***` that differ are marked. A value found only in removed text has its own mark, so you can check that it reads as past. **Wording and missed events are not checked, so read each note before you use it.**
+5. Choose **Copy** or **Replace note**. One Undo reverses a replacement, and the original stays in History. Colors, tables, comments and room links in the replaced text are removed. Section names and `# Problem` lines are bold in the result and in copied text.
+
+**Recent changes.** So that the AI can pick out new events, Folio compares each note with how it was about 24 hours ago and adds the lines that were removed or added. The dialog shows which version it used. After **Copy rounds for today** that is the earlier document. If nothing is that old, it is the oldest version. A patient without a clear match gets no changes. Removed lines can include a name you took out, so check them before sending. Clear **Send recent changes** to condense the current note alone.
 
 **Send de-identified text only.** The service receives the text and handles it under your API account's terms. Both services can keep requests, usually for about 30 days and longer if a safety system flags them. Folio also asks OpenAI not to save the response for later use. If Claude's safety check declines a note, Claude tries once more with another Claude model.
 

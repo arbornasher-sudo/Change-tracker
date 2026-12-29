@@ -1455,16 +1455,35 @@ function exportFormatted() {
   dialog.className = 'wide condensed'
   form.update()
 }
+// The note as it was 24 hours ago, or the oldest one there is. A list copied today continues an earlier document.
+function noteADayAgo() {
+  const since = (preview ? current.versions[preview].at : Date.now())-24*60*60*1000
+  const filled = (d,v) => htmlOf(d,v).includes('data-band="patient"')
+  const before = workspace.docs.filter(d => d!==current && !d.trashed && d.created<current.created && isRounds(d))
+    .sort((a,b) => b.created-a.created)
+  let found
+  for (const doc of [current,...before]) {
+    const version = doc.versions.slice(doc===current ? preview : 0).find(v => v.at<=since)
+    if (version && filled(doc,version)) {
+      found = {doc,version}
+      break
+    }
+  }
+  const oldest = !found && current.versions.slice(preview+1).findLast(v => filled(current,v))
+  if (oldest) found = {doc:current,version:oldest}
+  return found && {read:() => parseNote(htmlOf(found.doc,found.version)),
+    name:(found.doc===current ? '' : nameOf(found.version)+' · ')+shortTime(found.version.at)}
+}
 let asking
 function condenseWithAi() {
   const {doc,selection} = editor.state, rows = roomRanges(doc), visible = roundPosition(editor.state)
-  asking = aiForm({doc,canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+  asking = aiForm({doc,earlier:noteADayAgo(),canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
     start:rows.findIndex(r => visible===null ? selection.head>=r.pos && selection.head<r.to : r.pos===visible)})
   openDialog('Condense with AI',asking.element)
   dialog.className = 'wide condensed'
 }
 // Beds can repeat, so the patient is found by position. The text must be what was sent.
-function applyCondensed(i,source,result) {
+function applyCondensed(i,source,result,only) {
   const {doc,tr} = editor.state, row = roomRanges(doc)[i]
   if (preview || readSources(doc)[i]?.text!==source.text) {
     notify('This note changed after it was sent. Nothing was replaced.')
@@ -1475,7 +1494,7 @@ function applyCondensed(i,source,result) {
     .setMeta('condensed',true).setMeta('wholeRooms',true)))
   editor.view.dispatch(separateUndo(editor.state.tr))
   editingSince = 0
-  latest(current).label = 'Condensed with AI · Bed '+row.bed
+  latest(current).label = (only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
   save()
   return true
 }

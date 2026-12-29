@@ -2595,7 +2595,181 @@ def condense_ai(browser,width):
     page.context.close()
     print(browser.browser_type.name,'condense with AI passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai)
+def ai_changes(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    dialog, body = page.locator('dialog'), page.locator('.tiptap')
+    cards, patients, preview = dialog.locator('.aiCard'), dialog.locator('.condensedSettings summary'), dialog.locator('.aiOutgoing')
+    sent, replies = [], []
+    def answer(route):
+        sent.append(route.request.post_data_json)
+        sections,flags = replies.pop(0)
+        route.fulfill(headers={'access-control-allow-origin':'*'},json={'stop_reason':'end_turn','content':[{'type':'text',
+            'text':json.dumps({'sections':[{'name':name,'text':text} for name,text in sections.items()],'flags':flags})}]})
+    page.context.route(re.compile('^https?:'),answer)
+    hour, now = 3600000, page.evaluate('Date.now()')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def patient(bed,name,text,person):
+        return f'<h1 data-band="patient" data-patient-id="{person}">Bed {bed} <strong>{name}</strong></h1>{text}'
+    def version(ago,html,title='Test list'):
+        return {'title':title,'at':now-ago*hour,'html':html}
+    def document(key,created,*versions):
+        return {'id':key,'folder':'NICU','created':now-created*hour,'rounds':True,'roomsScanned':True,'versions':list(versions)}
+    def load(*docs):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':list(docs)}))
+    def open_form():
+        button('Document options').click()
+        button('Condense with AI').click()
+        dialog.get_by_label('Claude API key').fill('sk-fictional-key')
+    def send(sections,flags=()):
+        replies.append((sections,list(flags)))
+        button('Send to Claude',dialog).click()
+        expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    def marked(kind):
+        return cards.locator(f'mark.{kind}').all_inner_texts()
+
+    def note(interval,neuro,resp,extra=''):
+        return (f'<p>62F with SAH.</p><h2 data-band="0">Interval history</h2><p>{interval}</p><h2 data-band="1">Neuro</h2>{neuro}'
+            f'<h2 data-band="3">Resp</h2><p>{resp}</p><h2 data-band="4">Renal/GU</h2><p>{extra or "Na 134."}</p><p data-band="dispo"><strong>DISPO</strong> &nbsp; Neuro ICU</p>')
+    task = lambda done:f'<ul data-type="taskList"><li data-type="taskItem" data-checked="{done}"><p>CTA head</p></li></ul>'
+    remark = '<span data-comment="c1" data-message="Private remark" data-created="2026-01-01T00:00:00Z" data-resolved="false">EVD open at 15.</span>'
+    old = note('Fever 38.5 on admission.','<p>EVD open at 10.</p><p>Heparin 5000 units BID.</p>'+task('false'),'Intubated, FiO2 40%. Seen by Dr. Oldname.','Na 128.')
+    middle = note('Fever 38.5 on admission.','<p>EVD open at 12.</p>'+task('false'),'Intubated, FiO2 35%.','Na 131.')
+    current = note('Fever 38.5 on admission.','<p>'+remark+'</p><p><s>Heparin 5000 units BID.</s></p>'+task('true'),'Extubated to 2 L NC.')
+    same = '<p>Day 2 after surgery. Potassium 4.1.</p>'
+    today = patient('04','Hiddenname',current,'p4')+patient('07','Secondname',same,'p7')+patient('09','Arrival','<p>Admitted with stroke.</p>','p9')
+    earlier = patient('02','Hiddenname',old,'p4')+patient('07','Secondname',same,'p7')
+    history = document('test',30,version(0,today),version(10,today.replace(current,middle)),version(26,earlier),version(29,earlier.replace('128','119')))
+
+    # Changes since 24 hours ago are part of the text on screen, read like the note itself. The bed can differ.
+    load(history)
+    open_form()
+    shown = preview.inner_text()
+    whole, changes = shown.split('\n\n[CHANGES SINCE EARLIER NOTE]\n')
+    assert changes==('NEURO\nremoved: EVD open at 10.\nremoved: Heparin 5000 units BID.\nremoved: [ ] CTA head\n'
+        'added: EVD open at 15.\nadded: ~~Heparin 5000 units BID.~~\nadded: [x] CTA head\n'
+        'RESP\nremoved: Intubated, FiO2 40%. Seen by Dr. Oldname.\nadded: Extubated to 2 L NC.\nRENAL/GU\nremoved: Na 128.\nadded: Na 134.'),changes
+    assert whole.startswith('[ONE-LINER]\n62F with SAH.') and 'Oldname' not in whole,whole
+    expect(dialog).to_contain_text('Changes since '+page.evaluate("at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})",now-26*hour))
+    expect(dialog).to_contain_text('Removed lines are wording you took out, which can include a name.')
+    assert not sent
+    page.screenshot(path=artifacts / f'folio-ai-changes-form-{width}.png')
+
+    # An old value is marked as removed text, an invented one as new, and repeating a value in Interval history is fine.
+    good = {'ONE-LINER':'62F SAH.','INTERVAL HISTORY':'Extubated to 2 L NC. EVD 10 -> 15. Na 128 -> 134. CTA done. ICP 22.','NEURO':'# SAH\n- EVD open at 15\n[x] CTA head',
+        'RESP':'2 L NC.','RENAL/GU':'Na 134.','DISPO':'Neuro ICU'}
+    send(good)
+    request = sent[-1]
+    assert request['messages']==[{'role':'user','content':shown}],request['messages']
+    assert 'INTERVAL HISTORY FROM CHANGES' in request['system'] and '[CHANGES SINCE EARLIER NOTE]' in request['system']
+    for private in ['Hiddenname','Private remark','FiO2 35','119',str(now-26*hour)]:
+        assert private not in json.dumps(request),private
+    assert marked('earlier')==['10','128'],marked('earlier')
+    assert marked('added')==['22'],marked('added')
+    assert marked('gone')==['38.5','5000 units'],marked('gone')
+    assert marked('fewer')==[],marked('fewer')
+    expect(cards.locator('.aiCheck')).to_contain_text('Only in removed text: 10 and 128. Check that this reads as past, not current.')
+    expect(cards.locator('.aiCheck')).to_contain_text('Wording and missed events are not checked.')
+    expect(cards.locator('.aiSource')).to_contain_text('removed: Na 128.')
+    expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','Dispo'])
+    page.screenshot(path=artifacts / f'folio-ai-changes-review-{width}.png')
+    page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.copied = {}
+        DataTransfer.prototype.setData = function(type,value) { window.copied[type] = value; return set.call(this,type,value) } }""")
+    button('Copy',cards).click()
+    copied = page.evaluate('window.copied')
+    for bold in ['<b>INTERVAL HISTORY</b>: Extubated','<b><u>NEURO</u></b>','<b># SAH</b>','<b><u>RESP</u></b>: 2 L','<b>Dispo</b>: Neuro ICU']:
+        assert bold in copied['text/html'],(bold,copied['text/html'])
+    assert copied['text/plain']==cards.locator('.aiResult').inner_text() and 'removed' not in copied['text/plain'],copied['text/plain']
+    # More copies in Interval history do not hide one lost from another section.
+    button('Back',dialog).click()
+    send({**good,'RENAL/GU':'Na stable.'})
+    assert '134' in marked('fewer'),marked('fewer')
+
+    # Without changes the note goes as it is, and the choice is remembered.
+    button('Back',dialog).click()
+    dialog.get_by_label('Send recent changes').uncheck()
+    assert preview.inner_text()==whole
+    button('Close',dialog).click()
+    page.reload()
+    open_form()
+    expect(dialog.get_by_label('Send recent changes')).not_to_be_checked()
+
+    # Interval history can be updated by itself. It always needs changes, so other patients are not sent.
+    button('Update Interval History',dialog).click()
+    expect(dialog.get_by_label('Send recent changes')).to_be_hidden()
+    patients.click()
+    button('Select all',dialog).click()
+    expect(preview).to_have_text([shown])
+    expect(dialog).to_contain_text('Bed 07 · Secondname: nothing to update, so nothing is sentNo text changes since the earlier note.')
+    expect(dialog).to_contain_text('Bed 09 · Arrival: nothing to update, so nothing is sentNo clear match in the earlier note, so no changes are sent.')
+    before, count = body.inner_html(), len(sent)
+    send({'INTERVAL HISTORY':'Extubated to 2 L NC. Na 128 -> 134.'})
+    assert len(sent)==count+1
+    assert sent[-1]['output_config']['format']['schema']['properties']['sections']['items']['properties']['name']['enum']==['INTERVAL HISTORY']
+    assert sent[-1]['system'].startswith('You update the INTERVAL HISTORY')
+    expect(cards.locator('.aiSource')).not_to_contain_text('[ONE-LINER]')
+    assert marked('gone')==['38.5'] and marked('earlier')==['128'] and marked('added')==[],(marked('gone'),marked('earlier'),marked('added'))
+    expect(cards).not_to_contain_text('did not come back')
+    expect(cards).not_to_contain_text('Replacing removes')
+    page.screenshot(path=artifacts / f'folio-ai-interval-{width}.png')
+    button('Replace Interval History',cards).click()
+    expect(button('Replaced',cards)).to_be_disabled()
+    button('Close',dialog).click()
+    expect(body).to_contain_text('Extubated to 2 L NC. Na 128 -> 134.')
+    expect(body).not_to_contain_text('Fever 38.5')
+    expect(body.locator('[data-comment]')).to_have_text('EVD open at 15.')
+    expect(body.locator('s')).to_have_text('Heparin 5000 units BID.')
+    assert saved_notes(page)['docs'][0]['versions'][0]['label']=='Interval History updated with AI · Bed 04'
+    body.press('Control+z')
+    assert body.inner_html().replace(' style=""','')==before.replace(' style=""','')
+
+    # Another section in the reply is not used. No events leaves the note alone.
+    open_form()
+    send({'INTERVAL HISTORY':'Extubated.','NEURO':'Changed.'})
+    expect(cards.get_by_role('alert')).to_contain_text('could not be read')
+    replies.append(({},[]))
+    button('Try again',cards).click()
+    expect(cards.get_by_role('alert')).to_have_text('Claude found no relevant event in the recent changes, so Interval History stays as it is.')
+    button('Back',dialog).click()
+    patients.click()
+    dialog.get_by_label('Bed 04 · Hiddenname',exact=True).uncheck()
+    dialog.get_by_label('Bed 07 · Secondname',exact=True).check()
+    count = len(sent)
+    button('Send to Claude',dialog).click()
+    expect(dialog.get_by_role('alert')).to_have_text('Choose at least one patient with recent changes.')
+    assert len(sent)==count
+
+    # A list copied today continues yesterday's document, and a note without the section gets one after the one-liner.
+    bare = lambda text:patient('04','Hiddenname','<p>62F with SAH.</p><h2 data-band="4">Renal/GU</h2><p>'+text+'</p>','p4')
+    load(document('today',3,version(0,bare('Na 134.')),version(3,bare('Na 131.'))),
+        document('yesterday',40,version(12,bare('Na 131.'),'Yesterday'),version(30,bare('Na 128.'),'Yesterday')),
+        document('older',90,version(80,bare('Na 119.'),'Older')))
+    open_form()
+    expect(dialog).to_contain_text('Changes since Yesterday · ')
+    expect(preview).to_contain_text('RENAL/GU\nremoved: Na 128.\nadded: Na 134.')
+    button('Update Interval History',dialog).click()
+    send({'INTERVAL HISTORY':'Na 128 -> 134.'})
+    button('Replace Interval History',cards).click()
+    button('Close',dialog).click()
+    expect(body.locator(':scope > *')).to_have_text(['Bed 04 Hiddenname','62F with SAH.',re.compile('^interval history',re.I),'Na 128 -> 134.','Renal/GU','Na 134.'])
+
+    # A note started today is compared with its oldest version. One version alone has nothing to compare with.
+    load(document('new',5,version(0,bare('Na 134.')),version(4,bare('Na 131.')),version(5,'<p></p>')))
+    open_form()
+    expect(preview).to_contain_text('removed: Na 131.\nadded: Na 134.')
+    load(document('one',5,version(0,bare('Na 134.'))))
+    open_form()
+    expect(dialog).to_contain_text('There is no earlier version of these notes to find changes in.')
+    expect(dialog.get_by_label('Send recent changes')).to_be_disabled()
+    expect(preview).to_have_text('[ONE-LINER]\n62F with SAH.\n\n[RENAL/GU]\nNa 134.')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'recent changes for AI passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

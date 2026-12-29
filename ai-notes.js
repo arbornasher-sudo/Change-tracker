@@ -1,5 +1,5 @@
 import { sections as sectionNames } from './samples.js'
-import { dispoLabel } from './compare.js'
+import { dispoLabel, outline, pairNotes, lineRuns } from './compare.js'
 import { noteParts } from './condensed.js'
 import { linesOf, cut, layout } from './formatted.js'
 import { section } from './rounds-paste.js'
@@ -8,6 +8,8 @@ import { section } from './rounds-paste.js'
 const bands = new Map([['ONE-LINER',null],...['INTERVAL HISTORY','NEURO','CV','RESP','RENAL/GU','GI','ENDO','HEME','ID','L/D/A']
   .map((key,i) => [key,String(i)]),['DISPO','dispo'],['REVIEW FLAGS','flags']])
 export const sectionKeys = [...bands.keys()]
+export const intervalKey = 'INTERVAL HISTORY'
+export const changesTitle = 'CHANGES SINCE EARLIER NOTE'
 const keyOf = band => sectionKeys.find(key => bands.get(key)===(band ?? null))
 
 // Struck-out text is marked, so it is never read as current.
@@ -70,11 +72,37 @@ const styled = node => {
 // Each patient's note as labelled plain text, in document order. Headings and annotations are left out.
 export function readSources(doc) {
   return noteParts(doc).groups.slice(1).map(group => {
-    const parts = readParts(group), body = parts.flatMap(part => [...part.head ? [part.head] : [],...part.nodes])
+    const parts = readParts(group)
     const sections = parts.filter(part => part.lines.length).map(({key,lines}) => ({key,text:lines.join('\n')}))
     return {bed:group.room.bed,label:group.room.issue || 'Untitled patient',parts,sections,
-      text:sections.map(({key,text}) => '['+key+']\n'+text).join('\n\n'),
-      marked:body.some(annotated),styled:body.some(styled)}
+      text:sectionText(sections)}
+  })
+}
+const sectionText = sections => sections.map(({key,text}) => '['+key+']\n'+text).join('\n\n')
+// What a replacement takes out of the note besides text.
+export function losses({parts},only) {
+  const body = parts.filter(({key}) => !only || key===intervalKey).flatMap(part => [...part.head ? [part.head] : [],...part.nodes])
+  return [...body.some(annotated) ? ['comments and room links'] : [],...body.some(styled) ? ['colors, highlights and tables'] : []]
+}
+
+// Lines removed and added in each section, read the same way as the note that is sent.
+function changedLines(before,after) {
+  const read = ({sections}) => new Map(sections.map(({key,text}) => [key,text.split('\n').map(line => line.trim())]))
+  const [was,is] = [read(before),read(after)]
+  return sectionKeys.flatMap(key => {
+    const lines = lineRuns(was.get(key) || [],is.get(key) || []).filter(({type}) => type!=='same')
+      .flatMap(({type,items}) => items.map(line => (type==='del' ? 'removed: ' : 'added: ')+line))
+    return lines.length ? [key,...lines] : []
+  }).join('\n')
+}
+// Changes for each patient, in the order of readSources(). Empty text means no change.
+// Undefined means that the earlier note has no clear match for this patient.
+export function readChanges(earlier,doc) {
+  const before = readSources(earlier), pairs = pairNotes(outline(earlier),outline(doc))
+  return readSources(doc).map((source,i) => {
+    // The first group of an outline is text before any patient.
+    const old = before[pairs.get(i+1)-1], lines = old && changedLines(old,source)
+    return lines && '['+changesTitle+']\n'+lines
   })
 }
 
@@ -136,49 +164,74 @@ export function readValues(text) {
   }
   return values
 }
+const count = text => readValues(text).reduce((all,{key}) => all.set(key,(all.get(key) || 0)+1),new Map())
 // Marks for both texts. A value on one side only is gone or added. One repeated a different number of times is fewer.
-export function compareValues(source,result) {
-  const before = readValues(source), after = readValues(result)
-  const count = values => values.reduce((all,{key}) => all.set(key,(all.get(key) || 0)+1),new Map())
-  const [was,is] = [count(before),count(after)]
-  const mark = (values,other,mine,kind) => values.flatMap(({key,from,to}) => {
-    if (!other.has(key)) return [{key,from,to,kind}]
-    return other.get(key)!==mine.get(key) ? [{key,from,to,kind:'fewer'}] : []
+// `known` is all current text a value can come from. A value found only in `changes` is earlier: its text was removed.
+function compareValues(source,result,{known=source,changes='',repeats=(key,was,is) => was!==is}={}) {
+  const [was,is,there,past] = [source,result,known,changes].map(count)
+  const mark = (text,other,missing) => readValues(text).flatMap(({key,from,to}) => {
+    const kind = !other.has(key) ? missing(key) : was.has(key) && repeats(key,was.get(key),is.get(key)) && 'fewer'
+    return kind ? [{key,from,to,kind}] : []
   })
-  const sourceMarks = mark(before,is,was,'gone'), resultMarks = mark(after,was,is,'added')
+  const sourceMarks = mark(source,is,() => 'gone'), resultMarks = mark(result,there,key => past.has(key) ? 'earlier' : 'added')
   const list = (marks,kind) => [...new Set(marks.filter(mark => mark.kind===kind).map(mark => mark.key))]
-  return {missing:list(sourceMarks,'gone'),added:list(resultMarks,'added'),fewer:list(sourceMarks,'fewer'),sourceMarks,resultMarks}
+  return {missing:list(sourceMarks,'gone'),added:list(resultMarks,'added'),earlier:list(resultMarks,'earlier'),
+    fewer:list(sourceMarks,'fewer'),sourceMarks,resultMarks}
+}
+// Both texts for review with their marks. `only` is a reply that holds Interval history alone.
+export function checkNote({text,changes,sections:old},sections,only) {
+  const result = noteText(sections), beside = before => [before,changes].filter(Boolean).join('\n\n')
+  if (only) {
+    const before = sectionText(old.filter(({key}) => key===intervalKey))
+    return {before:beside(before),after:result,...compareValues(before,result,{known:text,changes,repeats:() => false})}
+  }
+  // Interval history repeats values of other sections, so more of them there is expected. Fewer is not.
+  const others = sections => count(sections.filter(({key}) => key!==intervalKey).map(({text}) => text).join('\n'))
+  const [was,is] = [others(old),others(sections)]
+  const repeats = changes ? (key,before,after) => after<before || was.get(key)!==is.get(key) : undefined
+  return {before:beside(text),after:result,...compareValues(text,result,{changes,repeats})}
 }
 
 const headed = new Set(['CV','RESP','RENAL/GU','GI','ENDO','HEME','ID'])
-const titles = {'INTERVAL HISTORY':'INTERVAL HISTORY','L/D/A':'L/D/A',DISPO:'Dispo','REVIEW FLAGS':'Review flags'}
-// The condensed note as lines. A title is the section name at the start of a line.
+const titles = {DISPO:'Dispo','REVIEW FLAGS':'Review flags'}
+const problem = /^\s*# /
+// The condensed note as lines. A title is the bold start of a line: a section name, or a whole problem line.
 function noteLines(sections) {
   return sections.flatMap(({key,text},i) => {
     const body = text.split('\n'), before = sections[i-1]?.key
     const gap = i && (['ONE-LINER','INTERVAL HISTORY','NEURO'].includes(before) || ['NEURO','L/D/A'].includes(key) ||
       (key==='DISPO' && before!=='L/D/A')) ? [{text:''}] : []
     if (key==='ONE-LINER') return [...gap,...body.map(text => ({text}))]
-    if (key==='NEURO') return [...gap,{title:key,strong:true,text:''},
+    if (key==='NEURO') return [...gap,{title:key,under:true,text:''},
       ...body.flatMap((text,n) => n && text.startsWith('# ') ? [{text:''},{text}] : [{text}])]
-    const title = titles[key] || key, strong = headed.has(key)
+    const title = titles[key] || key, under = headed.has(key)
     // A list or problem heading starts on its own line.
-    return /^(?:- |\[[ x]\] )/.test(body[0]) ? [...gap,{title,strong,text:':'},...body.map(text => ({text}))] :
-      [...gap,{title,strong,text:': '+body[0]},...body.slice(1).map(text => ({text}))]
-  })
+    return /^(?:- |\[[ x]\] )/.test(body[0]) ? [...gap,{title,under,text:':'},...body.map(text => ({text}))] :
+      [...gap,{title,under,text:': '+body[0]},...body.slice(1).map(text => ({text}))]
+  }).map(line => problem.test(line.text) ? {title:line.text,text:''} : line)
 }
 export const noteText = sections => noteLines(sections).map(({title='',text}) => title+text).join('\n')
+// Where noteText() is bold.
+export function noteBold(sections) {
+  let at = 0
+  return noteLines(sections).flatMap(({title='',text}) => {
+    const from = at
+    at += title.length+text.length+1
+    return title ? [{from,to:from+title.length}] : []
+  })
+}
 export function noteHtml(sections) {
   const box = document.createElement('div')
-  for (const {title,strong,text} of noteLines(sections)) {
+  for (const {title,under,text} of noteLines(sections)) {
     const line = document.createElement('p')
     line.style.margin = '0'
-    if (strong) {
-      const bold = document.createElement('b'), under = document.createElement('u')
-      under.append(title)
-      bold.append(under)
-      line.append(bold,text)
-    } else line.append((title || '')+text)
+    if (title) {
+      const bold = document.createElement('b'), inner = under ? document.createElement('u') : bold
+      inner.append(title)
+      if (under) bold.append(inner)
+      line.append(bold)
+    }
+    line.append(text)
     if (!line.textContent) line.append(document.createElement('br'))
     box.append(line)
   }
@@ -192,7 +245,7 @@ function blocksFrom(schema,text) {
   for (const line of text.split('\n')) {
     const task = /^\s*(?:- )?\[([ xX])\]\s+(.*)$/.exec(line), bullet = !task && /^\s*- (.*)$/.exec(line)
     if (!task && !bullet) {
-      blocks.push(p(line.trim(),/^\s*# /.test(line)))
+      blocks.push(p(line.trim(),problem.test(line)))
       continue
     }
     const type = task ? taskList : bulletList

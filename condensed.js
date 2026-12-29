@@ -100,7 +100,8 @@ function draw(node,serializer,roomLabel) {
 }
 
 // The note as patients and sections, shared with the formatted export. The first group is text above any patient.
-export function noteParts(doc) {
+// pick can leave parts out, and the text to check against then covers only what is left.
+export function noteParts(doc,pick=parts => parts) {
   const beds = new Map(), groups = [{parts:[{nodes:[]}]}]
   doc.forEach(node => {
     const room = headingRoom(node), {band} = node.attrs
@@ -112,6 +113,7 @@ export function noteParts(doc) {
     else groups.at(-1).parts.at(-1).nodes.push(node)
   })
   for (const group of groups) {
+    group.parts = pick(group.parts)
     const missing = new Set(), printed = new Set()
     for (const part of group.parts) {
       const {band,name,nodes} = part

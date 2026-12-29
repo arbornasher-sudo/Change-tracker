@@ -2180,6 +2180,53 @@ def formatted(browser,width):
     show()
     expect(dialog.get_by_role('alert')).to_have_text('There is nothing to export yet.')
 
+    # Only the room and name, summary and interval history. Everything else stays out of every format.
+    short = 'Summary and interval history'
+    def heading(band,name):
+        return f'<h2 data-band="{band}">{name}</h2>'
+    show('<p>Unit note</p>',
+        patient('04','Alpha','<p>Alpha summary</p>'+heading(0,'Interval history')+'<p>Fever 38.5</p><ul><li><p>Cultures sent</p></li></ul>'
+            +heading(1,'Neuro')+'<p>Secret exam</p><p data-band="dispo">Dispo: Secret floor</p>'+heading('flags','Review flags')+'<p>Secret flag</p>'),
+        patient('07','Beta','<p>Beta summary</p>'+heading(0,'Interval history')+'<p></p>'+heading(3,'Resp')+'<p>Secret vent</p>'),
+        # Headings typed by hand have no section of their own.
+        patient('09','Gamma','<p>Gamma summary</p><h3>Background</h3><p>Prior stroke</p><h2>Interval events</h2><p>Seizure at 3 AM</p><h2>Plan</h2><p>Secret plan</p>'),
+        patient('09','Delta',heading(0,'Overnight: quiet')+'<p>Slept</p><h2>Psych</h2><p>Secret mood</p>'))
+    expect(button('Full note',dialog)).to_have_attribute('aria-pressed','true')
+    assert 'Secret exam' in lines()
+    button(short,dialog).click()
+    expect(button(short,dialog)).to_have_attribute('aria-pressed','true')
+    expect(dialog.get_by_label('Text above the first patient')).to_be_hidden()
+    brief = ['.Bed 04 · Alpha','Alpha summary','.INTERVAL HISTORY','Fever 38.5. Cultures sent',
+        '.Bed 07 · Beta','Beta summary','Nothing written: Interval history',
+        '.Bed 09 · Gamma','Gamma summary','.Background','Prior stroke','.INTERVAL EVENTS','Seizure at 3 AM',
+        '.Bed 09 · Delta','.OVERNIGHT','quiet. Slept']
+    assert lines()==brief,lines()
+    page.screenshot(path=artifacts / f'folio-formatted-brief-{width}.png')
+    page.evaluate(watch)
+    button('Copy formatted text',dialog).click()
+    expect(button('Copied',dialog)).to_be_visible()
+    named = 'Test list - '+short
+    page_file = download('Web page (.html)')
+    assert page_file.name==named+'.html',page_file.name
+    assert docx_lines(docx())==[named,*[line.lstrip('.') for line in brief]]
+    outputs = [rtf()[1],page_file.read_text(encoding='utf-8'),*page.evaluate('window.sent').values()]
+    for output in outputs:
+        assert 'Fever 38.5' in output and 'Seizure at 3 AM' in output
+        assert 'Secret' not in output and 'Unit note' not in output,output
+    # The patient choice carries over, and the full note comes back.
+    picker.click()
+    dialog.get_by_label('Bed 04 · Alpha',exact=True).uncheck()
+    assert lines()==brief[4:],lines()
+    button('Full note',dialog).click()
+    assert lines()[0]=='Unit note' and 'Secret vent' in lines() and 'Secret exam' not in lines(),lines()
+    # A partial export is never the starting choice.
+    button(short,dialog).click()
+    button('Close',dialog).click()
+    option('Export formatted text')
+    expect(button('Full note',dialog)).to_have_attribute('aria-pressed','true')
+    show('<p>Only text</p>')
+    expect(button(short,dialog)).to_be_hidden()
+
     # Joining lines and bullets without changing what they say.
     def p(*texts):
         return ''.join(f'<p>{text}</p>' for text in texts)

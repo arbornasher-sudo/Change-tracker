@@ -1,19 +1,20 @@
 import { readFormatted, faithful, clean } from './formatted.js'
 import { toHtml, toClip, toPage, toRtf, toDocx, toText } from './formatted-files.js'
-import { element, action, checkbox, patientChoice } from './condensed-view.js'
+import { element, action, checkbox, group, patientChoice } from './condensed-view.js'
 
 const files = [
   ['Word (.docx)','.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',toDocx],
   ['Rich text (.rtf)','.rtf','application/rtf',toRtf],
   ['Web page (.html)','.html','text/html',toPage],
 ]
+const briefName = 'Summary and interval history'
 // onCopy(source,html,text) returns true once the text is on the clipboard.
 export function formattedForm({doc,title,onCopy,onFile}) {
-  const {general,patients} = readFormatted(doc), chosen = new Set(patients.keys())
+  const full = readFormatted(doc), short = readFormatted(doc,true), {general,patients} = full, chosen = new Set(patients.keys())
   const form = element('div','','condensedForm'), controls = element('div','','condensedSettings')
   const problem = element('p','','condensedProblem'), preview = element('div','','condensedPreview formattedPreview')
   const buttons = element('div','','formattedActions'), syncs = []
-  let above = !!general.blocks.length, blocks = []
+  let above = !!general.blocks.length, brief = false, blocks = []
   title = clean(title)
   problem.role = 'alert'
   preview.role = 'region'
@@ -35,16 +36,26 @@ export function formattedForm({doc,title,onCopy,onFile}) {
     copy.textContent = onCopy(preview,html,toText(blocks)) ? 'Copied' : 'Press ⌘C or Ctrl+C to copy'
   }),'primary')
   buttons.append(copy,...files.map(([name,ending,type,write]) =>
-    action(name,() => attempt(() => onFile(write(blocks,title),type,ending)))))
+    action(name,() => attempt(() => {
+      // A shorter export says so in its title and file name.
+      const part = brief ? ' - '+briefName : ''
+      onFile(write(blocks,title+part),type,part+ending)
+    }))))
 
   controls.append(element('small','Section titles are in bold capitals. Text is joined into paragraphs, except Neuro. Check it before use.','formattedNote'))
   if (patients.length) {
+    controls.append(group('Contents',...[['Full note',false],[briefName,true]].map(([name,value]) => {
+      const el = action(name,() => { brief = value; update() })
+      syncs.push(() => el.ariaPressed = String(brief===value))
+      return el
+    })))
     const {list,sync} = patientChoice(patients,chosen,update)
     syncs.push(sync)
     controls.append(list)
     if (above) {
       const row = checkbox('Text above the first patient',value => { above = value; update() })
       row.input.checked = true
+      syncs.push(() => row.label.hidden = brief)
       controls.append(row.label)
     }
   }
@@ -54,7 +65,7 @@ export function formattedForm({doc,title,onCopy,onFile}) {
   function update() {
     syncs.forEach(sync => sync())
     copy.textContent = 'Copy formatted text'
-    const entries = [...above ? [general] : [],...patients.filter((_,i) => chosen.has(i))]
+    const entries = [...above && !brief ? [general] : [],...(brief ? short : full).patients.filter((_,i) => chosen.has(i))]
     blocks = entries.flatMap(entry => entry.blocks)
     preview.replaceChildren(toHtml(blocks))
     if (!blocks.length) return show(patients.length ? 'Choose at least one patient.' : 'There is nothing to export yet.')

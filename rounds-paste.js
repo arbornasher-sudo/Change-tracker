@@ -4,7 +4,7 @@ import { patientBody, sections } from './samples.js'
 import { withoutAnnotations } from './annotations.js'
 
 const aliases = [
-  ['interval hx','overnight events','overnight updates','24h events'],
+  ['interval hx','interval events','overnight events','overnight updates','24h events'],
   ['neurologic','neurological','neurology'],
   ['cv','cardio','cardiac','cardiovascular','cardiovascular/vascular'],
   ['respiratory','pulm','pulmonary'], ['renal','gu','renal/electrolytes'],

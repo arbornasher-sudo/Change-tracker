@@ -1632,7 +1632,142 @@ def handoff(browser,width):
     page.context.close()
     print(browser.browser_type.name,'handoff passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff)
+def condensed(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    # Playwright's WebKit build cannot make PDFs.
+    makes_pdf = browser.browser_type.name=='chromium'
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    holder = page.locator('#condensedPages')
+    pages, status = holder.locator('.sheetPage'), dialog.get_by_role('status')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def patient(bed,name,text='',ref=''):
+        ref = f' data-patient-id="{ref}"' if ref else ''
+        return f'<h1 data-band="patient"{ref}>Bed {bed} <strong>{name}</strong></h1>{text}'
+    def load(*notes,rounds=True):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':rounds,'roomsScanned':True,
+            'versions':[{'title':'Test list','at':1,'html':''.join(notes) or '<p></p>'}]}]}))
+    def show(*notes):
+        load(*notes)
+        option('Condensed PDF')
+    def written(key):
+        """Note text on the pages for one patient, without anything Folio adds."""
+        return holder.evaluate("""(holder,key) => [...holder.querySelectorAll(`[data-note="${key}"]`)].map(el => {
+            const copy = el.cloneNode(true)
+            copy.querySelectorAll('.added').forEach(x => x.remove())
+            return copy.textContent }).join(' ').replace(/\\s+/g,' ').trim()""",str(key))
+    def pdf(name):
+        data = page.pdf(path=artifacts / name,prefer_css_page_size=True,print_background=True)
+        return len(re.findall(rb'/Type\s*/Page\b',data))
+
+    # The sample list takes one page instead of four.
+    saved = saved_notes(page)
+    option('Condensed PDF')
+    expect(status).to_have_text('1 page')
+    expect(pages).to_have_count(1)
+    expect(pages.locator('.patientName')).to_have_text(
+        ['Bed 04 Postoperative monitoring','Bed 07 Seizure monitoring','Bed 09 Stroke observation'])
+    expect(pages.locator('.nothing').nth(0)).to_have_text(
+        'Nothing written: Cardio/Vasc, Resp, Renal/GU, GI, Endo, Heme, ID/Infect, Lines/Drains/Airway')
+    expect(pages.locator('.nothing').nth(1)).to_contain_text('Review flags')
+    expect(pages.locator('.sheetFooter')).to_contain_text('Page 1 of 1')
+    expect(pages.locator('.sheetColumn')).to_have_count(2)
+    page.screenshot(path=artifacts / f'folio-condensed-{width}.png')
+    page.emulate_media(media='print')
+    expect(pages.locator('.patientName').first).to_be_visible()
+    expect(body).to_be_hidden()
+    expect(dialog).to_be_hidden()
+    if makes_pdf:
+        assert pdf('folio-condensed.pdf')==1
+    page.emulate_media(media='null')
+    button('Close').click()
+    expect(holder).to_be_empty()
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    expect(holder).to_be_hidden()
+    page.emulate_media(media='null')
+    assert saved_notes(page)==saved
+
+    # One-patient view does not limit the pages.
+    button('Start rounding').click()
+    option('Condensed PDF')
+    expect(pages.locator('.patientName')).to_have_count(3)
+    button('Close').click()
+
+    # Private details stay out. Room labels stay in.
+    show(patient('04','First','<h2 data-band="1">Neuro</h2><p>Ask <span data-comment="c1" data-message="Private remark" '
+        'data-created="2026-01-01T00:00:00Z" data-resolved="false">about <span data-room-link="p7">the <strong>scan</strong></span></span> '
+        '<time datetime="2026-01-01T00:00:00Z">today</time></p>','p4'),
+        '<h1 data-band="patient" data-patient-id="p7" data-carried="5" data-seen="6">Bed 07 <strong>Second</strong></h1><p>Stable</p>')
+    expect(holder).to_contain_text('about the scan [Bed 07] today')
+    markup = holder.inner_html()
+    for private in ['Private remark','data-comment','data-message','data-room-link','data-patient-id','data-carried','data-seen','<time']:
+        assert private not in markup,private
+
+    # Words typed into a heading are note text, even with nothing below it.
+    show(patient('04','First','<h2 data-band="1">Neuro: stable</h2><p></p><h2 data-band="2">Cardio/Vasc</h2><p></p>'
+        '<h2 data-band="3">Resp</h2><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p></p></li></ul>'
+        '<p data-band="dispo"><strong>DISPO</strong> &nbsp; </p>'))
+    expect(pages.locator('.sectionName')).to_have_text(['Neuro: stable','Resp'])
+    expect(pages.locator('.nothing')).to_have_text('Nothing written: Cardio/Vasc, Dispo')
+    expect(holder).to_contain_text('☑')
+
+    # Repeated beds stay separate. Text above the first patient comes first.
+    show('<p>*** Call the lab</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'))
+    assert written(0)=='Bed 04 Alpha Alpha text',written(0)
+    assert written(1)=='Bed 04 Beta Beta text',written(1)
+    assert written('general')=='*** Call the lab'
+    expect(holder.locator('[data-note]').first).to_have_text('*** Call the lab')
+
+    # Missing text must never reach paper unnoticed.
+    page.evaluate('window.printed = 0; window.print = () => { window.printed++ }; null')
+    holder.locator('[data-note="1"]').last.evaluate('el => el.remove()')
+    button('Print / Save as PDF',dialog).click()
+    expect(dialog).to_contain_text('Some text did not fit this layout')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    expect(holder).to_be_empty()
+    assert page.evaluate('window.printed')==0
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    page.emulate_media(media='null')
+    button('Print full notes',dialog).click()
+    expect(dialog).to_be_hidden()
+    assert page.evaluate('window.printed')==1
+    option('Condensed PDF')
+    button('Print / Save as PDF',dialog).click()
+    assert page.evaluate('window.printed')==2
+
+    # Nothing to print, and documents that are not rounds.
+    show()
+    expect(dialog).to_contain_text('There is nothing to print yet')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    load('<p>Personal text</p>',rounds=False)
+    button('Document options').click()
+    expect(button('Print / Save as PDF')).to_be_visible()
+    expect(button('Condensed PDF')).to_be_hidden()
+    page.keyboard.press('Escape')
+
+    # An earlier version prints as it was.
+    seed(page,json.dumps({'docs':[{'id':'old','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'Now','at':200000,'html':patient('04','First','<p>Later text</p>')},
+        {'title':'Before','at':1,'html':patient('04','First','<p>Earlier text</p>')}]}]}))
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(body).to_contain_text('Earlier text')
+    option('Condensed PDF')
+    assert written(0)=='Bed 04 First Earlier text',written(0)
+    expect(holder).to_contain_text('Before')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'condensed passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

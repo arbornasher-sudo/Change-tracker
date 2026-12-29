@@ -27,7 +27,7 @@ Comfortable on room air. Up in chair this morning.
 
 - **Prose:** the user's own words, joined. Paragraphs join with a period where one is missing, bullets with semicolons. No rewriting: Folio is offline and has no AI. Tables stay tables. Checkboxes keep ☐ or ☑.
 - **Neuro:** every line, bullet and indent stays as written.
-- **Titles:** dispo and review flags get the same bold capital titles as other sections.
+- **Titles:** dispo and review flags get the same bold, underlined capital titles as other sections.
 - **Empty sections:** one "Nothing written" line per patient, as in Condensed PDF.
 - **Formatting:** bold, italics, underline, strikethrough, color and highlights carry over.
 - **Left out:** comments, edit times, carried-forward and seen marks. Room labels stay, as in other exports.

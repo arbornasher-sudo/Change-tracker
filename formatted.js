@@ -68,7 +68,8 @@ export function cut(runs,at) {
 }
 const drop = runs => runs.map(run => ({...run,dropped:true}))
 const embolden = runs => runs.map(run => ({...run,bold:true}))
-const capitals = runs => embolden(runs).map(run => run.added ? run : {...run,text:run.text.toUpperCase()})
+const capitals = runs => runs.map(run => run.added ? run : {...run,text:run.text.toUpperCase()})
+const titleOf = runs => ({type:'title',runs:runs.map(run => ({...run,bold:true,underline:true}))})
 const trimmed = runs => {
   const text = written(runs), start = text.length-text.trimStart().length
   return cut(cut(runs,text.trimEnd().length)[0],start)[1]
@@ -78,17 +79,17 @@ const trimmed = runs => {
 function readTitle(node,band,roomLabel) {
   const runs = linesOf(node,roomLabel).flatMap((line,i) => i ? [{text:' ',added:true},...line] : line)
   const text = written(runs)
-  if (!text.trim()) return {title:{type:'title',runs:[{text:bandName(band).toUpperCase(),bold:true,added:true}]},rest:[]}
+  if (!text.trim()) return {title:titleOf([{text:bandName(band).toUpperCase(),added:true}]),rest:[]}
   const mark = /\s*:(?=\s|$)\s*|\s+[–—-]\s+/.exec(text), split = mark?.index>0
   const [name,after] = cut(runs,split ? mark.index : text.length)
   const [gap,rest] = cut(after,split ? mark[0].length : 0)
-  return {title:{type:'title',runs:[...capitals(trimmed(name)),...drop(gap)]},rest:rest.length ? [rest] : []}
+  return {title:titleOf([...capitals(trimmed(name)),...drop(gap)]),rest:rest.length ? [rest] : []}
 }
 function readDispo(node,roomLabel) {
   const [first,...others] = linesOf(node,roomLabel), text = written(first), label = dispoLabel.exec(text)?.[0]
-  if (!label) return {title:{type:'title',runs:[{text:'DISPO',bold:true,added:true}]},rest:[first,...others]}
+  if (!label) return {title:titleOf([{text:'DISPO',added:true}]),rest:[first,...others]}
   const [name,rest] = cut(first,label.length), word = /^\s*[a-z]+/i.exec(label)[0].length, [title,gap] = cut(name,word)
-  return {title:{type:'title',runs:[...capitals(trimmed(title)),...drop(gap)]},rest:[rest,...others]}
+  return {title:titleOf([...capitals(trimmed(title)),...drop(gap)]),rest:[rest,...others]}
 }
 
 const isList = node => ['bulletList','orderedList','taskList'].includes(node.type.name)

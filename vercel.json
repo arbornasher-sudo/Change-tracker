@@ -2,6 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci",
-  "buildCommand": "npm run build && mkdir -p dist && cp index.html dist/index.html && cp ipad-test.html dist/ipad-test.html",
+  "buildCommand": "npm run build && mkdir -p dist && cp index.html dist/index.html",
   "outputDirectory": "dist"
 }

@@ -90,6 +90,8 @@ Every change updates the preview and page count. **Reset** restores the defaults
 
 Safari on iPad controls paper size and margins in its own print window, and may not honor what Folio asks for. That could add blank pages or scale the text. Build a bare page-fitting test first and have the user try it on their iPad with Notability before the rest is built. If margins vary, leave slack inside each page. Browser simulation cannot settle this.
 
+Result, 2026-12-29: on the user's iPad, the larger test page (7.5 × 9.9 in on Letter with half-inch margins) gave three complete pages. Page boxes use that size, and the matching 7.27 × 10.59 in for A4. A4 was not tried on the iPad.
+
 ## Approaches
 
 1. **Restyle what the browser prints.** Smallest build. No dependable page count, preview or repeated patient names.

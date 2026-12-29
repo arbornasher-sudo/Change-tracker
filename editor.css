@@ -458,7 +458,7 @@ dialog.wide{width:min(820px,95vw)}
 .sheetColumn>.dispo{background:#ebf3fb}
 .sheetColumn>.flags{background:#fff8e1}
 .sheetColumn>.nothing{color:#515f57;font-style:italic}
-.sheetPage :is(h2,h3){font:700 1em/var(--lead) Arial,sans-serif;margin:0}
+.sheetPage :is(h1,h2,h3){font:700 1em/var(--lead) Arial,sans-serif;margin:0}
 .sheetPage :is(p,ul,ol,blockquote,pre){margin:0}
 .sheetPage :is(ul,ol){padding-left:1.7em}
 .sheetPage :is(td,th) :is(ul,ol){padding-left:1.1em}

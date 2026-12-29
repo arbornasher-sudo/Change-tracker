@@ -852,7 +852,8 @@ def workspace(browser, width):
     deaf.locator('#banner').get_by_role('button',name='Keep both').click()
     expect(deaf.locator('#toast')).to_have_text('Both versions kept')
     expect(deaf.locator('#banner')).to_be_hidden()
-    texts = [d['versions'][0]['html'] for d in saved_notes(deaf)['docs']]
+    # Typing that crosses a second is stored in two timed pieces, so compare the text alone.
+    texts = [re.sub('<[^>]+>','',d['versions'][0]['html']) for d in saved_notes(deaf)['docs']]
     assert sum('Saved first' in t for t in texts)==1 and sum('Unsaved here' in t for t in texts)==1
     expect(third).to_contain_text('Unsaved here')
     expect(deaf.get_by_label('Document title')).to_have_value(re.compile(r'\(this tab\)$'))
@@ -927,6 +928,32 @@ def saving(browser, width):
     assert 'Typed before closing' in top(data,ref)
     assert len(next(d for d in data['docs'] if d['id']==ref)['versions'])==count+1
     assert page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('folio.draft')).length")==0
+    # A version saved on purpose survives when typing goes on and the page closes before the save finishes.
+    # First with nothing stored since the last visit, then with part of the same typing stored.
+    for early in ('','Partly stored '):
+        count = len(next(d for d in saved_notes(page)['docs'] if d['id']==ref)['versions'])
+        page.close()
+        page = ready(tab("""const put = IDBObjectStore.prototype.put
+            IDBObjectStore.prototype.put = function(...a) { if (this.name==='docs' && window.block) throw new Error('Fictional failure'); return put.apply(this,a) }"""))
+        if early:
+            type_in(page,early)
+            expect(page.locator('#status')).to_have_text('Saved locally')
+        page.evaluate('window.block = true')
+        type_in(page,'Kept version')
+        page.keyboard.press('Control+s')
+        later = f' and later {len(early)}'
+        page.keyboard.insert_text(later)
+        page.close()
+        page = ready(tab())
+        expect(page.locator('.tiptap')).to_contain_text(later)
+        kept = next(d for d in saved_notes(page)['docs'] if d['id']==ref)
+        def plain(version):
+            return re.sub('<[^>]+>','',version.get('html') or ''.join(kept['pool'][i] for i in version['parts']))
+        assert len(kept['versions'])==count+2,(early,[v.get('label') for v in kept['versions'][:4]])
+        newest,marked = kept['versions'][:2]
+        assert early+'Kept version'+later in plain(newest)
+        assert marked['label']=='Saved version' and early+'Kept version' in plain(marked) and later not in plain(marked)
+        page.locator('.tiptap').press('Control+End')
     # Saving resumes by itself once storage works again.
     page.close()
     page = ready(tab("""const put = IDBObjectStore.prototype.put; window.block = true
@@ -2022,6 +2049,21 @@ def condensed(browser,width):
         '<h2 data-band="6">Endo</h2><p></p><h2 data-band="6">Endo</h2><p></p><h2 data-band="2"></h2><p>Rate controlled</p>'))
     check('nothing written',holder.locator('.nothing').text_content()=='Nothing written: Endo')
     check('section without a name',holder.locator('p').filter(has_text='Rate controlled').text_content()=='Cardio/Vasc Rate controlled')
+    # A long run of blank lines takes one, and every heading matches the chosen text size.
+    show(patient('04','First','<p>Before'+'<br>'*300+'After</p>'),patient('05','Second','<p>Text</p>'))
+    check('blank lines',button('Print / Save as PDF',dialog).is_visible() and pages.count()==1 and written(0).endswith('BeforeAfter'))
+    show('<h1>Unit news</h1><p>Text</p>',patient('04','First'))
+    check('heading size',holder.locator('h1').first.evaluate('el => getComputedStyle(el).fontSize===getComputedStyle(el.parentElement).fontSize'))
+    # A patient too long for the first page, which has the title, stays whole on the second.
+    second = False
+    for lines in range(60,72):
+        show(patient('04','First','<p>Text</p>'),patient('05','Second','<p>Line</p>'*lines))
+        pick('Spacing','Normal')
+        dialog.get_by_label('Keep patients together').check()
+        if holder.locator('.continued').count():
+            break
+        second = pages.nth(0).locator('[data-note="1"]').count()==0
+    check('whole patient on the second page',second)
     assert not wrong,wrong
     assert not errors,errors
     page.context.close()

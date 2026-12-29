@@ -58,7 +58,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - `showPage()` creates the editor for a version. Keep historical previews read-only. `record()` groups typing bursts. `restore()` adds a version and preserves subsequent edits in History.
 - Call `save(doc)` after changing a document. It returns before the save finishes, so use `await saved(doc)` before claiming success. **Saved locally** must only follow a committed transaction.
-- Typing also writes a `folio.draft.*` localStorage entry, removed once the save is confirmed. At launch a draft from a closed tab continues its version, or becomes a separate document if the note has changed since.
+- Typing also writes a `folio.draft.*` localStorage entry, removed once the save is confirmed. It holds every version not stored yet, so a saved version is not lost when typing goes on. At launch a draft from a closed tab continues its version, or becomes a separate document if the note has changed since.
 - A save checks the document's revision in the same transaction. Never overwrite a document whose revision is unknown to this tab. `adopt()` shows other tabs' saves and refuses while a dialog, preview or comparison is open.
 - The old `folio.workspace.1` value is copied and compared in one transaction, and never changed. Only the user removes it, after a backup. Never clear storage as a migration strategy. Exercise upgrades on synthetic old workspaces, retaining the original version.
 - After a move, never fall back to the old value: it would show stale notes as current. Browsers without IndexedDB stay on it, and `store.limited` is true.

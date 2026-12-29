@@ -1,6 +1,6 @@
 # Condense notes with AI
 
-Status: approach and design approved by the user on 2026-12-29
+Status: approach and design approved by the user on 2026-12-29. [Recent changes](2026-12-29-ai-recent-changes-design.md) later changed what is sent and which titles are bold.
 
 ## Why
 

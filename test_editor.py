@@ -1632,7 +1632,402 @@ def handoff(browser,width):
     page.context.close()
     print(browser.browser_type.name,'handoff passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff)
+def condensed(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    # Playwright's WebKit build cannot make PDFs.
+    makes_pdf = browser.browser_type.name=='chromium'
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    holder = page.locator('#condensedPages')
+    pages, status = holder.locator('.sheetPage'), dialog.get_by_role('status')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def patient(bed,name,text='',ref=''):
+        ref = f' data-patient-id="{ref}"' if ref else ''
+        return f'<h1 data-band="patient"{ref}>Bed {bed} <strong>{name}</strong></h1>{text}'
+    def load(*notes,rounds=True):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':rounds,'roomsScanned':True,
+            'versions':[{'title':'Test list','at':1,'html':''.join(notes) or '<p></p>'}]}]}))
+    def show(*notes):
+        load(*notes)
+        option('Condensed PDF')
+    def written(key):
+        """Note text on the pages for one patient, without anything Folio adds."""
+        return holder.evaluate("""(holder,key) => [...holder.querySelectorAll(`[data-note="${key}"]:not(.added)`)].map(el => {
+            const copy = el.cloneNode(true)
+            copy.querySelectorAll('.added').forEach(x => x.remove())
+            return copy.textContent }).join(' ').replace(/\\s+/g,' ').trim()""",str(key))
+    def pdf(name):
+        data = page.pdf(path=artifacts / name,prefer_css_page_size=True,print_background=True)
+        return len(re.findall(rb'/Type\s*/Page\b',data))
+
+    # The sample list takes one page instead of four.
+    saved = saved_notes(page)
+    option('Condensed PDF')
+    expect(status).to_have_text('1 page')
+    expect(pages).to_have_count(1)
+    expect(pages.locator('.patientName')).to_have_text(
+        ['Bed 04 Postoperative monitoring','Bed 07 Seizure monitoring','Bed 09 Stroke observation'])
+    expect(pages.locator('.nothing').nth(0)).to_have_text(
+        'Nothing written: Cardio/Vasc, Resp, Renal/GU, GI, Endo, Heme, ID/Infect, Lines/Drains/Airway')
+    expect(pages.locator('.nothing').nth(1)).to_contain_text('Review flags')
+    expect(pages.locator('.sheetFooter')).to_contain_text('Page 1 of 1')
+    expect(pages.locator('.sheetColumn')).to_have_count(2)
+    page.screenshot(path=artifacts / f'folio-condensed-{width}.png')
+    page.emulate_media(media='print')
+    expect(pages.locator('.patientName').first).to_be_visible()
+    expect(body).to_be_hidden()
+    expect(dialog).to_be_hidden()
+    if makes_pdf:
+        assert pdf('folio-condensed.pdf')==1
+    page.emulate_media(media='null')
+    button('Close').click()
+    expect(holder).to_be_empty()
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    expect(holder).to_be_hidden()
+    page.emulate_media(media='null')
+    assert saved_notes(page)==saved
+
+    # One-patient view does not limit the pages.
+    button('Start rounding').click()
+    option('Condensed PDF')
+    expect(pages.locator('.patientName')).to_have_count(3)
+    button('Close').click()
+
+    # Private details stay out. Room labels stay in.
+    show(patient('04','First','<h2 data-band="1">Neuro</h2><p>Ask <span data-comment="c1" data-message="Private remark" '
+        'data-created="2026-01-01T00:00:00Z" data-resolved="false">about <span data-room-link="p7">the <strong>scan</strong></span></span> '
+        '<time datetime="2026-01-01T00:00:00Z">today</time></p>','p4'),
+        '<h1 data-band="patient" data-patient-id="p7" data-carried="5" data-seen="6">Bed 07 <strong>Second</strong></h1><p>Stable</p>')
+    expect(holder).to_contain_text('about the scan [Bed 07] today')
+    markup = holder.inner_html()
+    for private in ['Private remark','data-comment','data-message','data-room-link','data-patient-id','data-carried','data-seen','<time']:
+        assert private not in markup,private
+
+    # Words typed into a heading are note text, even with nothing below it.
+    show(patient('04','First','<h2 data-band="1">Neuro: stable</h2><p></p><h2 data-band="2">Cardio/Vasc</h2><p></p>'
+        '<h2 data-band="3">Resp</h2><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p></p></li></ul>'
+        '<p data-band="dispo"><strong>DISPO</strong> &nbsp; </p>'))
+    expect(pages.locator('.sectionName')).to_have_text(['Neuro: stable','Resp'])
+    expect(pages.locator('.nothing')).to_have_text('Nothing written: Cardio/Vasc, Dispo')
+    expect(holder).to_contain_text('☑')
+
+    # Repeated beds stay separate. Text above the first patient comes first.
+    show('<p>*** Call the lab</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'))
+    assert written(0)=='Bed 04 Alpha Alpha text',written(0)
+    assert written(1)=='Bed 04 Beta Beta text',written(1)
+    assert written('general')=='*** Call the lab'
+    expect(holder.locator('[data-note]').first).to_have_text('*** Call the lab')
+
+    # Missing text must never reach paper unnoticed.
+    page.evaluate('window.printed = 0; window.print = () => { window.printed++ }; null')
+    holder.locator('[data-note="1"]').last.evaluate('el => el.remove()')
+    button('Print / Save as PDF',dialog).click()
+    expect(dialog).to_contain_text('Some text did not fit this layout')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    expect(holder).to_be_empty()
+    assert page.evaluate('window.printed')==0
+    page.emulate_media(media='print')
+    expect(body).to_be_visible()
+    page.emulate_media(media='null')
+    button('Print full notes',dialog).click()
+    expect(dialog).to_be_hidden()
+    assert page.evaluate('window.printed')==1
+    option('Condensed PDF')
+    button('Print / Save as PDF',dialog).click()
+    assert page.evaluate('window.printed')==2
+
+    # Nothing to print, and documents that are not rounds.
+    show()
+    expect(dialog).to_contain_text('There is nothing to print yet')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    load('<p>Personal text</p>',rounds=False)
+    button('Document options').click()
+    expect(button('Print / Save as PDF')).to_be_visible()
+    expect(button('Condensed PDF')).to_be_hidden()
+    page.keyboard.press('Escape')
+
+    # An earlier version prints as it was.
+    seed(page,json.dumps({'docs':[{'id':'old','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'Now','at':200000,'html':patient('04','First','<p>Later text</p>')},
+        {'title':'Before','at':1,'html':patient('04','First','<p>Earlier text</p>')}]}]}))
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(body).to_contain_text('Earlier text')
+    option('Condensed PDF')
+    assert written(0)=='Bed 04 First Earlier text',written(0)
+    expect(holder).to_contain_text('Before')
+
+    # Long text continues from column to column with every word once, in order.
+    def words(name,count):
+        return ' '.join(f'{name}{i}' for i in range(count))
+    def several():
+        """The layout worked and needed more than one page."""
+        expect(button('Print / Save as PDF',dialog)).to_be_visible()
+        assert pages.count()>1
+    show(patient('04','Long',f'<h2 data-band="1">Neuro</h2><p>{words("a",1500)} <strong>{words("b",900)}</strong> '
+        f'<span style="color:#245abb">{words("c",1200)}</span></p>'))
+    several()
+    assert written(0)==f'Bed 04 Long Neuro {words("a",1500)} {words("b",900)} {words("c",1200)}'
+    bold = holder.locator('p strong').all_text_contents()
+    assert ' '.join(bold).split()==words('b',900).split()
+    expect(pages.locator('.sectionName')).to_have_count(1)
+
+    show(patient('04','Lists','<ol start="3">'+''.join(f'<li><p>item{i} {words("w",i%40)}</p></li>' for i in range(200))+'</ol>'
+        '<ul data-type="taskList">'+''.join(f'<li data-type="taskItem" data-checked="{str(i%3==0).lower()}"><div><p>task{i} {words("w",i%30)}</p></div></li>'
+        for i in range(200))+'</ul>'))
+    several()
+    numbers = holder.evaluate("""holder => [...holder.querySelectorAll('ol')].flatMap(list =>
+        [...list.children].map((item,i) => [item.textContent,list.start+i,item.matches('.more')]))""")
+    shown = [(text,number) for text,number,more in numbers if not more]
+    assert [number for _,number in shown]==list(range(3,203)),shown
+    assert all(text.startswith(f'item{number-3}') for text,number in shown)
+    assert [number for _,number,more in numbers]==sorted(number for _,number,more in numbers)
+    assert ''.join(holder.locator('.checkbox').all_text_contents())==''.join('☑' if i%3==0 else '☐' for i in range(200))
+
+    tall = [words(name,count) for name,count in (('x',2500),('y',40),('z',1400))]
+    rows = [[f'r{i}a',f'r{i}b {words("t",i%9)}',f'r{i}c'] for i in range(40)]
+    rows = rows+[tall]+[[f'q{i}a',f'q{i}b',f'q{i}c'] for i in range(40)]
+    cells = lambda row: '<tr>'+''.join(f'<td><p>{cell}</p></td>' for cell in row)+'</tr>'
+    show(patient('04','Table','<table><tbody>'+''.join(map(cells,rows))+'</tbody></table>'))
+    several()
+    for i in range(3):
+        column = holder.locator(f'tr > td:nth-child({i+1})').all_text_contents()
+        assert ' '.join(column).split()==' '.join(row[i] for row in rows).split(),i
+    # A merged cell keeps later cells under the right heading.
+    show(patient('04','Merged','<table><tbody><tr><td rowspan="60"><p>Labs</p></td><td><p>n0</p></td></tr>'+
+        ''.join(f'<tr><td><p>n{i} {words("v",30)}</p></td></tr>' for i in range(1,60))+'</tbody></table>'))
+    several()
+    assert ' '.join(holder.locator('tr > td:nth-child(1)').all_text_contents()).split()==['Labs']
+
+    # Names stay with their text, and a continued patient is named again.
+    show(*[patient(f'{i+1:02}',f'Patient {i}',f'<p>Summary {words("s",i*7%50)}</p>'+''.join(
+        f'<h2 data-band="{b}">Heading {b}</h2>'+(f'<h3>Detail</h3><p>{words("d",(i*b)%60+1)}</p>' if b%2 else
+        f'<ul><li><p>{words("l",(i+b)%50+1)}</p></li></ul>') for b in range(1,9))) for i in range(40)])
+    several()
+    ends = holder.evaluate("""holder => {
+        const bad = []
+        let last
+        for (const column of holder.querySelectorAll('.sheetColumn')) {
+            const {firstElementChild:first,lastElementChild:end} = column
+            if (!first) continue
+            if (end.matches('.keep')) bad.push('ends with '+end.textContent)
+            const same = first.dataset.note===last
+            if (same !== first.matches('.continued')) bad.push('starts with '+first.textContent)
+            last = end.dataset.note
+        }
+        return bad }""")
+    assert not ends,ends[:5]
+    assert holder.locator('.continued').count()>5
+    expect(holder.locator('.continued').first).to_have_text(re.compile(r'^Bed \d+ · Patient \d+ \(cont\.\)$'))
+    if makes_pdf:
+        assert pdf('folio-condensed-long.pdf')==pages.count()
+
+    # A full unit opens without a stall.
+    load(*[patient(f'{i+1:02}',f'Patient {i}','<p>Summary of the stay so far.</p>'+''.join(
+        f'<h2 data-band="{b}">Section {b}</h2><p>{words("n",30)}</p><p>{words("m",12)}</p>' for b in range(10))) for i in range(30)])
+    button('Document options').click()
+    took = button('Condensed PDF').evaluate('el => { const from = performance.now(); el.click(); return performance.now()-from }')
+    several()
+    if makes_pdf:
+        assert took<1000,took
+
+    # Settings change the pages at once, and never lose text.
+    def group(name):
+        return dialog.get_by_role('group',name=name,exact=True)
+    def pick(name,choice):
+        button(choice,group(name)).click()
+        expect(button(choice,group(name))).to_have_attribute('aria-pressed','true')
+    def size(points):
+        while float(group('Text size').locator('.points').text_content().split()[0])!=points:
+            now = float(group('Text size').locator('.points').text_content().split()[0])
+            button('Larger text' if now<points else 'Smaller text').click()
+    def stored():
+        return page.evaluate("JSON.parse(localStorage.getItem('folio.condensed'))")
+    usual = {'size':8,'columns':2,'spacing':'tight','color':'full','paper':'letter','together':False}
+    def twelve(count):
+        return [patient(f'{i+1:02}',f'Patient {i}','<p>Summary</p>'+''.join(
+            f'<h2 data-band="{b}">Section {b}</h2><p>{words("n",count)}</p>' for b in range(10))) for i in range(12)]
+    show(*twelve(25))
+    def all_there():
+        several()
+        for i in range(12):
+            assert written(i)==f'Bed {i+1:02} Patient {i} Summary '+' '.join(f'Section {b} {words("n",25)}' for b in range(10))
+    counts = {}
+    for points in (11,7):
+        size(points)
+        all_there()
+        counts[points] = pages.count()
+    assert counts[11]>counts[7],counts
+    expect(button('Smaller text')).to_be_disabled()
+    size(11)
+    expect(button('Larger text')).to_be_disabled()
+    size(8)
+    for spacing in ('Open','Normal','Tight'):
+        pick('Spacing',spacing)
+        all_there()
+        counts[spacing] = pages.count()
+    assert counts['Open']>counts['Tight'],counts
+    for columns in ('1','3','2'):
+        pick('Columns',columns)
+        all_there()
+        expect(pages.first.locator('.sheetColumn')).to_have_count(int(columns))
+    expect(button('2',group('Columns'))).to_be_focused()
+    dialog.get_by_label('Keep patients together').check()
+    all_there()
+    expect(holder.locator('.continued')).to_have_count(0)
+    dialog.get_by_label('Keep patients together').uncheck()
+    expect(holder.locator('.continued').first).to_be_attached()
+
+    # Printed pages match the preview on both papers.
+    for paper,box in (('A4',(595,842)),('Letter',(612,792))):
+        pick('Paper',paper)
+        all_there()
+        if makes_pdf:
+            name = f'folio-condensed-{paper}.pdf'
+            assert pdf(name)==pages.count()
+            media = re.search(rb'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)',(artifacts / name).read_bytes())
+            assert all(abs(float(a)-b)<2 for a,b in zip(media.groups(),box)),media.groups()
+
+    # Settings survive a reload, hold no note text and stay out of backups. The patient choice does not survive.
+    pick('Columns','3')
+    size(9.5)
+    pick('Color','Light')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 02 · Patient 1',exact=True).uncheck()
+    expect(holder.locator('.sheetFooter').first).to_contain_text('11 of 12 patients')
+    button('Close').click()
+    page.reload()
+    expect(body).to_be_visible()
+    option('Condensed PDF')
+    assert stored()=={**usual,'columns':3,'size':9.5,'color':'light'},stored()
+    expect(group('Text size').locator('.points')).to_have_text('9.5 pt')
+    expect(button('3',group('Columns'))).to_have_attribute('aria-pressed','true')
+    expect(holder.locator('.patientName:not(.continued)')).to_have_count(12)
+    expect(holder.locator('.sheetFooter').first).not_to_contain_text('of 12 patients')
+    button('Close').click()
+    if button('Open sidebar').is_visible():
+        button('Open sidebar').click()
+    button('Backup').click()
+    with page.expect_download() as info:
+        button('Download backup',dialog).click()
+    assert 'spacing' not in info.value.path().read_text()
+    button('Close').click()
+    if button('Dismiss sidebar').is_visible():
+        page.mouse.click(width-20,500)
+    option('Condensed PDF')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 02 · Patient 1',exact=True).uncheck()
+    button('Reset').click()
+    assert stored()==usual,stored()
+    expect(group('Text size').locator('.points')).to_have_text('8 pt')
+    expect(holder.locator('.patientName:not(.continued)')).to_have_count(12)
+    expect(dialog.get_by_label('Bed 02 · Patient 1',exact=True)).to_be_checked()
+    for bad in ('{"size":900,"columns":"x","color":["full"],"paper":"__proto__","together":1}','not json','null','[]'):
+        button('Close').click()
+        page.evaluate("text => localStorage.setItem('folio.condensed',text)",bad)
+        option('Condensed PDF')
+        expect(group('Text size').locator('.points')).to_have_text('8 pt')
+        for name,choice in (('Columns','2'),('Spacing','Tight'),('Color','Full'),('Paper','Letter')):
+            expect(button(choice,group(name))).to_have_attribute('aria-pressed','true')
+        expect(dialog.get_by_label('Keep patients together')).not_to_be_checked()
+        several()
+
+    # The tightest columns still hold a wide table and text without spaces.
+    show(patient('04','Wide','<table><tbody>'+('<tr>'+'<td><p>Potassium 4.1 mmol/L</p></td>'*6+'</tr>')*3+'</tbody></table>'
+        f'<p>{"x"*300}</p>'))
+    pick('Columns','3')
+    size(11)
+    expect(button('Print / Save as PDF',dialog)).to_be_visible()
+    assert 'x'*300 in written(0)
+    button('Reset').click()
+
+    # Choose patients by entry, not by bed number.
+    show('<p>Team pager</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'),
+        patient('07','Gamma','<p>Gamma text</p>'))
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 04 · Alpha',exact=True).uncheck()
+    assert not written(0) and written(1)=='Bed 04 Beta Beta text'
+    assert written('general')=='Team pager'
+    expect(holder.locator('.sheetFooter')).to_contain_text('2 of 3 patients')
+    button('Select all').click()
+    expect(holder.locator('.sheetFooter')).not_to_contain_text('of 3 patients')
+    button('Select none').click()
+    expect(dialog).to_contain_text('Choose at least one patient')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    expect(holder).to_be_empty()
+    button('Select all').click()
+    expect(holder.locator('.patientName')).to_have_count(3)
+
+    # Light and black and white drop the filled bars and stay readable.
+    show('<h1 data-band="patient">Bed 04 <strong><span style="color:#ffff00">Yellow name</span></strong></h1><p>Summary</p>'
+        '<h2 data-band="1"><span style="color:#ffffff">Neuro</span></h2><p>Text <mark data-color="#fff176" style="background-color:#fff176">marked</mark> '
+        '<span style="color:#245abb">blue</span></p><p data-band="dispo">DISPO Home</p>')
+    look = lambda selector: holder.locator(selector).evaluate_all("""els => els.map(el => {
+        const {color,backgroundColor,textDecorationLine} = getComputedStyle(el)
+        return [color.match(/\\d+/g).slice(0,3).map(Number),backgroundColor,textDecorationLine] })""")
+    bars = '.patientName, .patientName *, .summary, .sectionName, .sectionName *, .dispo'
+    for choice in ('Light','Black and white'):
+        pick('Color',choice)
+        for color,background,_ in look(bars):
+            assert background=='rgba(0, 0, 0, 0)' and sum(color)<450,(choice,color,background)
+        page.screenshot(path=artifacts / f'folio-condensed-{choice.split()[0].lower()}-{width}.png')
+    assert all(color==[0,0,0] for color,*_ in look('.sheetPage *'))
+    assert look('mark')[0][1:]==['rgba(0, 0, 0, 0)','underline']
+    pick('Color','Light')
+    assert look('mark')[0][1]=='rgb(255, 241, 118)'
+    pick('Color','Full')
+
+    # Problems a reader would notice even though every word is present. Collect them all.
+    wrong = []
+    def check(name,good):
+        if not good:
+            wrong.append(name)
+    timed = '<span style="color:#245abb"><time datetime="2026-01-01T00:00:00Z">on heparin</time></span>'
+    show(patient('04','First '+timed,f'<p>Day 2 {timed}</p><h2 data-band="1">Neuro {timed}</h2><p>Text</p>'))
+    white = holder.evaluate("""holder => [...holder.querySelectorAll('.patientName *, .summary *, .sectionName *')]
+        .filter(el => el.textContent==='on heparin' && getComputedStyle(el).backgroundColor==='rgb(255, 255, 255)').length""")
+    check('timed text on dark bars',white>=3)
+    check('timed marks','<time' not in holder.inner_html())
+    show(patient('04','First','<p></p><table><tbody><tr><th><p>Drug</p></th></tr><tr><td><p>One</p></td></tr></tbody></table>'),
+        patient('05','Second','<ol><li><p>Point</p></li></ol>'))
+    check('table or list as summary',holder.locator('.summary').count()==0)
+    show(patient('04','First','<table><tbody><tr>'+'<td><p>a</p></td><td><ul><li><p>Hold</p><ul><li><p>if low</p></li></ul></li></ul></td>'
+        '<td><p>Another sentence here</p></td>'+'<td><p>b</p></td>'*3+'</tr></tbody></table>'))
+    def spills():
+        return holder.evaluate("holder => [...holder.querySelectorAll('td')].some(td => td.scrollWidth>td.clientWidth)")
+    check('list in a cell at the usual settings',button('Print / Save as PDF',dialog).is_visible() and not spills())
+    pick('Columns','3')
+    size(11)
+    check('cell text over its neighbor',not spills())
+    button('Reset').click()
+    show(patient('04','First','<table><tbody><tr>'+'<td><ul><li><p>one</p><ul><li><p>two</p><ul><li><p>three</p></li></ul></li></ul></li></ul></td>'*14+'</tr></tbody></table>'))
+    check('unreadable table is refused',not spills() and (button('Print / Save as PDF',dialog).is_visible() or
+        'smaller text or fewer columns' in dialog.inner_text()))
+    seed(page,json.dumps({'docs':[{'id':'long','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'Long title '*14,'at':1,'html':patient('04','First')+patient('05','Second')}]}]}))
+    option('Condensed PDF')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 04 · First',exact=True).uncheck()
+    check('partial list notice cut off',holder.evaluate("""holder => {
+        const span = [...holder.querySelectorAll('.sheetFooter span')].find(el => el.textContent.includes('1 of 2 patients'))
+        return span.scrollWidth<=span.clientWidth || getComputedStyle(span).overflow==='visible' }"""))
+    show(patient('04','First','<h2 data-band="1">Neuro</h2><p>Exam stable</p><h2 data-band="1">Neuro</h2><p></p>'
+        '<h2 data-band="6">Endo</h2><p></p><h2 data-band="6">Endo</h2><p></p><h2 data-band="2"></h2><p>Rate controlled</p>'))
+    check('nothing written',holder.locator('.nothing').text_content()=='Nothing written: Endo')
+    check('section without a name',holder.locator('p').filter(has_text='Rate controlled').text_content()=='Cardio/Vasc Rate controlled')
+    assert not wrong,wrong
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'condensed passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

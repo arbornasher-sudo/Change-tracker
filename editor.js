@@ -17,7 +17,7 @@ import {
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
-  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope,
+  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections } from './samples.js'
@@ -26,6 +26,7 @@ import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
+import { condensedForm } from './condensed-view.js'
 import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
@@ -1435,9 +1436,24 @@ function handoffSheet() {
   openDialog('Handoff sheet',element('small','Dispo and open items for each patient. Check it against the notes before use.'),sheet,actions)
   dialog.className = 'wide'
 }
+let condensing
+function condensedPdf() {
+  const form = condensedForm({doc:editor.state.doc,title:nameOf(current.versions[preview]),date:dateText(current.created),
+    container:$('#condensedPages'),onFull() { dialog.close(); stopCondensing(); window.print() }})
+  condensing = form
+  openDialog('Condensed PDF',form.element)
+  dialog.className = 'wide condensed'
+  form.update()
+}
+// The close event arrives later, after a print started from the same click.
+function stopCondensing() {
+  condensing?.stop()
+  condensing = null
+}
 dialog.addEventListener('close',() => {
   document.body.classList.remove('printHandoff')
   $('#printSheet').replaceChildren()
+  stopCondensing()
 })
 
 function menu(anchor,items,className='') {
@@ -1586,7 +1602,9 @@ $('#trash').onclick = () => {
 $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
-  actions.push(option('Show what changed',GitCompare,showChanges),option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
+  actions.push(option('Show what changed',GitCompare,showChanges))
+  if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
+  actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (!preview) actions.push(
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
       const name = rounds ? roundsName() : nameOf(latest(current))+' copy'

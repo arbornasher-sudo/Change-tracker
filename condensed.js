@@ -77,6 +77,15 @@ function draw(node,serializer,roomLabel) {
     item.className = checked ? 'task done' : 'task'
     item.querySelector('label').replaceWith(element('span','added checkbox',checked ? '☑' : '☐'))
   }
+  // Like blank paragraphs, a run of blank lines carries no text. Keep one.
+  const breaks = [], walker = document.createTreeWalker(box,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT)
+  let line = 0
+  while (walker.nextNode()) {
+    const {currentNode:next} = walker
+    if (next.nodeName==='BR') { if (++line>2) breaks.push(next) }
+    else if (next.nodeType===Node.TEXT_NODE ? next.data.trim() : next.matches('p,pre,h1,h2,h3,li,td,th')) line = 0
+  }
+  breaks.forEach(el => el.remove())
   box.querySelectorAll('ul[data-type=taskList]').forEach(list => list.className = 'tasks')
   // Column widths belong to the wider editor.
   box.querySelectorAll('colgroup').forEach(group => group.remove())
@@ -258,9 +267,11 @@ export function layOut(container,note,{title,date},settings,chosen) {
       }
       if (!together()) {
         const here = at
-        advance()
+        let whole
+        // The title shortens the first page, so try up to a column of a later one.
+        do { advance(); whole = together() } while (!whole && at<settings.columns)
         // A patient longer than a column is divided anyway, so start in the space left.
-        if (!together()) column = columns[at = here]
+        if (!whole) column = columns[at = here]
       }
     }
     for (let block of queue) {

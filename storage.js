@@ -46,7 +46,7 @@ function legacyMark(text) {
 // Without IndexedDB, the whole workspace is kept in one localStorage value as before.
 export function createStore({documents,onStatus,onRemote}) {
   const tab = crypto.randomUUID()
-  const known = new Map(), orders = new Map(), dirty = new Map(), conflicts = new Set(), uncounted = new Set(), drafted = new Set()
+  const known = new Map(), stored = new Map(), orders = new Map(), dirty = new Map(), conflicts = new Set(), uncounted = new Set(), drafted = new Set()
   let connection, storeId, limited = false, legacyText = null, backup = {}, moved = null
   let edits = 0, quiet, latest, retry, running, failed = false, release, refreshing, again = false
   const channel = 'BroadcastChannel' in window ? new BroadcastChannel('folio') : null
@@ -84,13 +84,30 @@ export function createStore({documents,onStatus,onRemote}) {
     return result
   }
 
-  const draftKey = id => draftPrefix+tab+'.'+id
+  // What the last confirmed save held. Versions are only added in front, so counting from the end finds them again.
+  const snapshot = doc => {
+    const {title,at,label} = doc.versions[0]
+    return {count:doc.versions.length,title,at,label,html:htmlOf(doc,doc.versions[0])}
+  }
+  function settled(doc) {
+    const last = stored.get(doc.id), top = last && doc.versions.at(-last.count)
+    if (!top) return 0
+    // The newest stored version may have been typed in or marked since.
+    const same = ['title','at','label'].every(key => top[key]===last[key]) && htmlOf(doc,top)===last.html
+    return same ? last.count : last.count-1
+  }
+  // A draft holds every version that is not stored yet, not only the newest.
   function writeDraft(doc) {
-    const {folder,created,rounds,timed,versions:[version,previous]} = doc
-    if (local.set(draftKey(doc.id),JSON.stringify({id:doc.id,tab,base:known.get(doc.id) ?? null,previous:previous?.at ?? null,
-      doc:{folder,created,rounds,timed},version}))) drafted.add(doc.id)
+    const {folder,created,rounds,timed,versions} = doc
+    const write = count => local.set(draftKey(doc.id),JSON.stringify({id:doc.id,tab,base:known.get(doc.id) ?? null,
+      previous:versions[count]?.at ?? null,doc:{folder,created,rounds,timed},
+      versions:versions.slice(0,count).map(version => ({...version,html:htmlOf(doc,version),parts:undefined}))}))
+    const count = Math.max(1,versions.length-settled(doc))
+    // If there is no room for all of them, the newest text matters most.
+    if (write(count) || (count>1 && write(1))) drafted.add(doc.id)
     else drafted.delete(doc.id)
   }
+  const draftKey = id => draftPrefix+tab+'.'+id
   const status = () => conflicts.size ? 'conflict' : failed ? 'failed' : dirty.size ? 'saving' : 'saved'
   const report = () => onStatus(status())
 
@@ -125,6 +142,7 @@ export function createStore({documents,onStatus,onRemote}) {
       if (id !== storeId) {
         // The browser cleared its storage while this tab was open. Put every note back.
         known.clear()
+        stored.clear()
         for (const doc of documents()) if (!dirty.has(doc.id)) dirty.set(doc.id,++edits)
         if (id) storeId = id
         else {
@@ -143,7 +161,7 @@ export function createStore({documents,onStatus,onRemote}) {
         heads.put({rev,tab,order:orderOf(doc)},docId)
         docs.put(doc,docId)
         // An edit made after this line is not in the stored copy.
-        written.push([docId,dirty.get(docId) ?? edit,rev])
+        written.push([docId,dirty.get(docId) ?? edit,rev,snapshot(doc)])
       }
       info = await wait(meta.get('backup')) || {}
       if (!info.since && written.some(([docId]) => !uncounted.has(docId))) {
@@ -153,8 +171,9 @@ export function createStore({documents,onStatus,onRemote}) {
     })
     backup = info
     for (const docId of clashes) conflicts.add(docId)
-    for (const [docId,edit,rev] of written) {
+    for (const [docId,edit,rev,copy] of written) {
       known.set(docId,rev)
+      stored.set(docId,copy)
       if (dirty.get(docId) !== edit) continue
       dirty.delete(docId)
       uncounted.delete(docId)
@@ -228,10 +247,15 @@ export function createStore({documents,onStatus,onRemote}) {
         try { readDoc(doc) } catch { continue }
         const before = orders.get(docId)
         orders.set(docId,head.order)
-        if (onRemote(docId,doc,orders)) known.set(docId,head.rev)
-        else if (before === undefined) orders.delete(docId)
+        if (onRemote(docId,doc,orders)) {
+          known.set(docId,head.rev)
+          stored.set(docId,snapshot(doc))
+        } else if (before === undefined) orders.delete(docId)
       }
-      for (const docId of gone) if (!dirty.has(docId) && onRemote(docId,null,orders)) known.delete(docId)
+      for (const docId of gone) if (!dirty.has(docId) && onRemote(docId,null,orders)) {
+        known.delete(docId)
+        stored.delete(docId)
+      }
     } catch { /* The next save reports storage problems. */ }
   }
   channel?.addEventListener('message',refresh)
@@ -279,7 +303,8 @@ export function createStore({documents,onStatus,onRemote}) {
     for (const key of local.keys()) if (key.startsWith(draftPrefix)) {
       try {
         const draft = JSON.parse(local.get(key)), {folder,created,rounds,timed} = draft.doc
-        const checked = readDoc({id:draft.id,folder,created,rounds,timed,versions:[draft.version]})
+        // Folio used to keep only the newest version in a draft.
+        const checked = readDoc({id:draft.id,folder,created,rounds,timed,versions:draft.versions ?? [draft.version]})
         found.push({key,...draft,doc:checked})
       } catch { /* Leave it. It may come from a newer version. */ }
     }
@@ -292,7 +317,7 @@ export function createStore({documents,onStatus,onRemote}) {
     const result = []
     for (const draft of found) {
       // Without locks, a very recent draft may still be in use.
-      const recent = !navigator.locks && Date.now()-draft.version.at<10000
+      const recent = !navigator.locks && Date.now()-draft.doc.versions[0].at<10000
       if (!recent && await tabs.get(draft.tab)) result.push(draft)
     }
     return result
@@ -357,6 +382,7 @@ export function createStore({documents,onStatus,onRemote}) {
       try {
         readDoc(doc)
         known.set(key,head.rev)
+        stored.set(key,snapshot(doc))
         orders.set(key,head.order)
         docs.push(doc)
       } catch { damaged.push(typeof doc?.versions?.[0]?.title==='string' ? doc.versions[0].title : 'Untitled document') }
@@ -365,19 +391,23 @@ export function createStore({documents,onStatus,onRemote}) {
     let recovered = 0, separate = 0, imported = 0
     const drafts = recover ? await abandonedDrafts() : []
     for (const {id,tab:owner,base,previous,doc:shell} of drafts) {
-      const doc = docs.find(d => d.id===id), [version] = shell.versions
+      const doc = docs.find(d => d.id===id), [version,...earlier] = shell.versions, top = doc?.versions[0]
       const head = loaded.rows.find(row => row.key===id)?.head
-      if (doc && doc.versions[0].title===version.title && doc.versions[0].html===version.html) continue
+      if (doc && top.title===version.title && top.html===version.html && (top.at===version.at || !earlier.length) &&
+        (!version.label || top.label===version.label)) continue
       if (doc && (head.rev===base || head.tab===owner)) {
         // Saved text can be newer than a draft that was not cleared in time.
-        if (version.at < doc.versions[0].at) continue
+        if (version.at < top.at) continue
+        // The draft replaces what followed the last version it does not hold.
+        const {length} = doc.versions, after = previous===null ? length : doc.versions.findIndex(v => v.at===previous)
+        // Never replace more versions than the draft brings.
+        doc.versions.splice(0,after>0 && after<=shell.versions.length ? after : 0,...shell.versions)
         // The same typing burst continues its version. Anything else is a new one.
-        if ((doc.versions[1]?.at ?? null) === previous) doc.versions[0] = version
-        else doc.versions.unshift({...version,label:'Recovered text'})
+        if (doc.versions.length>length) version.label ??= 'Recovered text'
         changed.push(doc)
       } else {
         added.push({...shell,id:head || base ? crypto.randomUUID() : id,source:id,
-          versions:[{...version,title:(version.title.trim() || 'Untitled document')+' (recovered)',label:'Recovered text'}]})
+          versions:[{...version,title:(version.title.trim() || 'Untitled document')+' (recovered)',label:'Recovered text'},...earlier]})
         separate++
       }
       recovered++
@@ -458,8 +488,13 @@ export function createStore({documents,onStatus,onRemote}) {
     },
     async take(id) {
       const {head,doc} = await transact('readonly',async ({heads,docs}) => ({head:await wait(heads.get(id)),doc:await wait(docs.get(id))}))
-      if (head) known.set(id,head.rev)
-      else known.delete(id)
+      if (head) {
+        known.set(id,head.rev)
+        stored.set(id,snapshot(doc))
+      } else {
+        known.delete(id)
+        stored.delete(id)
+      }
       this.forget([{id}])
       return doc || null
     },
@@ -479,6 +514,7 @@ export function createStore({documents,onStatus,onRemote}) {
       } catch { return 'failed' }
       if (changed) return 'changed'
       known.delete(doc.id)
+      stored.delete(doc.id)
       orders.delete(doc.id)
       this.forget([doc])
       channel?.postMessage('saved')

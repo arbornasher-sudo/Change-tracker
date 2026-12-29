@@ -27,6 +27,7 @@ import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from '
 import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
 import { condensedForm } from './condensed-view.js'
+import { formattedForm } from './formatted-view.js'
 import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
@@ -1372,6 +1373,23 @@ function bedRange(node,{bed,issue}) {
   return [start,start+code.length]
 }
 
+let waitingCopy
+// Copy the formatted and plain text of something shown on the page. False if the browser refuses.
+function copyRich(source,html,text) {
+  let copied = false
+  function put(event) {
+    event.clipboardData.setData('text/plain',text)
+    event.clipboardData.setData('text/html',html)
+    event.preventDefault()
+    event.stopPropagation()
+    copied = true
+  }
+  getSelection().selectAllChildren(source)
+  document.removeEventListener('copy',waitingCopy,{capture:true})
+  document.addEventListener('copy',waitingCopy = put,{once:true,capture:true})
+  document.execCommand('copy')
+  return copied
+}
 // One compact page for handoff. Comments are never included.
 function handoffRows() {
   const items = openItems(), waiting = carriedSections(editor.state.doc)
@@ -1415,16 +1433,7 @@ function handoffSheet() {
   rich.querySelector('table').style.borderCollapse = 'collapse'
   for (const cell of rich.querySelectorAll('th,td')) cell.style.cssText = 'border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:top'
   const copy = button('Copy',Copy,() => {
-    let copied = false
-    getSelection().selectAllChildren(sheet)
-    document.addEventListener('copy',event => {
-      event.clipboardData.setData('text/plain',text.join('\n'))
-      event.clipboardData.setData('text/html',rich.outerHTML)
-      event.preventDefault()
-      event.stopPropagation()
-      copied = true
-    },{once:true,capture:true})
-    document.execCommand('copy')
+    const copied = copyRich(sheet,rich.outerHTML,text.join('\n'))
     copy.querySelector('span').textContent = copied ? 'Copied' : 'Press ⌘C or Ctrl+C to copy'
   })
   copy.className = 'primary'
@@ -1435,6 +1444,14 @@ function handoffSheet() {
   document.body.classList.add('printHandoff')
   openDialog('Handoff sheet',element('small','Dispo and open items for each patient. Check it against the notes before use.'),sheet,actions)
   dialog.className = 'wide'
+}
+function exportFormatted() {
+  const title = nameOf(current.versions[preview])
+  const form = formattedForm({doc:editor.state.doc,title,onCopy:copyRich,
+    onFile(content,type,ending) { saveFile(content,type,title+ending) }})
+  openDialog('Export formatted text',form.element)
+  dialog.className = 'wide condensed'
+  form.update()
 }
 let condensing
 function condensedPdf() {
@@ -1451,6 +1468,7 @@ function stopCondensing() {
   condensing = null
 }
 dialog.addEventListener('close',() => {
+  document.removeEventListener('copy',waitingCopy,{capture:true})
   document.body.classList.remove('printHandoff')
   $('#printSheet').replaceChildren()
   stopCondensing()
@@ -1605,6 +1623,7 @@ $('#more').onclick = e => {
   actions.push(option('Show what changed',GitCompare,showChanges))
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
+  if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))
   if (!preview) actions.push(
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
       const name = rounds ? roundsName() : nameOf(latest(current))+' copy'

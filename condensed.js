@@ -18,7 +18,7 @@ export function readSettings(text) {
 }
 
 const fold = text => text.replace(/\s+/g,' ').trim().toLowerCase()
-const squeeze = text => text.replace(/\s+/g,'')
+export const squeeze = text => text.replace(/\s+/g,'')
 function element(tag,className='',...children) {
   const el = document.createElement(tag)
   if (className) el.className = className
@@ -99,10 +99,8 @@ function draw(node,serializer,roomLabel) {
   return box.firstElementChild
 }
 
-// Blocks to place in order. A block marked keep must not end a column.
-// source and boxes come from the document itself, so complete() does not trust the drawing.
-export function readNote(doc) {
-  const serializer = DOMSerializer.fromSchema(doc.type.schema)
+// The note as patients and sections, shared with the formatted export. The first group is text above any patient.
+export function noteParts(doc) {
   const beds = new Map(), groups = [{parts:[{nodes:[]}]}]
   doc.forEach(node => {
     const room = headingRoom(node), {band} = node.attrs
@@ -113,19 +111,33 @@ export function readNote(doc) {
     else if (band) groups.at(-1).parts.push({band,name:node,nodes:[]})
     else groups.at(-1).parts.at(-1).nodes.push(node)
   })
-  const roomLabel = id => beds.has(id) ? 'Bed '+beds.get(id) : 'Reassign'
+  for (const group of groups) {
+    const missing = new Set(), printed = new Set()
+    for (const part of group.parts) {
+      const {band,name,nodes} = part
+      part.filled = nodes.filter(hasContent)
+      part.bare = band==='dispo' ? part.filled.length<2 && !dispoText(nodes[0].textContent) && !part.filled.some(n => n!==nodes[0]) :
+        !part.filled.length && (!name || !name.textContent.trim() || fold(name.textContent)===fold(bandName(band)))
+      if (band) (part.bare ? missing : printed).add(bandName(band))
+    }
+    group.nothing = [...missing].filter(name => !printed.has(name))
+    const kept = [...group.node ? [group.node] : [],...group.parts.filter(part => !part.bare)
+      .flatMap(({name,filled}) => [...name ? [name] : [],...filled])]
+    // Read from the document itself, so checks against these do not trust the drawing.
+    group.source = squeeze(kept.map(node => node.textContent).join(''))
+    group.boxes = kept.map(boxesIn).join('')
+  }
+  return {groups,roomLabel:id => beds.has(id) ? 'Bed '+beds.get(id) : 'Reassign'}
+}
+
+// Blocks to place in order. A block marked keep must not end a column.
+export function readNote(doc) {
+  const serializer = DOMSerializer.fromSchema(doc.type.schema), {groups,roomLabel} = noteParts(doc)
   const paint = node => draw(node,serializer,roomLabel)
-  function read({node:heading,room,parts}) {
-    const blocks = [], missing = new Set(), printed = new Set(), kept = heading ? [heading] : []
-    for (const {band,name,nodes} of parts) {
-      const filled = nodes.filter(hasContent)
-      const bare = band==='dispo' ? filled.length<2 && !dispoText(nodes[0].textContent) && !filled.some(n => n!==nodes[0]) :
-        !filled.length && (!name || !name.textContent.trim() || fold(name.textContent)===fold(bandName(band)))
-      if (bare) {
-        if (band) missing.add(bandName(band))
-        continue
-      }
-      if (band) printed.add(bandName(band))
+  function read({node:heading,room,parts,nothing,source,boxes}) {
+    const blocks = []
+    for (const {band,name,filled,bare} of parts) {
+      if (bare) continue
       const drawn = filled.map(node => ({el:paint(node),keep:node.type.name==='heading'}))
       if (band==='dispo') drawn[0]?.el.classList.add('dispo')
       if (name) {
@@ -139,14 +151,11 @@ export function readNote(doc) {
       if (band==='flags') drawn.forEach(({el}) => el.classList.add('flags'))
       if (heading && !band && filled[0]?.type.name==='paragraph') drawn[0].el.classList.add('summary')
       blocks.push(...drawn)
-      kept.push(...name ? [name] : [],...filled)
     }
-    const nothing = [...missing].filter(name => !printed.has(name))
     if (heading && nothing.length) blocks.push({el:element('p','added nothing','Nothing written: '+nothing.join(', ')),keep:false})
     return {bed:room?.bed,label:room?.issue || 'Untitled patient',blocks,
       heading:heading && element('div','patientName',...paint(heading).childNodes),
-      source:squeeze(kept.map(node => node.textContent).join('')),
-      boxes:kept.map(boxesIn).join('')}
+      source,boxes}
   }
   const [general,...patients] = groups.map(read)
   return {general,patients}

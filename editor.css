@@ -501,6 +501,13 @@ dialog.wide{width:min(820px,95vw)}
 .condensedPreview{flex:1;min-width:0;max-height:calc(100dvh - 170px);overflow:auto;padding:12px;background:#e6e9e5;border-radius:8px}
 .previewPage{overflow:hidden;margin:0 auto 12px;max-width:calc(7.5in + 28px);background:white;padding:14px;box-shadow:0 1px 5px #2028231f}
 .previewPage .sheetPage{transform-origin:0 0}
+/* Formatted export. The preview has the same markup as the copied text. */
+.formattedPreview{background:white;border:1px solid var(--line);padding:12px 20px 20px;font:15px/1.45 Arial,sans-serif;color:#1f2d3d;overflow-wrap:anywhere;outline-offset:2px}
+#contents .formattedPreview :is(td,th){width:auto!important}
+#contents .formattedNote{margin:0}
+.formattedActions{display:flex;flex-direction:column;gap:8px}
+.formattedActions button{justify-content:center;min-height:41px}
+.formattedActions button:not(.primary){border:1px solid var(--line);font-weight:550}
 dialog.condensed{width:min(1100px,95vw)}
 
 @media(max-width:1020px){

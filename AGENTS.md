@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twelve scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs thirteen scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -40,6 +40,9 @@ The export command does not run the tests. Run them separately. The standalone f
 | `compare-view.js` | Read-only view of a comparison: marks on the newer note, match prompts and patients missing from it |
 | `condensed.js` | Condensed pages: clean blocks from the note, column filling, splitting, and the check that no text is missing |
 | `condensed-view.js` | Condensed PDF dialog: settings, patient choice, preview and printing |
+| `formatted.js` | Formatted export: the note as blocks of styled text, the rules for joining lines, and the check against the note |
+| `formatted-files.js` | HTML, RTF, Word and plain text writers. Each reads its own output back |
+| `formatted-view.js` | Formatted export dialog: patient choice, preview, copy and downloads |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `storage.js` | IndexedDB saving, drafts, the move from localStorage, tab conflicts and backup reminders |
@@ -76,6 +79,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
 - The comparison is a second, read-only view. The live editor stays in the page, hidden on screen only, so print and download never contain marks or old text. Keep it out of storage. A failed comparison must say so and never read as "No text changes". Avoid "new", "removed" and "discharged" for patients, since the note cannot show that.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
+- The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout.
 - Page boxes in `paperSizes` were checked on an iPad for Letter. Safari controls its own margins, so test a real iPad before making them larger.
 
 **Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
@@ -99,6 +103,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
 | `handoff` | Sheet contents, copy, print and comment privacy |
 | `condensed` | All text on the pages, continued patients, long lists and tables, each setting, paper sizes, patient choice, remembered and damaged settings, comment privacy, blocked printing when text is missing |
+| `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, Word, RTF, HTML and copied text, symbols, merged cells, comment privacy, refusal when text is missing |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
 
 Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.

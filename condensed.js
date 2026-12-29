@@ -64,6 +64,8 @@ function separateRows(table) {
 // Draw one block without private marks, editing controls or stored attributes.
 function draw(node,serializer,roomLabel) {
   const box = element('div','',serializer.serializeNode(node))
+  // Timed text needs its white background on dark bars, as in the editor.
+  box.querySelectorAll('span[style*="color"] time').forEach(time => time.replaceWith(element('span','timed',...time.childNodes)))
   box.querySelectorAll('time,[data-comment]').forEach(unwrap)
   for (const link of box.querySelectorAll('[data-room-link]')) {
     if (link.nextSibling?.dataset?.roomLink === link.dataset.roomLink) continue
@@ -105,29 +107,33 @@ export function readNote(doc) {
   const roomLabel = id => beds.has(id) ? 'Bed '+beds.get(id) : 'Reassign'
   const paint = node => draw(node,serializer,roomLabel)
   function read({node:heading,room,parts}) {
-    const blocks = [], missing = [], kept = heading ? [heading] : []
+    const blocks = [], missing = new Set(), printed = new Set(), kept = heading ? [heading] : []
     for (const {band,name,nodes} of parts) {
       const filled = nodes.filter(hasContent)
       const bare = band==='dispo' ? filled.length<2 && !dispoText(nodes[0].textContent) && !filled.some(n => n!==nodes[0]) :
         !filled.length && (!name || !name.textContent.trim() || fold(name.textContent)===fold(bandName(band)))
       if (bare) {
-        if (band) missing.push(bandName(band))
+        if (band) missing.add(bandName(band))
         continue
       }
+      if (band) printed.add(bandName(band))
       const drawn = filled.map(node => ({el:paint(node),keep:node.type.name==='heading'}))
       if (band==='dispo') drawn[0]?.el.classList.add('dispo')
-      if (name?.textContent.trim()) {
-        const label = element('span','sectionName band-'+band,...paint(name).childNodes)
+      if (name) {
+        // A heading with its text deleted still separates sections, so name it.
+        const label = name.textContent.trim() ? element('span','sectionName band-'+band,...paint(name).childNodes) :
+          element('span','added sectionName band-'+band,bandName(band))
         if (filled[0]?.type.name==='paragraph') drawn[0].el.prepend(label,' ')
         else drawn.unshift({el:element('div','',label),keep:!!filled.length})
       }
       drawn[0]?.el.classList.add('sectionStart')
       if (band==='flags') drawn.forEach(({el}) => el.classList.add('flags'))
-      if (heading && !band) drawn[0]?.el.classList.add('summary')
+      if (heading && !band && filled[0]?.type.name==='paragraph') drawn[0].el.classList.add('summary')
       blocks.push(...drawn)
       kept.push(...name ? [name] : [],...filled)
     }
-    if (heading && missing.length) blocks.push({el:element('p','added nothing','Nothing written: '+missing.join(', ')),keep:false})
+    const nothing = [...missing].filter(name => !printed.has(name))
+    if (heading && nothing.length) blocks.push({el:element('p','added nothing','Nothing written: '+nothing.join(', ')),keep:false})
     return {bed:room?.bed,label:room?.issue || 'Untitled patient',blocks,
       heading:heading && element('div','patientName',...paint(heading).childNodes),
       source:squeeze(kept.map(node => node.textContent).join('')),
@@ -287,10 +293,10 @@ export function layOut(container,note,{title,date},settings,chosen) {
   }
   // Trying to keep a patient together can leave an unused last page.
   if (!pages.at(-1).querySelector('[data-note]')) pages.pop().remove()
-  const some = chosen.size<note.patients.length ? ` · ${chosen.size} of ${note.patients.length} patients` : ''
+  const some = chosen.size<note.patients.length ? `${chosen.size} of ${note.patients.length} patients · ` : ''
   pages.forEach((page,i) => {
-    page.lastElementChild.append(element('span','',title+(title.includes(date) ? '' : ' · '+date)+some),
-      element('span','',`Page ${i+1} of ${pages.length}`))
+    page.lastElementChild.append(element('span','',title+(title.includes(date) ? '' : ' · '+date)),
+      element('span','',some+`Page ${i+1} of ${pages.length}`))
   })
   return pages.length
 }
@@ -299,6 +305,8 @@ export function layOut(container,note,{title,date},settings,chosen) {
 export function complete(container,note,chosen) {
   for (const column of container.querySelectorAll('.sheetColumn')) {
     if (full(column) || column.scrollWidth>column.clientWidth) return false
+    // Text wider than its cell would print over the next one.
+    if ([...column.querySelectorAll('td,th')].some(cell => cell.scrollWidth>cell.clientWidth)) return false
   }
   return groupsOf(note,chosen).every(([key,{source,boxes}]) => {
     const all = element('div')

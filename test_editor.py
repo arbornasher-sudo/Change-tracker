@@ -1983,6 +1983,46 @@ def condensed(browser,width):
     pick('Color','Light')
     assert look('mark')[0][1]=='rgb(255, 241, 118)'
     pick('Color','Full')
+
+    # Problems a reader would notice even though every word is present. Collect them all.
+    wrong = []
+    def check(name,good):
+        if not good:
+            wrong.append(name)
+    timed = '<span style="color:#245abb"><time datetime="2026-01-01T00:00:00Z">on heparin</time></span>'
+    show(patient('04','First '+timed,f'<p>Day 2 {timed}</p><h2 data-band="1">Neuro {timed}</h2><p>Text</p>'))
+    white = holder.evaluate("""holder => [...holder.querySelectorAll('.patientName *, .summary *, .sectionName *')]
+        .filter(el => el.textContent==='on heparin' && getComputedStyle(el).backgroundColor==='rgb(255, 255, 255)').length""")
+    check('timed text on dark bars',white>=3)
+    check('timed marks','<time' not in holder.inner_html())
+    show(patient('04','First','<p></p><table><tbody><tr><th><p>Drug</p></th></tr><tr><td><p>One</p></td></tr></tbody></table>'),
+        patient('05','Second','<ol><li><p>Point</p></li></ol>'))
+    check('table or list as summary',holder.locator('.summary').count()==0)
+    show(patient('04','First','<table><tbody><tr>'+'<td><p>a</p></td><td><ul><li><p>Hold</p><ul><li><p>if low</p></li></ul></li></ul></td>'
+        '<td><p>Another sentence here</p></td>'+'<td><p>b</p></td>'*3+'</tr></tbody></table>'))
+    def spills():
+        return holder.evaluate("holder => [...holder.querySelectorAll('td')].some(td => td.scrollWidth>td.clientWidth)")
+    check('list in a cell at the usual settings',button('Print / Save as PDF',dialog).is_visible() and not spills())
+    pick('Columns','3')
+    size(11)
+    check('cell text over its neighbor',not spills())
+    button('Reset').click()
+    show(patient('04','First','<table><tbody><tr>'+'<td><ul><li><p>one</p><ul><li><p>two</p><ul><li><p>three</p></li></ul></li></ul></li></ul></td>'*14+'</tr></tbody></table>'))
+    check('unreadable table is refused',not spills() and (button('Print / Save as PDF',dialog).is_visible() or
+        'smaller text or fewer columns' in dialog.inner_text()))
+    seed(page,json.dumps({'docs':[{'id':'long','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'Long title '*14,'at':1,'html':patient('04','First')+patient('05','Second')}]}]}))
+    option('Condensed PDF')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 04 · First',exact=True).uncheck()
+    check('partial list notice cut off',holder.evaluate("""holder => {
+        const span = [...holder.querySelectorAll('.sheetFooter span')].find(el => el.textContent.includes('1 of 2 patients'))
+        return span.scrollWidth<=span.clientWidth || getComputedStyle(span).overflow==='visible' }"""))
+    show(patient('04','First','<h2 data-band="1">Neuro</h2><p>Exam stable</p><h2 data-band="1">Neuro</h2><p></p>'
+        '<h2 data-band="6">Endo</h2><p></p><h2 data-band="6">Endo</h2><p></p><h2 data-band="2"></h2><p>Rate controlled</p>'))
+    check('nothing written',holder.locator('.nothing').text_content()=='Nothing written: Endo')
+    check('section without a name',holder.locator('p').filter(has_text='Rate controlled').text_content()=='Cardio/Vasc Rate controlled')
+    assert not wrong,wrong
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'condensed passed',flush=True)

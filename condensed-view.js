@@ -123,7 +123,7 @@ export function condensedForm({doc,title,date,container,onFull}) {
   }
   function fail() {
     clear()
-    show('Some text did not fit this layout. The full notes layout includes everything.',0,true)
+    show('Some text did not fit this layout. Try smaller text or fewer columns, or print the full notes.',0,true)
   }
   function scale() {
     for (const frame of preview.children) {

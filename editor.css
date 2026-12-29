@@ -450,6 +450,8 @@ dialog.wide{width:min(820px,95vw)}
 .sheetColumn>.patientName{background:#2e3a4e;color:white;font-size:1.15em;font-weight:700;padding:1.5pt 4pt}
 .sheetColumn>*+.patientName:not(.continued){margin-top:calc(var(--gap) + 3pt)}
 .patientName strong{color:#ffd966}
+.patientName span[style*="color"] strong{color:inherit}
+.color-full :is(.patientName,.summary,.sectionName) .timed{background:white;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .sheetColumn>.patientName.continued{font-size:1em;font-weight:600}
 .sheetColumn>.summary{background:#2e3a4e;color:#e0e8f4;font-style:italic;padding:0 4pt 1.5pt}
 .sectionName{display:inline-block;padding:0 3pt;background:var(--band);color:white;font-size:.88em;font-weight:700;text-transform:uppercase;line-height:1.1}
@@ -459,6 +461,7 @@ dialog.wide{width:min(820px,95vw)}
 .sheetPage :is(h2,h3){font:700 1em/var(--lead) Arial,sans-serif;margin:0}
 .sheetPage :is(p,ul,ol,blockquote,pre){margin:0}
 .sheetPage :is(ul,ol){padding-left:1.7em}
+.sheetPage :is(td,th) :is(ul,ol){padding-left:1.1em}
 .sheetPage ul.tasks{padding-left:2pt;list-style:none}
 .sheetPage .task{display:flex;gap:3pt}
 .sheetPage .task>div{flex:1;min-width:0}

@@ -41,7 +41,7 @@ function addLines(node,pos,part,prefix='') {
     addLines(child,pos+1+offset,part,i ? '' : mark || prefix)
   })
 }
-const dispoLabel = /^\s*dispo(?:sition)?\b[\s:|–—-]*/i
+export const dispoLabel = /^\s*dispo(?:sition)?\b[\s:|–—-]*/i
 export const dispoText = text => tidy(text).replace(/^dispo(?:sition)?\b[\s:|–—-]*/i,'')
 
 // Split a note into rooms and sections. The first group holds text before any room.

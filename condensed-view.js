@@ -2,7 +2,7 @@ import { readNote, layOut, complete, defaults, readSettings } from './condensed.
 import { local } from './storage.js'
 import { countOf } from './compare-view.js'
 
-function element(tag,text='',className='') {
+export function element(tag,text='',className='') {
   const el = document.createElement(tag)
   el.className = className
   el.textContent = text
@@ -24,17 +24,38 @@ function group(name,...children) {
   box.append(element('span',name),row)
   return box
 }
-function action(name,click,className='') {
+export function action(name,click,className='') {
   const el = element('button',name,className)
   el.onclick = click
   return el
 }
-function checkbox(name,change) {
+export function checkbox(name,change) {
   const label = element('label','','condensedCheck'), input = element('input')
   input.type = 'checkbox'
   input.onchange = () => change(input.checked)
   label.append(input,element('span',name))
   return {label,input}
+}
+
+// A list of patients to include. chosen holds their positions in the note, since beds can repeat.
+export function patientChoice(patients,chosen,update) {
+  const list = element('details'), summary = element('summary'), all = patients.length
+  const every = action('',() => {
+    const none = chosen.size===all
+    patients.forEach((_,i) => none ? chosen.delete(i) : chosen.add(i))
+    update()
+  })
+  list.append(summary,every)
+  const inputs = patients.map(({bed,label},i) => {
+    const row = checkbox('Bed '+bed+' · '+label,value => { chosen[value ? 'add' : 'delete'](i); update() })
+    list.append(row.label)
+    return row.input
+  })
+  return {list,sync() {
+    inputs.forEach((input,i) => input.checked = chosen.has(i))
+    summary.textContent = 'Patients: '+(chosen.size===all ? 'all '+all : chosen.size+' of '+all)
+    every.textContent = chosen.size===all ? 'Select none' : 'Select all'
+  }}
 }
 
 // The container holds the pages that print. The dialog shows scaled copies of them.
@@ -81,22 +102,8 @@ export function condensedForm({doc,title,date,container,onFull}) {
   syncs.push(() => together.input.checked = settings.together)
   controls.append(together.label)
   if (note.patients.length) {
-    const list = element('details'), summary = element('summary'), all = note.patients.length
-    const every = action('',() => {
-      const none = chosen.size===all
-      note.patients.forEach((_,i) => none ? chosen.delete(i) : chosen.add(i))
-      update()
-    })
-    list.append(summary,every)
-    note.patients.forEach(({bed,label},i) => {
-      const row = checkbox('Bed '+bed+' · '+label,value => { chosen[value ? 'add' : 'delete'](i); update() })
-      syncs.push(() => row.input.checked = chosen.has(i))
-      list.append(row.label)
-    })
-    syncs.push(() => {
-      summary.textContent = 'Patients: '+(chosen.size===all ? 'all '+all : chosen.size+' of '+all)
-      every.textContent = chosen.size===all ? 'Select none' : 'Select all'
-    })
+    const {list,sync} = patientChoice(note.patients,chosen,update)
+    syncs.push(sync)
     controls.append(list)
   }
   controls.append(action('Reset',() => {

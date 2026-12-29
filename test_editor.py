@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 from tempfile import mkdtemp
+from xml.etree import ElementTree
+from zipfile import ZipFile
 from playwright.sync_api import sync_playwright, expect
 
 url = Path(__file__).resolve().with_name('index.html').as_uri()
@@ -2069,7 +2071,226 @@ def condensed(browser,width):
     page.context.close()
     print(browser.browser_type.name,'condensed passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed)
+def formatted(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    dialog = page.locator('dialog')
+    preview, picker = dialog.locator('.formattedPreview'), dialog.locator('details summary')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def patient(bed,name,text='',ref=''):
+        ref = f' data-patient-id="{ref}"' if ref else ''
+        return f'<h1 data-band="patient"{ref}>Bed {bed} <strong>{name}</strong></h1>{text}'
+    def show(*notes,title='Test list'):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':title,'at':1,'html':''.join(notes) or '<p></p>'}]}]}))
+        option('Export formatted text')
+    def lines():
+        """Lines of the preview. A line that starts with a dot is bold throughout."""
+        return preview.evaluate("""el => [...el.querySelectorAll('p')].map(p => {
+            const texts = [], walk = document.createTreeWalker(p,NodeFilter.SHOW_TEXT)
+            while (walk.nextNode()) texts.push(walk.currentNode)
+            const bold = texts.length && texts.every(t => !t.data.trim() || t.parentElement.closest('b'))
+            return (bold ? '.' : '')+p.textContent.replace(/[\\u00a0 ]+/g,' ') })""")
+    def section(html,band=3):
+        """Exported lines of one section."""
+        show(patient('04','First',f'<h2 data-band="{band}">Resp</h2>{html}'))
+        found = lines()
+        assert found[0]=='.Bed 04 · First' and found[1]=='.RESP',found
+        return found[2:]
+    def download(name):
+        with page.expect_download() as waiting:
+            button(name,dialog).click()
+        path = artifacts / waiting.value.suggested_filename
+        waiting.value.save_as(path)
+        return path
+    word = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    def docx():
+        with ZipFile(download('Word (.docx)')) as file:
+            assert file.testzip() is None
+            for name in file.namelist():
+                ElementTree.fromstring(file.read(name))
+            return ElementTree.fromstring(file.read('word/document.xml'))
+    def docx_lines(tree):
+        return [''.join(t.text if t.tag==word+'t' else '\t' for t in p.iter() if t.tag in (word+'t',word+'tab')) for p in tree.iter(word+'p')]
+    def rtf():
+        text = download('Rich text (.rtf)').read_text(encoding='ascii')
+        assert text.startswith('{\\rtf1') and text.endswith('}'),text[-20:]
+        # One pass, so an escaped backslash is never read as the start of a code.
+        def plain(token):
+            unit,code,escaped = token[1],token[2],token[3]
+            return chr(int(unit)%65536) if unit else escaped or ('\n' if code in ('par','cell') else '')
+        body = re.sub(r'\\u(-?\d+)\?|\\([a-z]+)(?:-?\d+)? ?|\\([\\{}])|[{}\n]',plain,re.sub(r'\{\\fonttbl.*\n','',text))
+        return text,body.encode('utf-16','surrogatepass').decode('utf-16')
+
+    # The sample list, as agreed: bold capital titles, prose, and Neuro as written.
+    saved = saved_notes(page)
+    option('Export formatted text')
+    first = lines()[:13]
+    assert first==['.Bed 04 · Postoperative monitoring',
+        'Day 2 after surgery. Admitted for close neurologic monitoring. Independent at baseline.',
+        '.INTERVAL HISTORY','No acute events overnight. Morning imaging completed. Family updated at bedside.',
+        '.NEURO','.# Postoperative exam','Awake and oriented. Speech clear. Follows commands in all extremities.',
+        '– Exam unchanged from prior shift. Final report pending.','.CARDIO/VASC','Sinus rhythm overnight. No new events on telemetry.',
+        '.RESP','Comfortable on room air. Up in chair this morning.','.RENAL/GU'],first
+    assert lines()[22:31]==['.LINES/DRAINS/AIRWAY','Peripheral IV × 2.','.DISPO','Neuro ICU · Family meeting at 11 AM','.REVIEW FLAGS',
+        '*** Confirm final imaging report before handoff.','.Bed 07 · Seizure monitoring','Admitted for monitoring after a witnessed event.',
+        '.INTERVAL HISTORY'],lines()[22:31]
+    assert 'Nothing written: Cardio/Vasc, Resp, Renal/GU, GI, Endo, Heme, ID/Infect, Lines/Drains/Airway' in lines()
+    expect(picker).to_have_text('Patients: all 3')
+    page.screenshot(path=artifacts / f'folio-formatted-{width}.png')
+    watch = """() => { const set = DataTransfer.prototype.setData; window.sent = {}
+        DataTransfer.prototype.setData = function(type,value) { window.sent[type] = value; return set.call(this,type,value) } }"""
+    page.evaluate(watch)
+    button('Copy formatted text',dialog).click()
+    expect(button('Copied',dialog)).to_be_visible()
+    sent = page.evaluate('window.sent')
+    assert '\n\nRESP\nComfortable on room air. Up in chair this morning.\n\nRENAL/GU\n' in sent['text/plain'],sent['text/plain']
+    assert '<b>RESP</b>' in sent['text/html'] and 'rgb(36, 90, 187)' in sent['text/html']
+    tree = docx()
+    runs = {''.join(t.text or '' for t in r.iter(word+'t')):r for r in tree.iter(word+'r')}
+    assert runs['RESP'].find(f'{word}rPr/{word}b') is not None and runs['Sinus rhythm overnight. No new events on telemetry.'].find(f'{word}rPr/{word}b') is None
+    assert runs['Final report pending.'].find(f'{word}rPr/{word}color').get(word+'val')=='126452'
+    assert docx_lines(tree)[1:14]==[line.lstrip('.') for line in first],docx_lines(tree)[:14]
+    source,plain = rtf()
+    assert r'{\b RESP}' in source
+    for line in first:
+        assert line.lstrip('.') in plain,(line,plain)
+    web = download('Web page (.html)').read_text(encoding='utf-8')
+    assert '<b>RESP</b>' in web and '<title>Neuro ICU Rounds</title>' in web
+    button('Close',dialog).click()
+    assert saved_notes(page)==saved
+
+    # Choosing patients. Repeated beds stay separate.
+    show('<p>*** Call the lab</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'))
+    assert lines()==['*** Call the lab','.Bed 04 · Alpha','Alpha text','.Bed 04 · Beta','Beta text'],lines()
+    picker.click()
+    dialog.get_by_label('Bed 04 · Alpha',exact=True).uncheck()
+    dialog.get_by_label('Text above the first patient').uncheck()
+    assert lines()==['.Bed 04 · Beta','Beta text'],lines()
+    assert docx_lines(docx())==['Test list','Bed 04 · Beta','Beta text']
+    dialog.get_by_label('Bed 04 · Beta',exact=True).uncheck()
+    expect(dialog.get_by_role('alert')).to_have_text('Choose at least one patient.')
+    expect(button('Copy formatted text',dialog)).to_be_hidden()
+    show()
+    expect(dialog.get_by_role('alert')).to_have_text('There is nothing to export yet.')
+
+    # Joining lines and bullets without changing what they say.
+    def p(*texts):
+        return ''.join(f'<p>{text}</p>' for text in texts)
+    def ul(*texts):
+        return '<ul>'+''.join(f'<li><p>{text}</p></li>' for text in texts)+'</ul>'
+    cases = {
+        p('Afebrile','WBC 9','','Cultures negative.'):'Afebrile. WBC 9. Cultures negative.',
+        p('Goal SBP &lt;','140'):'Goal SBP < 140',
+        p('Reflexes 2+','Strength 5/5-','Tone normal'):'Reflexes 2+. Strength 5/5-. Tone normal',
+        p('Plan:')+ul('wean O2','chest PT.','X-ray')+p('Call family'):'Plan: wean O2; chest PT. X-ray. Call family',
+        p('Meds')+'<ul><li><p>Heparin</p><ul><li><p>hold if low</p></li><li><p>recheck</p></li></ul></li><li><p>Keppra</p></li></ul>':
+            'Meds. Heparin (hold if low; recheck); Keppra',
+        '<ul><li><p>One</p></li><li><p></p><ul><li><p>Two</p></li></ul></li></ul>':'One. Two',
+        '<ol start="3"><li><p>Wean</p></li><li><p>Extubate</p></li></ol>':'3) Wean; 4) Extubate',
+        p('• Wean','• Extubate'):'Wean; Extubate',
+        p('- fever','- chills'):'- fever; - chills',
+        p('Net','- 2 L'):'Net. - 2 L',
+        '<p>Line one<br>line   two</p>':'Line one. line two',
+        '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Sent</p></li>'
+            '<li data-type="taskItem" data-checked="false"><p></p></li><li data-type="taskItem" data-checked="false"><p>Call</p></li></ul>':'☑ Sent; ☐; ☐ Call',
+        '<blockquote><p>Said</p></blockquote><pre><code>a\nb</code></pre>':'Said. a. b',
+    }
+    wrong = [(html,found,expected) for html,expected in cases.items() if (found := section(html))!=[expected]]
+    assert not wrong,wrong
+    # A section with its own headings.
+    found = section('<h3>Vent</h3><p>PS 5</p><p>FiO2 30%</p><h2>Psych: calm 5 mg</h2><p>Sleeping</p>')
+    assert found==['.Vent','PS 5. FiO2 30%','.PSYCH','calm 5 mg. Sleeping'],found
+    # Neuro keeps lines, blank lines, bullets and spacing.
+    show(patient('04','First','<h2 data-band="1">Neuro</h2><p></p><p>Exam&nbsp; same</p><p></p><p>GCS 15<br>PERRL</p>'
+        '<ul><li><p>Hold</p><ul><li><p>if low</p></li></ul></li></ul><ol><li><p>MRI</p></li></ol>'
+        '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>EEG</p></li></ul><p></p>'))
+    assert lines()[1:]==['.NEURO','Exam same','','GCS 15','PERRL','• Hold','• if low','1. MRI','☐ EEG'],lines()
+    assert '\u00a0' in preview.locator('p').nth(2).text_content()
+    assert docx_lines(docx())[2:]==['NEURO','Exam\u00a0 same','','GCS 15','PERRL','•\tHold','•\tif low','1.\tMRI','☐\tEEG']
+    # Words typed into a heading, a heading without its name, and dispo written in full.
+    show(patient('04','First','<h2 data-band="1">Neuro: stable</h2><p></p><h2 data-band="2"></h2><p>Rate controlled</p>'
+        '<h2 data-band="6">Endo</h2><p></p><p data-band="dispo">Disposition: Floor<br>Tomorrow</p>'))
+    assert lines()[1:]==['.NEURO','stable','.CARDIO/VASC','Rate controlled','.DISPOSITION','Floor. Tomorrow','Nothing written: Endo'],lines()
+
+    # Private details stay out. Room labels stay in. White text would vanish on paper.
+    show(patient('04','<span style="color:#ffffff">First</span>','<h2 data-band="3" data-carried="5">Resp</h2><p>Ask <span data-comment="c1" data-message="Private remark" '
+        'data-created="2026-01-01T00:00:00Z" data-resolved="false">about <span data-room-link="p7">the <strong>scan</strong></span></span> '
+        '<time datetime="2026-01-01T00:00:00Z">today</time></p>','p4'),patient('07','Second',ref='p7'))
+    assert 'Ask about the scan [Bed 07] today' in lines(),lines()
+    page.evaluate(watch)
+    button('Copy formatted text',dialog).click()
+    expect(button('Copied',dialog)).to_be_visible()
+    outputs = [preview.inner_html(),rtf()[0],download('Web page (.html)').read_text(encoding='utf-8'),ElementTree.tostring(docx(),'unicode'),
+        *page.evaluate('window.sent').values()]
+    for output in outputs:
+        for private in ['Private remark','data-','<time','2026-01-01','rgb(255, 255, 255)','FFFFFF','ffffff']:
+            assert private not in output,private
+
+    # Symbols survive each format.
+    text = r'Naïve café ≥ 5 µg 😀 {a} \b C:\new &lt;b&gt; &amp; "q" – ½ 日本'
+    show(patient('04','First',f'<h2 data-band="3">Resp</h2><p>{text}</p>'),title='A & B <i> {x}')
+    text = text.replace('&lt;','<').replace('&gt;','>').replace('&amp;','&')
+    assert lines()[2]==text,lines()
+    assert text in docx_lines(docx()) and docx_lines(docx())[0]=='A & B <i> {x}'
+    assert text in rtf()[1],rtf()[1]
+
+    # Merged cells, header cells, lists and tables inside cells.
+    show(patient('04','First','<h2 data-band="3">Resp</h2><p>Before</p><table><tbody><tr><th colspan="2"><p>Wide</p></th><th rowspan="3"><p>Tall</p></th></tr>'
+        '<tr><td><ul><li><p>one</p></li></ul></td><td><p></p></td></tr>'
+        '<tr><td><p>x</p><p>y</p></td><td><p>z</p></td></tr></tbody></table><p>After</p>'))
+    expect(preview.locator('table tr')).to_have_count(3)
+    expect(preview.locator('td[colspan="2"] b')).to_have_text('Wide')
+    expect(preview.locator('td[rowspan="3"]')).to_have_text('Tall')
+    assert [line for line in lines() if line][2:]==['Before','.Wide','.Tall','• one','x','y','z','After'],lines()
+    tree = docx()
+    assert [len(row.findall(word+'tc')) for row in tree.iter(word+'tr')]==[2,3,3]
+    assert all(cell.find(word+'p') is not None for cell in tree.iter(word+'tc'))
+    source,plain = rtf()
+    assert source.count('\\row\n')==3 and source.count('\\cell\n')==8 and source.count('\\clvmgf')==1 and source.count('\\clvmrg')==2
+    show(patient('04','First','<h2 data-band="3">Resp</h2><table><tbody><tr><td><p>Out</p><table><tbody><tr><td><p>in</p></td><td><p>side</p></td></tr></tbody></table></td></tr></tbody></table>'
+        '<ul><li><p>Item</p><table><tbody><tr><td><p>cell</p></td></tr></tbody></table></li></ul>'))
+    expect(button('Copy formatted text',dialog)).to_be_visible()
+    for words in ['Out','side','Item','cell']:
+        expect(preview).to_contain_text(words)
+    docx()
+
+    # An output that lost words must not leave Folio.
+    show(patient('04','First','<p>Alpha text</p>'))
+    page.evaluate("""() => { const parse = DOMParser.prototype.parseFromString
+        DOMParser.prototype.parseFromString = function(text,type) { return parse.call(this,text.replace('Alpha',''),type) }
+        window.saved = 0; URL.createObjectURL = () => { window.saved++; return 'about:blank' } }""")
+    button('Word (.docx)',dialog).click()
+    expect(dialog.get_by_role('alert')).to_contain_text('nothing was copied or downloaded')
+    expect(button('Copy formatted text',dialog)).to_be_hidden()
+    assert page.evaluate('window.saved')==0
+    button('Close',dialog).click()
+
+    # An earlier version exports as it was. Other documents do not have the option.
+    seed(page,json.dumps({'docs':[{'id':'old','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
+        {'title':'Now','at':200000,'html':patient('04','First','<p>Later text</p>')},
+        {'title':'Before','at':1,'html':patient('04','First','<p>Earlier text</p>')}]}]}))
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(page.locator('.tiptap')).to_contain_text('Earlier text')
+    option('Export formatted text')
+    assert lines()==['.Bed 04 · First','Earlier text'],lines()
+    button('Close',dialog).click()
+    seed(page,json.dumps({'docs':[{'id':'own','folder':'Personal','created':1,'rounds':False,'versions':[{'title':'Own','at':1,'html':'<p>Text</p>'}]}]}))
+    button('Document options').click()
+    expect(button('Download HTML')).to_be_visible()
+    expect(button('Export formatted text')).to_be_hidden()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'formatted passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

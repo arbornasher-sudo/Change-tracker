@@ -29,6 +29,28 @@ function boxesIn(node) {
   return boxes
 }
 
+// Rows can end up in different columns, so a cell spanning rows becomes one cell with blank ones below it.
+function separateRows(table) {
+  const rows = [...table.rows]
+  rows.forEach((row,i) => {
+    for (const cell of [...row.cells]) {
+      const span = Math.min(cell.rowSpan || rows.length,rows.length-i)
+      cell.removeAttribute('rowspan')
+      if (span<2) continue
+      const start = [...row.cells].slice(0,cell.cellIndex).reduce((n,c) => n+c.colSpan,0)
+      for (const below of rows.slice(i+1,i+span)) {
+        const blank = element('td','spanned')
+        blank.colSpan = cell.colSpan
+        let at = 0, next = null
+        for (const other of below.cells) {
+          if (at>=start) { next = other; break }
+          at += other.colSpan
+        }
+        below.insertBefore(blank,next)
+      }
+    }
+  })
+}
 // Draw one block without private marks, editing controls or stored attributes.
 function draw(node,serializer,roomLabel) {
   const box = element('div','',serializer.serializeNode(node))
@@ -46,7 +68,10 @@ function draw(node,serializer,roomLabel) {
   box.querySelectorAll('ul[data-type=taskList]').forEach(list => list.className = 'tasks')
   // Column widths belong to the wider editor.
   box.querySelectorAll('colgroup').forEach(group => group.remove())
-  box.querySelectorAll('table').forEach(table => table.removeAttribute('style'))
+  box.querySelectorAll('table').forEach(table => {
+    table.removeAttribute('style')
+    separateRows(table)
+  })
   for (const el of box.querySelectorAll('*')) {
     for (const {name} of [...el.attributes]) if (name.startsWith('data-')) el.removeAttribute(name)
   }
@@ -103,6 +128,78 @@ export function readNote(doc) {
 }
 
 const full = column => column.scrollHeight > column.clientHeight
+
+// Largest count from 0 to max that passes, when every smaller count passes too.
+function most(max,passes) {
+  let low = 0, high = max
+  while (low<high) {
+    const middle = Math.ceil((low+high)/2)
+    if (passes(middle)) low = middle
+    else high = middle-1
+  }
+  return low
+}
+// A piece with only a section name or checkbox says nothing by itself.
+function hollow(el) {
+  if (el.matches('tr,td,th') || el.querySelector('li,tr')) return false
+  const copy = el.cloneNode(true)
+  copy.querySelectorAll('.sectionName,.added').forEach(x => x.remove())
+  return !copy.textContent.trim()
+}
+// Leave what fits in el and return the rest, or null with el unchanged if nothing fits.
+// Table rows are divided only when force is set, for a row taller than a column.
+export function split(el,fits,force=false) {
+  if (el.nodeType===Node.TEXT_NODE) {
+    const {data} = el, breaks = Array.from(data.matchAll(/\s+(?=\S)/g),m => m.index+m[0].length)
+    const count = most(breaks.length,n => { el.data = data.slice(0,breaks[n-1]); return fits() })
+    el.data = count ? data.slice(0,breaks[count-1]) : data
+    return count ? new Text(data.slice(breaks[count-1])) : null
+  }
+  if (el.matches('.sectionName,.added')) return null
+  if (el.matches('tr')) return force ? splitRow(el,fits) : null
+  const children = [...el.childNodes], rest = el.cloneNode(false)
+  const count = most(children.length,n => { el.replaceChildren(...children.slice(0,n)); return fits() })
+  el.replaceChildren(...children.slice(0,count))
+  const next = children[count]
+  let part = null
+  if (next) {
+    children[count] = next.cloneNode(true)
+    el.append(next)
+    part = split(next,fits,force)
+    if (!part) next.remove()
+  }
+  if (!el.childNodes.length || hollow(el)) {
+    el.replaceChildren(...children)
+    return null
+  }
+  rest.append(...part ? [part] : next ? [next] : [],...children.slice(count+1))
+  if (part?.nodeName==='LI') part.classList.add('more')
+  if (el.matches('ol')) rest.start = el.start+el.children.length-(part ? 1 : 0)
+  return rest
+}
+function splitRow(row,fits) {
+  const cells = [...row.children], rest = row.cloneNode(false), kept = []
+  rest.classList.add('more')
+  const contents = cells.map(cell => [...cell.childNodes])
+  cells.forEach(cell => cell.replaceChildren())
+  // Measure each cell alone, since the tallest sets the height of the row.
+  cells.forEach((cell,i) => {
+    cell.append(...contents[i])
+    let more = cell.cloneNode(false)
+    if (!fits()) {
+      const part = split(cell,fits,true)
+      if (part) more = part
+      else more.append(...cell.childNodes)
+    }
+    rest.append(more)
+    kept.push([...cell.childNodes])
+    cell.replaceChildren()
+  })
+  cells.forEach((cell,i) => cell.append(...kept[i]))
+  if (kept.some(nodes => nodes.length)) return rest
+  cells.forEach((cell,i) => cell.append(...contents[i]))
+  return null
+}
 const groupsOf = (note,chosen) => [['general',note.general],...note.patients.map((p,i) => [i,p]).filter(([i]) => chosen.has(i))]
 
 // Fill fixed-size pages, column by column. Returns the number of pages.
@@ -136,24 +233,32 @@ export function layOut(container,note,{title,date},settings,chosen) {
       if (keep) copy.classList.add('keep')
       return copy
     })
-    for (let i=0;i<queue.length;i++) {
-      column.append(queue[i])
-      if (!full(column)) continue
-      queue[i].remove()
-      const carried = []
-      while (column.lastElementChild?.matches('.keep')) {
-        carried.unshift(column.lastElementChild)
-        column.lastElementChild.remove()
+    for (let block of queue) {
+      while (block) {
+        column.append(block)
+        if (!full(column)) break
+        const placed = [...column.children].slice(0,-1).filter(el => !el.matches('.continued'))
+        const fresh = !placed.some(el => !el.matches('.keep'))
+        // A name moves as a whole unless it is taller than a column.
+        const rest = block.matches('.keep') && !fresh ? null : split(block,() => !full(column),fresh)
+        const carried = []
+        if (!rest) {
+          block.remove()
+          if (!fresh) while (column.lastElementChild.matches('.keep')) {
+            carried.unshift(column.lastElementChild)
+            column.lastElementChild.remove()
+          }
+          else if (!placed.length) throw new Error('Does not fit')
+        }
+        advance()
+        if (heading && block!==queue[0] && !carried.includes(queue[0])) {
+          const again = element('div','patientName continued added','Bed '+bed+' · '+label+' (cont.)')
+          again.dataset.note = key
+          column.append(again)
+        }
+        column.append(...carried)
+        block = rest || block
       }
-      if (![...column.children].some(el => !el.matches('.continued'))) throw new Error('Does not fit')
-      advance()
-      if (heading && i>carried.length) {
-        const again = element('div','patientName continued added','Bed '+bed+' · '+label+' (cont.)')
-        again.dataset.note = key
-        column.append(again)
-      }
-      column.append(...carried,queue[i])
-      if (full(column)) throw new Error('Does not fit')
     }
   }
   const some = chosen.size<note.patients.length ? ` · ${chosen.size} of ${note.patients.length} patients` : ''
@@ -170,14 +275,18 @@ export function complete(container,note,chosen) {
     if (full(column) || column.scrollWidth>column.clientWidth) return false
   }
   return groupsOf(note,chosen).every(([key,{source,boxes}]) => {
-    let text = '', marks = ''
-    for (const block of container.querySelectorAll(`[data-note="${key}"]`)) {
-      const copy = block.cloneNode(true)
-      if (copy.matches('.added')) continue
-      marks += [...copy.querySelectorAll('.checkbox')].map(el => el.textContent).join('')
-      copy.querySelectorAll('.added').forEach(el => el.remove())
-      text += copy.textContent
+    const all = element('div')
+    for (const block of container.querySelectorAll(`[data-note="${key}"]:not(.added)`)) all.append(block.cloneNode(true))
+    // Read a divided row cell by cell, as in the note.
+    let row
+    for (const next of all.querySelectorAll('tr')) {
+      if (row && next.matches('.more')) {
+        [...next.cells].forEach((cell,i) => row.cells[i]?.append(...cell.childNodes))
+        next.remove()
+      } else row = next
     }
-    return squeeze(text)===source && marks===boxes
+    const marks = [...all.querySelectorAll('.checkbox')].map(el => el.textContent).join('')
+    all.querySelectorAll('.added').forEach(el => el.remove())
+    return squeeze(all.textContent)===source && marks===boxes
   })
 }

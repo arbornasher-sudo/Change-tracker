@@ -1658,7 +1658,7 @@ def condensed(browser,width):
         option('Condensed PDF')
     def written(key):
         """Note text on the pages for one patient, without anything Folio adds."""
-        return holder.evaluate("""(holder,key) => [...holder.querySelectorAll(`[data-note="${key}"]`)].map(el => {
+        return holder.evaluate("""(holder,key) => [...holder.querySelectorAll(`[data-note="${key}"]:not(.added)`)].map(el => {
             const copy = el.cloneNode(true)
             copy.querySelectorAll('.added').forEach(x => x.remove())
             return copy.textContent }).join(' ').replace(/\\s+/g,' ').trim()""",str(key))
@@ -1763,6 +1763,80 @@ def condensed(browser,width):
     option('Condensed PDF')
     assert written(0)=='Bed 04 First Earlier text',written(0)
     expect(holder).to_contain_text('Before')
+
+    # Long text continues from column to column with every word once, in order.
+    def words(name,count):
+        return ' '.join(f'{name}{i}' for i in range(count))
+    def several():
+        """The layout worked and needed more than one page."""
+        expect(button('Print / Save as PDF',dialog)).to_be_visible()
+        assert pages.count()>1
+    show(patient('04','Long',f'<h2 data-band="1">Neuro</h2><p>{words("a",1500)} <strong>{words("b",900)}</strong> '
+        f'<span style="color:#245abb">{words("c",1200)}</span></p>'))
+    several()
+    assert written(0)==f'Bed 04 Long Neuro {words("a",1500)} {words("b",900)} {words("c",1200)}'
+    bold = holder.locator('p strong').all_text_contents()
+    assert ' '.join(bold).split()==words('b',900).split()
+    expect(pages.locator('.sectionName')).to_have_count(1)
+
+    show(patient('04','Lists','<ol start="3">'+''.join(f'<li><p>item{i} {words("w",i%40)}</p></li>' for i in range(200))+'</ol>'
+        '<ul data-type="taskList">'+''.join(f'<li data-type="taskItem" data-checked="{str(i%3==0).lower()}"><div><p>task{i} {words("w",i%30)}</p></div></li>'
+        for i in range(200))+'</ul>'))
+    several()
+    numbers = holder.evaluate("""holder => [...holder.querySelectorAll('ol')].flatMap(list =>
+        [...list.children].map((item,i) => [item.textContent,list.start+i,item.matches('.more')]))""")
+    shown = [(text,number) for text,number,more in numbers if not more]
+    assert [number for _,number in shown]==list(range(3,203)),shown
+    assert all(text.startswith(f'item{number-3}') for text,number in shown)
+    assert [number for _,number,more in numbers]==sorted(number for _,number,more in numbers)
+    assert ''.join(holder.locator('.checkbox').all_text_contents())==''.join('☑' if i%3==0 else '☐' for i in range(200))
+
+    tall = [words(name,count) for name,count in (('x',2500),('y',40),('z',1400))]
+    rows = [[f'r{i}a',f'r{i}b {words("t",i%9)}',f'r{i}c'] for i in range(40)]
+    rows = rows+[tall]+[[f'q{i}a',f'q{i}b',f'q{i}c'] for i in range(40)]
+    cells = lambda row: '<tr>'+''.join(f'<td><p>{cell}</p></td>' for cell in row)+'</tr>'
+    show(patient('04','Table','<table><tbody>'+''.join(map(cells,rows))+'</tbody></table>'))
+    several()
+    for i in range(3):
+        column = holder.locator(f'tr > td:nth-child({i+1})').all_text_contents()
+        assert ' '.join(column).split()==' '.join(row[i] for row in rows).split(),i
+    # A merged cell keeps later cells under the right heading.
+    show(patient('04','Merged','<table><tbody><tr><td rowspan="60"><p>Labs</p></td><td><p>n0</p></td></tr>'+
+        ''.join(f'<tr><td><p>n{i} {words("v",30)}</p></td></tr>' for i in range(1,60))+'</tbody></table>'))
+    several()
+    assert ' '.join(holder.locator('tr > td:nth-child(1)').all_text_contents()).split()==['Labs']
+
+    # Names stay with their text, and a continued patient is named again.
+    show(*[patient(f'{i+1:02}',f'Patient {i}',f'<p>Summary {words("s",i*7%50)}</p>'+''.join(
+        f'<h2 data-band="{b}">Heading {b}</h2>'+(f'<h3>Detail</h3><p>{words("d",(i*b)%60+1)}</p>' if b%2 else
+        f'<ul><li><p>{words("l",(i+b)%50+1)}</p></li></ul>') for b in range(1,9))) for i in range(40)])
+    several()
+    ends = holder.evaluate("""holder => {
+        const bad = []
+        let last
+        for (const column of holder.querySelectorAll('.sheetColumn')) {
+            const {firstElementChild:first,lastElementChild:end} = column
+            if (!first) continue
+            if (end.matches('.keep')) bad.push('ends with '+end.textContent)
+            const same = first.dataset.note===last
+            if (same !== first.matches('.continued')) bad.push('starts with '+first.textContent)
+            last = end.dataset.note
+        }
+        return bad }""")
+    assert not ends,ends[:5]
+    assert holder.locator('.continued').count()>5
+    expect(holder.locator('.continued').first).to_have_text(re.compile(r'^Bed \d+ · Patient \d+ \(cont\.\)$'))
+    if makes_pdf:
+        assert pdf('folio-condensed-long.pdf')==pages.count()
+
+    # A full unit opens without a stall.
+    load(*[patient(f'{i+1:02}',f'Patient {i}','<p>Summary of the stay so far.</p>'+''.join(
+        f'<h2 data-band="{b}">Section {b}</h2><p>{words("n",30)}</p><p>{words("m",12)}</p>' for b in range(10))) for i in range(30)])
+    button('Document options').click()
+    took = button('Condensed PDF').evaluate('el => { const from = performance.now(); el.click(); return performance.now()-from }')
+    several()
+    if makes_pdf:
+        assert took<1000,took
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'condensed passed',flush=True)

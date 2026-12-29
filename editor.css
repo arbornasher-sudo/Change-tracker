@@ -437,7 +437,7 @@ dialog.wide{width:min(820px,95vw)}
   .printCondensed main,.printCondensed #printSheet{display:none!important}
   .printCondensed #condensedPages{display:block}
 }
-.sheetPage{--gap:1pt;--lead:1.12;display:flex;flex-direction:column;overflow-wrap:anywhere;white-space:pre-wrap;background:white;color:#1f2d3d;font-family:Arial,sans-serif;line-height:var(--lead);text-rendering:geometricPrecision;break-after:page;break-inside:avoid}
+.sheetPage{--gap:1.5pt;--lead:1.12;display:flex;flex-direction:column;overflow-wrap:anywhere;white-space:pre-wrap;background:white;color:#1f2d3d;font-family:Arial,sans-serif;line-height:var(--lead);text-rendering:geometricPrecision;break-after:page;break-inside:avoid}
 .sheetPage:last-child{break-after:auto}
 .sheetTitle{flex:none;padding-bottom:3pt;margin-bottom:4pt;border-bottom:1pt solid #ffd966}
 .sheetTitle strong{font-size:1.3em}
@@ -462,11 +462,14 @@ dialog.wide{width:min(820px,95vw)}
 .sheetPage ul.tasks{padding-left:2pt;list-style:none}
 .sheetPage .task{display:flex;gap:3pt}
 .sheetPage .task>div{flex:1;min-width:0}
+.sheetPage .task.more{padding-left:1.1em}
+.sheetPage .more{list-style:none}
 .sheetPage .done>div>p{text-decoration:line-through}
 .sheetPage blockquote{border-left:1.5pt solid #75a48c;padding-left:4pt}
 .sheetPage table{table-layout:fixed;font-size:1em;line-height:inherit;margin:1pt 0}
 /* Dialog table rules must not change the preview. */
 .sheetPage :is(td,th){border:.5pt solid #9aa59f!important;padding:0 2pt!important;width:auto!important;vertical-align:top}
+.sheetPage .spanned{border-top-color:transparent!important}
 .sheetPage th{background:#eef2ef}
 .condensedForm{display:flex;gap:20px;align-items:flex-start}
 .condensedSettings{flex:0 0 250px;display:flex;flex-direction:column;gap:12px}

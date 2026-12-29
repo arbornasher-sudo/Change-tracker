@@ -7,6 +7,16 @@ import { bandName, dispoText } from './compare.js'
 export const paperSizes = {letter:{width:7.5,height:9.9},a4:{width:7.27,height:10.59}}
 export const defaults = {size:8,columns:2,spacing:'tight',color:'full',paper:'letter',together:false}
 
+const allowed = {size:Array.from({length:9},(_,i) => 7+i/2),columns:[1,2,3],spacing:['tight','normal','open'],
+  color:['full','light','mono'],paper:['letter','a4'],together:[true,false]}
+// Saved settings may be damaged or come from another version.
+export function readSettings(text) {
+  let saved
+  try { saved = JSON.parse(text) } catch { /* Use the defaults. */ }
+  return Object.fromEntries(Object.entries(defaults).map(([name,value]) =>
+    [name,allowed[name].includes(saved?.[name]) ? saved[name] : value]))
+}
+
 const fold = text => text.replace(/\s+/g,' ').trim().toLowerCase()
 const squeeze = text => text.replace(/\s+/g,'')
 function element(tag,className='',...children) {
@@ -233,6 +243,20 @@ export function layOut(container,note,{title,date},settings,chosen) {
       if (keep) copy.classList.add('keep')
       return copy
     })
+    if (settings.together && heading && column.childElementCount) {
+      const together = () => {
+        column.append(...queue)
+        const fits = !full(column)
+        queue.forEach(block => block.remove())
+        return fits
+      }
+      if (!together()) {
+        const here = at
+        advance()
+        // A patient longer than a column is divided anyway, so start in the space left.
+        if (!together()) column = columns[at = here]
+      }
+    }
     for (let block of queue) {
       while (block) {
         column.append(block)
@@ -261,6 +285,8 @@ export function layOut(container,note,{title,date},settings,chosen) {
       }
     }
   }
+  // Trying to keep a patient together can leave an unused last page.
+  if (!pages.at(-1).querySelector('[data-note]')) pages.pop().remove()
   const some = chosen.size<note.patients.length ? ` · ${chosen.size} of ${note.patients.length} patients` : ''
   pages.forEach((page,i) => {
     page.lastElementChild.append(element('span','',title+(title.includes(date) ? '' : ' · '+date)+some),

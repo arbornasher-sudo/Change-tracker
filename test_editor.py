@@ -1837,6 +1837,152 @@ def condensed(browser,width):
     several()
     if makes_pdf:
         assert took<1000,took
+
+    # Settings change the pages at once, and never lose text.
+    def group(name):
+        return dialog.get_by_role('group',name=name,exact=True)
+    def pick(name,choice):
+        button(choice,group(name)).click()
+        expect(button(choice,group(name))).to_have_attribute('aria-pressed','true')
+    def size(points):
+        while float(group('Text size').locator('.points').text_content().split()[0])!=points:
+            now = float(group('Text size').locator('.points').text_content().split()[0])
+            button('Larger text' if now<points else 'Smaller text').click()
+    def stored():
+        return page.evaluate("JSON.parse(localStorage.getItem('folio.condensed'))")
+    usual = {'size':8,'columns':2,'spacing':'tight','color':'full','paper':'letter','together':False}
+    def twelve(count):
+        return [patient(f'{i+1:02}',f'Patient {i}','<p>Summary</p>'+''.join(
+            f'<h2 data-band="{b}">Section {b}</h2><p>{words("n",count)}</p>' for b in range(10))) for i in range(12)]
+    show(*twelve(25))
+    def all_there():
+        several()
+        for i in range(12):
+            assert written(i)==f'Bed {i+1:02} Patient {i} Summary '+' '.join(f'Section {b} {words("n",25)}' for b in range(10))
+    counts = {}
+    for points in (11,7):
+        size(points)
+        all_there()
+        counts[points] = pages.count()
+    assert counts[11]>counts[7],counts
+    expect(button('Smaller text')).to_be_disabled()
+    size(11)
+    expect(button('Larger text')).to_be_disabled()
+    size(8)
+    for spacing in ('Open','Normal','Tight'):
+        pick('Spacing',spacing)
+        all_there()
+        counts[spacing] = pages.count()
+    assert counts['Open']>counts['Tight'],counts
+    for columns in ('1','3','2'):
+        pick('Columns',columns)
+        all_there()
+        expect(pages.first.locator('.sheetColumn')).to_have_count(int(columns))
+    expect(button('2',group('Columns'))).to_be_focused()
+    dialog.get_by_label('Keep patients together').check()
+    all_there()
+    expect(holder.locator('.continued')).to_have_count(0)
+    dialog.get_by_label('Keep patients together').uncheck()
+    expect(holder.locator('.continued').first).to_be_attached()
+
+    # Printed pages match the preview on both papers.
+    for paper,box in (('A4',(595,842)),('Letter',(612,792))):
+        pick('Paper',paper)
+        all_there()
+        if makes_pdf:
+            name = f'folio-condensed-{paper}.pdf'
+            assert pdf(name)==pages.count()
+            media = re.search(rb'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)',(artifacts / name).read_bytes())
+            assert all(abs(float(a)-b)<2 for a,b in zip(media.groups(),box)),media.groups()
+
+    # Settings survive a reload, hold no note text and stay out of backups. The patient choice does not survive.
+    pick('Columns','3')
+    size(9.5)
+    pick('Color','Light')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 02 · Patient 1',exact=True).uncheck()
+    expect(holder.locator('.sheetFooter').first).to_contain_text('11 of 12 patients')
+    button('Close').click()
+    page.reload()
+    expect(body).to_be_visible()
+    option('Condensed PDF')
+    assert stored()=={**usual,'columns':3,'size':9.5,'color':'light'},stored()
+    expect(group('Text size').locator('.points')).to_have_text('9.5 pt')
+    expect(button('3',group('Columns'))).to_have_attribute('aria-pressed','true')
+    expect(holder.locator('.patientName:not(.continued)')).to_have_count(12)
+    expect(holder.locator('.sheetFooter').first).not_to_contain_text('of 12 patients')
+    button('Close').click()
+    if button('Open sidebar').is_visible():
+        button('Open sidebar').click()
+    button('Backup').click()
+    with page.expect_download() as info:
+        button('Download backup',dialog).click()
+    assert 'spacing' not in info.value.path().read_text()
+    button('Close').click()
+    if button('Dismiss sidebar').is_visible():
+        page.mouse.click(width-20,500)
+    option('Condensed PDF')
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 02 · Patient 1',exact=True).uncheck()
+    button('Reset').click()
+    assert stored()==usual,stored()
+    expect(group('Text size').locator('.points')).to_have_text('8 pt')
+    expect(holder.locator('.patientName:not(.continued)')).to_have_count(12)
+    expect(dialog.get_by_label('Bed 02 · Patient 1',exact=True)).to_be_checked()
+    for bad in ('{"size":900,"columns":"x","color":["full"],"paper":"__proto__","together":1}','not json','null','[]'):
+        button('Close').click()
+        page.evaluate("text => localStorage.setItem('folio.condensed',text)",bad)
+        option('Condensed PDF')
+        expect(group('Text size').locator('.points')).to_have_text('8 pt')
+        for name,choice in (('Columns','2'),('Spacing','Tight'),('Color','Full'),('Paper','Letter')):
+            expect(button(choice,group(name))).to_have_attribute('aria-pressed','true')
+        expect(dialog.get_by_label('Keep patients together')).not_to_be_checked()
+        several()
+
+    # The tightest columns still hold a wide table and text without spaces.
+    show(patient('04','Wide','<table><tbody>'+('<tr>'+'<td><p>Potassium 4.1 mmol/L</p></td>'*6+'</tr>')*3+'</tbody></table>'
+        f'<p>{"x"*300}</p>'))
+    pick('Columns','3')
+    size(11)
+    expect(button('Print / Save as PDF',dialog)).to_be_visible()
+    assert 'x'*300 in written(0)
+    button('Reset').click()
+
+    # Choose patients by entry, not by bed number.
+    show('<p>Team pager</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'),
+        patient('07','Gamma','<p>Gamma text</p>'))
+    dialog.locator('details summary').click()
+    dialog.get_by_label('Bed 04 · Alpha',exact=True).uncheck()
+    assert not written(0) and written(1)=='Bed 04 Beta Beta text'
+    assert written('general')=='Team pager'
+    expect(holder.locator('.sheetFooter')).to_contain_text('2 of 3 patients')
+    button('Select all').click()
+    expect(holder.locator('.sheetFooter')).not_to_contain_text('of 3 patients')
+    button('Select none').click()
+    expect(dialog).to_contain_text('Choose at least one patient')
+    expect(button('Print / Save as PDF',dialog)).to_be_hidden()
+    expect(holder).to_be_empty()
+    button('Select all').click()
+    expect(holder.locator('.patientName')).to_have_count(3)
+
+    # Light and black and white drop the filled bars and stay readable.
+    show('<h1 data-band="patient">Bed 04 <strong><span style="color:#ffff00">Yellow name</span></strong></h1><p>Summary</p>'
+        '<h2 data-band="1"><span style="color:#ffffff">Neuro</span></h2><p>Text <mark data-color="#fff176" style="background-color:#fff176">marked</mark> '
+        '<span style="color:#245abb">blue</span></p><p data-band="dispo">DISPO Home</p>')
+    look = lambda selector: holder.locator(selector).evaluate_all("""els => els.map(el => {
+        const {color,backgroundColor,textDecorationLine} = getComputedStyle(el)
+        return [color.match(/\\d+/g).slice(0,3).map(Number),backgroundColor,textDecorationLine] })""")
+    bars = '.patientName, .patientName *, .summary, .sectionName, .sectionName *, .dispo'
+    for choice in ('Light','Black and white'):
+        pick('Color',choice)
+        for color,background,_ in look(bars):
+            assert background=='rgba(0, 0, 0, 0)' and sum(color)<450,(choice,color,background)
+        page.screenshot(path=artifacts / f'folio-condensed-{choice.split()[0].lower()}-{width}.png')
+    assert all(color==[0,0,0] for color,*_ in look('.sheetPage *'))
+    assert look('mark')[0][1:]==['rgba(0, 0, 0, 0)','underline']
+    pick('Color','Light')
+    assert look('mark')[0][1]=='rgb(255, 241, 118)'
+    pick('Color','Full')
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'condensed passed',flush=True)

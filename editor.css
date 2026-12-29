@@ -561,3 +561,178 @@ dialog.condensed{width:min(1100px,95vw)}
 #oldCopy{border-top:1px solid var(--line);margin-top:16px}
 #oldCopy:empty{display:none}
 @media(max-width:1020px){#banner{padding:8px 16px}#banner button{min-height:41px}}
+
+/* Navigation and work surfaces */
+#library,#appearance{justify-content:flex-start;min-height:38px}
+#library{border-top:1px solid var(--line);padding-top:6px;min-height:44px;border-radius:0;margin-top:10px}
+#filters{display:flex;gap:5px;margin:-8px 0 10px}
+#filters select{padding:7px 4px;flex:1;min-width:0;font:inherit;font-size:13px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px}
+nav mark{color:#583e00;background:#ffebad;border-radius:3px}
+.bedState{flex:none;margin-left:auto;width:9px;height:9px;border:1px solid #a0aea9;border-radius:50%}
+.bedState.pending{border-color:#b57918;background:#f6c164}
+.bedState.seen{border:2px solid var(--green);box-shadow:0 0 0 2px var(--mint)}
+.bedState.seen:not(.pending){background:var(--green)}
+#exports{background:var(--green);color:white;font-weight:600;border-color:transparent;font-size:13.5px;padding:0 12px}
+#exports:hover{background:#0b5041}
+#focusMode{color:var(--muted)}
+#results,#summary,.tabs,.patientStats,.taskLine,.libraryRow{display:flex;gap:8px;align-items:center}
+#results{background:var(--mint);padding:3px 20px;justify-content:center;color:var(--green)}
+#results span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#summary{flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 0 17px;font-size:13px;color:var(--muted)}
+#summary>span:first-of-type{margin-right:auto;font-variant-numeric:tabular-nums}
+#summary button{color:var(--green);font-weight:550}
+#summary progress{appearance:none;border:0;background:var(--line);border-radius:10px;height:6px;width:86px}
+#summary progress::-webkit-progress-bar{background:var(--line);border-radius:10px}
+#summary progress::-webkit-progress-value{background:var(--green);border-radius:10px}
+#summary progress::-moz-progress-bar{background:var(--green);border-radius:10px}
+#summary svg,.tabs svg{width:16px}
+.tabs{flex-wrap:wrap;margin:6px 0 16px;gap:4px}
+.tabs button{font-size:13px;font-weight:550;border:1px solid var(--line);padding:0 12px}
+.tabs button[aria-pressed=true]{border-color:transparent}
+dialog.overview{width:min(660px,96vw)}
+.progressLabel{font-size:14px;color:var(--green)}
+.overview table th{font-size:12px;color:var(--green)}
+#contents .patientStats{flex-wrap:wrap;gap:5px;margin-bottom:6px}
+#contents .patientStats small{margin:0 8px 0 0;font-size:12px}
+#contents td:nth-child(2) .patientStats button{width:auto;min-height:28px;border-radius:6px;padding:2px 9px;font-size:12px;font-weight:550;background:var(--mint)}
+#contents .patientStats button:disabled{background:transparent;color:var(--muted);opacity:1}
+.taskLine{border-top:1px solid var(--line);padding:4px 0}
+#contents .taskLine input,.libraryForm label input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);flex:none;margin:2px 5px}
+.taskLine button:first-of-type{flex:1;min-width:0;gap:5px;flex-wrap:wrap}
+.taskLine button span{flex:1;overflow-wrap:anywhere}
+.taskLine .kind{font-size:12px;max-width:28%;color:var(--muted)}
+.taskLine button[aria-label]{width:38px;color:var(--green)}
+#contents .handoff .hasReview small{padding:5px;border-radius:4px;background:#fff3cf}
+.libraryForm textarea{border:1px solid var(--line);resize:vertical;border-radius:8px;width:100%;font:inherit;line-height:1.5;padding:10px;color:inherit}
+.libraryForm label{display:flex;gap:8px;align-items:center;min-height:37px}
+.libraryForm small{margin-top:12px}
+.libraryRow{border-bottom:1px solid var(--line)}
+.libraryRow button:first-child span{overflow-wrap:anywhere}
+.libraryRow button:first-child{flex:1;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:10px;color:var(--green);font-weight:600}
+#contents .libraryRow small{grid-column:2;margin:0;font-weight:400;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.commands button{justify-content:flex-start;min-height:40px;width:100%;overflow-wrap:anywhere}
+.commands button:first-child{background:var(--mint);color:var(--green)}
+.libraryList,.commands{max-height:55dvh;overflow:auto}
+:focus-visible:not(.tiptap,input#find){outline:2px solid #2e9e88;outline-offset:2px}
+
+@media screen{
+  #sidebar{width:266px;padding:0 18px 6px}
+  #sidebar nav{min-height:100px}
+  .brand{height:76px}
+  header{gap:10px}
+  #tools{height:50px}
+  #scroll{padding-top:24px}
+  article{max-width:920px;padding-top:34px;border-radius:11px;box-shadow:0 3px 14px #15372906}
+  .rounds .metadata{margin:9px 0 0;border-bottom:0;padding-bottom:12px;gap:8px}
+  .rounds .metadata #round{padding:0 13px;background:var(--green);color:white;min-height:36px;border:none}
+  .rounds .metadata #round:hover{background:#0a4e40}
+  .rounds .metadata #tag{background:var(--mint);padding:0 10px;min-height:36px}
+  .rounds .tiptap{font:16px/1.52 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+  .rounds .tiptap h1{background:#233e3b;border-radius:8px 8px 0 0;padding:15px 18px 5px;font:600 19px/1.36 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .rounds .tiptap h1 strong{color:#c8f1e0;font-weight:600}
+  .rounds .tiptap h1+p{background:#233e3b;border-radius:0 0 8px 8px;color:#edf6f2;font-style:normal;padding:0 18px 15px;margin-bottom:18px;font-size:.94em}
+  .rounds .tiptap h2[data-band]{position:relative;background:#f1f4f3;background:color-mix(in srgb,var(--band) 7%,white);color:#263a38;border-left:4px solid var(--band);padding:7px 10px 7px 36px;margin:18px 0 6px;font:650 12.5px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:.7px}
+  .rounds .tiptap h2[data-band=flags]{margin-bottom:0}
+  .foldToggle{position:absolute;left:1px;top:0;bottom:0;width:32px;min-height:0;padding:0;color:inherit}
+  .foldToggle:before{content:"";width:6px;height:6px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg) translate(-1px,-1px)}
+  .foldToggle[aria-expanded=false]:before{transform:rotate(-45deg)}
+  .foldedBlock,.rounding #summary,.comparing #summary,.focused :is(#sidebar,#tools,#shade,#expand,#timed,#history,#commentsToggle){display:none!important}
+  .compact article{padding:20px 28px}
+  .compact .rounds .tiptap{font-size:15px;line-height:1.36}
+  .compact .tiptap p{margin-top:2px;margin-bottom:2px;line-height:1.36}
+  .compact .rounds .tiptap h2[data-band]{margin-top:9px;margin-bottom:3px;padding-block:4px}
+  .compact #title{font-size:30px}
+  .compact #summary{padding:4px 0 9px}
+  .compact #scroll{padding-top:12px}
+  .compact .rounds .tiptap h1+p{margin:0 0 10px;padding-bottom:10px}
+  .roundItems button{overflow-wrap:anywhere}
+  .roundName small{font-variant-numeric:tabular-nums}
+  #status.warning{flex-shrink:1;min-width:100px}
+}
+@media screen and (max-width:1190px){
+  header{gap:6px;padding:0 12px}
+  #history span,#timed span{display:none}
+  #tools i{margin:0 3px}
+}
+@media screen and (max-width:1020px),screen and (pointer:coarse){
+  #sidebar{overflow:auto}
+  #sidebar button,header button,#tools button,#contents button,#popup button,#summary button,.metadata button,#banner button,.roundItems button{min-height:44px!important}
+  #tools button,header button{min-width:44px;padding:0 6px}
+  #tools{gap:1px;height:54px;padding:0 6px}
+  #tools i{margin:0 2px}
+  #scroll{padding:16px}
+  article{padding:28px 30px}
+  .roundMain{gap:3px}
+  .roundMain button{min-width:44px;padding:0 5px}
+  .roundItems{max-height:94px}
+  #roundBar{padding:5px 12px}
+  .rounds .tiptap h2[data-band]{padding-left:46px;min-height:44px;padding-block:12px}
+  .foldToggle{width:44px}
+  #contents .taskLine button[aria-label]{width:44px}
+  #filters select{min-height:44px}
+}
+@media screen and (max-width:760px){
+  #scroll{padding:0}
+  article,.compact article{padding:20px 16px;border-radius:0}
+  #tools{justify-content:flex-start}
+  #exports span,.crumb,#summary progress{display:none}
+  header{padding:0 5px;gap:1px}
+  #status{margin-right:auto}
+  #banner{padding:7px 10px;line-height:1.35;font-size:12px}
+  #banner span:first-child{flex-basis:100%}
+  .rounds .metadata #date{flex-basis:100%}
+  #summary,.rounds .metadata{gap:4px}
+  #summary{padding:5px 0 10px}
+  #summary button{font-size:12px;padding:0 6px;gap:4px}
+  #summary>span:first-of-type{font-size:12px}
+  .roundMain .roundName{flex-basis:100%}
+  .roundMain button{padding:0 3px}
+  .roundItems{max-height:54px}
+  .roundMain .seenButton{font-size:13px}
+  dialog{padding:15px}
+  .tabs button{padding:0 8px}
+  .overview td{overflow-wrap:anywhere}
+  .overview #contents td{padding:4px}
+  .rounds .tiptap h2[data-band]{letter-spacing:.3px}
+  .carriedBadge{white-space:normal}
+}
+@media screen and (max-width:460px){
+  #status.warning{font-size:11px}
+  header:has(.warning) #timed,header:has(.warning) #commentsToggle{display:none}
+  #more{margin:0}
+  #exports{padding:0 6px}
+  .roundMain{gap:1px}
+  #roundBar{padding:3px 5px}
+}
+@media print{#summary,#results,.foldToggle{display:none!important}}
+@media screen{
+  :root.dark{color-scheme:dark;--green:#95dfc6;--ink:#e7f0ed;--muted:#b1c3bc;--mint:#214b41;--line:#384b45;--hover:#2b3b37;background:#111916}
+  .dark :is(header,#tools,#sidebar,article,#popup,dialog,#roundBar,#compareBar,#versions,#comments,.outlined,.search,.aiPreview,.aiNote,.commentCard,.version){background:#1c2825;color:var(--ink);border-color:var(--line)}
+  .dark :is(#tools button,.folder button,#carried,.version small,.rounds .tiptap p[data-band=dispo],.rounds .tiptap [data-band=flags]+p){color:var(--ink)}
+  .dark :is(button.primary,#exports,.metadata #round,#commentsToggle b){background:#196b55;color:white}
+  .dark :is(.beds b,#banner,#banner button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
+  .dark #contents :is(input,textarea,select,.linkedPassage){background:#17221f;color:var(--ink);border-color:var(--line)}
+  .dark #contents :is(.attention,small.duplicate),.dark #status.warning,.dark #contents [role=alert]{color:#ffba97}
+  .dark .rounds .tiptap h2[data-band]{color:var(--ink);background:color-mix(in srgb,var(--band) 22%,#314039);border-left-color:color-mix(in srgb,var(--band) 60%,white)}
+  .dark .rounds .tiptap p[data-band=dispo]{background:#233747}
+  .dark .rounds .tiptap [data-band=flags]+p,.dark .roundItems button,.dark .carriedBadge{background:#483a21;color:#ffe2ae}
+  .dark .tiptap .carriedText{opacity:.88}
+  .dark .tiptap :is(span[style*="color"],time[style*="color"]),.dark .tiptap mark{background-color:#f6f8f7;border-radius:2px;color:#202823}
+  .dark :is(.previewPage,.formattedPreview,.aiNote mark:not(.fewer)){color:#1f2d3d;color-scheme:light}
+  .dark #contents .handoff .hasReview small{color:#765512}
+  .dark button:hover:not(:disabled):not(.primary):not(#round):not(#exports){background:var(--hover);color:var(--ink)}
+}
+@media screen and (max-width:800px){
+  #tools .secondary,#tools i{display:none}
+  #tools{justify-content:space-evenly;gap:0;padding:0}
+  #tools button{padding:0 5px}
+  #tools .reviewTool span{display:none}
+  #tools button[aria-label="More formatting"]{background:var(--hover)}
+}
+@media screen and (max-width:460px){
+  .rounds .metadata #date{flex-basis:auto;font-size:12px}
+  .rounds .metadata #round{order:-1;margin-right:0}
+  .rounds .metadata #date{order:-2}
+  .rounds .metadata{justify-content:space-between}
+  #openItems,#carried{order:1}
+}

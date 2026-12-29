@@ -51,6 +51,27 @@ export function createStore({documents,onStatus,onRemote}) {
   let edits = 0, quiet, latest, retry, running, failed = false, release, refreshing, again = false
   const channel = 'BroadcastChannel' in window ? new BroadcastChannel('folio') : null
 
+  // WebKit can share file-based IndexedDB while isolating BroadcastChannel.
+  // This signal only asks another tab to check committed revisions.
+  const signalKey = 'folio.saved'
+  const signalLocally = location.protocol==='file:' || !channel
+  let lastSignal = local.get(signalKey)
+  function announceSave() {
+    channel?.postMessage('saved')
+    if (signalLocally) local.set(signalKey,lastSignal=crypto.randomUUID())
+  }
+  if (signalLocally) {
+    function checkSignal() {
+      const signal = local.get(signalKey)
+      if (!signal || signal===lastSignal) return
+      lastSignal = signal
+      refresh()
+    }
+    // Some file tabs stop receiving storage events after a reload.
+    window.addEventListener('storage',event=>{ if (event.key===signalKey) checkSignal() })
+    setInterval(checkSignal,1500)
+  }
+
   function open() {
     connection ??= new Promise((resolve,reject) => {
       const request = indexedDB.open('folio',1)
@@ -98,9 +119,9 @@ export function createStore({documents,onStatus,onRemote}) {
   }
   // A draft holds every version that is not stored yet, not only the newest.
   function writeDraft(doc) {
-    const {folder,created,rounds,timed,versions} = doc
+    const {folder,created,rounds,timed,pinned,layout,versions} = doc
     const write = count => local.set(draftKey(doc.id),JSON.stringify({id:doc.id,tab,base:known.get(doc.id) ?? null,
-      previous:versions[count]?.at ?? null,doc:{folder,created,rounds,timed},
+      previous:versions[count]?.at ?? null,doc:{folder,created,rounds,timed,pinned,layout},
       versions:versions.slice(0,count).map(version => ({...version,html:htmlOf(doc,version),parts:undefined}))}))
     const count = Math.max(1,versions.length-settled(doc))
     // If there is no room for all of them, the newest text matters most.
@@ -180,7 +201,7 @@ export function createStore({documents,onStatus,onRemote}) {
       drafted.delete(docId)
       local.remove(draftKey(docId))
     }
-    if (written.length) channel?.postMessage('saved')
+    if (written.length) announceSave()
   }
   function schedule() {
     clearTimeout(quiet)
@@ -302,9 +323,9 @@ export function createStore({documents,onStatus,onRemote}) {
     const found = [], tabs = new Map()
     for (const key of local.keys()) if (key.startsWith(draftPrefix)) {
       try {
-        const draft = JSON.parse(local.get(key)), {folder,created,rounds,timed} = draft.doc
+        const draft = JSON.parse(local.get(key)), {folder,created,rounds,timed,pinned,layout} = draft.doc
         // Folio used to keep only the newest version in a draft.
-        const checked = readDoc({id:draft.id,folder,created,rounds,timed,versions:draft.versions ?? [draft.version]})
+        const checked = readDoc({id:draft.id,folder,created,rounds,timed,pinned,layout,versions:draft.versions ?? [draft.version]})
         found.push({key,...draft,doc:checked})
       } catch { /* Leave it. It may come from a newer version. */ }
     }
@@ -440,7 +461,7 @@ export function createStore({documents,onStatus,onRemote}) {
         meta.put(info,'backup')
         backup = info
       })
-      channel?.postMessage('saved')
+      announceSave()
     } catch { /* The reminder returns. */ }
   }
   addEventListener('pagehide',() => { flush(); release?.() })
@@ -517,7 +538,7 @@ export function createStore({documents,onStatus,onRemote}) {
       stored.delete(doc.id)
       orders.delete(doc.id)
       this.forget([doc])
-      channel?.postMessage('saved')
+      announceSave()
       return 'removed'
     },
     // Without IndexedDB, another tab's save is picked up by reloading.

@@ -183,3 +183,104 @@ export const RoomStatus = Extension.create({
     })]
   },
 })
+
+// Section folds belong to the view. Only top-level clinical H2s own foldable blocks.
+const folds = new PluginKey('sectionFolds')
+function foldState(doc,closed) {
+  const marks = [], hidden = []
+  let owner = null
+  doc.forEach((node,pos)=>{
+    if (headingRoom(node) || node.attrs.band) owner = null
+    if (node.type.name==='heading' && node.attrs.level===2 && node.attrs.band) {
+      const folded = closed.has(pos)
+      if (folded) owner = pos
+      marks.push(Decoration.widget(pos+node.nodeSize-1,(view,getPos)=>{
+        const toggle = document.createElement('button')
+        toggle.className = 'foldToggle'
+        toggle.type = 'button'
+        toggle.ariaLabel = (folded?'Expand ':'Collapse ')+node.textContent
+        toggle.ariaExpanded = String(!folded)
+        toggle.onmousedown = event=>event.preventDefault()
+        toggle.onclick = ()=>{
+          const current = view.state.doc.resolve(getPos()).before(1)
+          const next = new Set(folds.getState(view.state).closed)
+          if (next.has(current)) next.delete(current)
+          else next.add(current)
+          view.dispatch(view.state.tr.setMeta(folds,next))
+        }
+        return toggle
+      },{side:2,marks:[],key:'fold'+folded+node.textContent,stopEvent:()=>true}))
+    } else if (owner!==null) {
+      hidden.push({from:pos,to:pos+node.nodeSize,owner})
+      marks.push(Decoration.node(pos,pos+node.nodeSize,{class:'foldedBlock'}))
+    }
+  })
+  return {closed,hidden,marks:DecorationSet.create(doc,marks)}
+}
+export function foldAll(editor,collapse) {
+  const closed = new Set()
+  if (collapse) editor.state.doc.forEach((node,pos)=>{
+    if (node.type.name==='heading' && node.attrs.level===2 && node.attrs.band) closed.add(pos)
+  })
+  editor.view.dispatch(editor.state.tr.setMeta(folds,closed))
+}
+export function unfoldAt(editor,pos) {
+  const {closed,hidden} = folds.getState(editor.state)
+  const row = hidden.find(h=>h.from<=pos && pos<h.to)
+  if (!row) return
+  const next = new Set(closed)
+  next.delete(row.owner)
+  editor.view.dispatch(editor.state.tr.setMeta(folds,next))
+}
+export const SectionFolds = Extension.create({
+  name:'sectionFolds',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key:folds,
+      state:{
+        init:(_,state)=>foldState(state.doc,new Set()),
+        apply(tr,last,old) {
+          const closed = tr.getMeta(folds)
+          if (closed) return foldState(tr.doc,closed)
+          if (tr.docChanged) {
+            const kept = new Set()
+            // Several blank patients can share the same immutable section nodes.
+            // Recheck each mapped position and expand on ambiguous whole-list moves.
+            if (!tr.getMeta('organizeRooms')) for (const pos of last.closed) {
+              const mapped = tr.mapping.mapResult(pos)
+              if (!mapped.deleted && tr.doc.nodeAt(mapped.pos)===old.doc.nodeAt(pos)) kept.add(mapped.pos)
+            }
+            return foldState(tr.doc,kept)
+          }
+          if (tr.selectionSet && last.hidden.some(h=>tr.selection.from<h.to && tr.selection.to>h.from))
+            return foldState(tr.doc,new Set())
+          return last
+        },
+      },
+      props:{decorations:state=>folds.getState(state).marks},
+      // Block joins at a folded boundary. Selecting across a fold reveals the blocks first.
+      filterTransaction(tr,state) {
+        if (!tr.docChanged || isHistoryTransaction(tr) || tr.getMeta('appendedTransaction') ||
+          ['organizeRooms','sortRooms','patientTemplate','wholeRooms','condensed'].some(k=>tr.getMeta(k))) return true
+        const {hidden} = folds.getState(state)
+        if (!hidden.length) return true
+        let touches = false
+        tr.mapping.maps.forEach((map,i)=>{
+          map.forEach((from,to)=>{
+            const before = tr.mapping.slice(0,i).invert()
+            const start = before.map(from), end = before.map(to)
+            if (hidden.some(h=>start<h.to && end>h.from)) touches = true
+          })
+        })
+        return !touches
+      },
+      appendTransaction(changes,old,state) {
+        if (!changes.some(t=>t.getMeta(folds))) return
+        const {hidden} = folds.getState(state)
+        const block = hidden.find(h=>state.selection.from<h.to && state.selection.to>h.from)
+        if (!block) return
+        return state.tr.setSelection(TextSelection.create(state.doc,block.owner+1))
+      },
+    })]
+  },
+})

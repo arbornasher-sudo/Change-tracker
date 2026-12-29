@@ -20,7 +20,13 @@
   </div>
   <button id="new" class="primary" data-icon="Plus">New document</button>
   <label class="search" data-icon="Search"><input id="find" type="search" placeholder="Search documents" aria-label="Search documents"><kbd>⌘ K</kbd></label>
+  <div id="filters" hidden>
+    <select aria-label="Filter folder"><option value="">All folders</option><option>NICU</option><option>Personal</option></select>
+    <select aria-label="Filter type"><option value="">All types</option><option value="rounds">Rounds</option><option value="writing">Writing</option></select>
+  </div>
   <nav></nav>
+  <button id="library" data-icon="BookOpen">Templates &amp; snippets</button>
+  <button id="appearance" data-icon="Settings2">Appearance</button>
   <button id="backup" data-icon="Archive">Backup</button>
   <small id="lastBackup"></small>
   <button id="trash" data-icon="Trash2">Trash</button>
@@ -35,10 +41,13 @@
     <button id="commentsToggle" data-icon="MessageSquare" class="outlined" aria-label="Comments" aria-controls="comments" aria-expanded="false"><span>Comments</span><b hidden></b></button>
     <button id="timed" data-icon="Clock3" class="outlined" aria-label="Timed edits" aria-haspopup="dialog"><span>Timed edits</span></button>
     <button id="history" data-icon="History" class="outlined" aria-label="History"><span>History</span></button>
+    <button id="exports" class="outlined" aria-label="Export" data-icon="Download" aria-haspopup="true"><span>Export</span></button>
+    <button id="focusMode" aria-label="Focus mode" data-icon="Maximize2" aria-pressed="false"></button>
     <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-haspopup="true"></button>
   </header>
   <div id="banner" role="status" hidden></div>
   <div id="tools" role="group" aria-label="Formatting"></div>
+  <div id="results" hidden></div>
   <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
   <div id="compareBar" role="region" aria-label="Comparison" hidden></div>
   <div id="work">
@@ -46,6 +55,7 @@
       <article>
         <textarea rows="1" aria-label="Document title" id="title" placeholder="Untitled document" maxlength="160"></textarea>
         <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="carried" hidden></button><button id="tag">Patient list</button><button id="round">Start rounding</button></div>
+        <div id="summary" hidden></div>
         <div id="printList"></div><div id="editor"></div><div id="compared" hidden></div>
       </article>
     </div>

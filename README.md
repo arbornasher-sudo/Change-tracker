@@ -8,6 +8,22 @@ Open `Folio.html` in a current desktop browser. In the source ZIP, extract the `
 
 **Use fictional or de-identified text only.** Folio saves notes, comments and prior versions in browser storage without app-level encryption. Check for **Saved locally** before leaving. A new file path, browser, device or private window can have a separate workspace. Keep your existing file and browser profile if you need to return to existing notes.
 
+## Set up your workspace
+
+- Choose **Appearance** in the sidebar to follow the system theme or choose Light or Dark. Pick Comfortable or Compact spacing. These preferences stay in this browser. **Focus mode** hides the sidebar and formatting bar. Press Escape or use the same button to return.
+- Use **Document options → Pin document** to keep the active document above the folders. Search with **Cmd/Ctrl + K**, then narrow the results by folder and type. Choose a text match to select it in the note. Use the arrows above the page to move through matches.
+- Open **Commands** from Document options or press **Cmd/Ctrl + Shift + P**. Type part of an action, room or patient heading and press Enter for the first result. A browser may reserve this shortcut.
+- **More formatting** contains tables, strikethrough and snippets. On small screens it also contains the controls that no longer fit across the toolbar.
+- **Export** opens the print and download choices. Rounds documents also offer handoff, condensed PDF and formatted text in this menu.
+
+## Templates and snippets
+
+Choose **Templates & snippets** in the sidebar. **Writing** templates create a new document with a blank paragraph below each heading you enter. **Rounds** templates let you choose which clinical sections to include. They always include a summary, Dispo and Review flags. They store only the name you give the template and the section choices. Use a generic name. Choose a template to start a document, or use **New document → From template**.
+
+The section choices apply to blank patients added manually or from a roster. Pasted notes with content keep their own sections. Copying rounds for today carries the template forward. Deleting a template leaves existing documents alone.
+
+Choose **Snippets → New snippet** for reusable plain text. Type `/` at the start of a paragraph to find a snippet. Press Enter to insert the first match, select **Insert /** for a literal slash or press Escape to cancel. You can also insert snippets through More formatting. An insertion takes one Undo to reverse. Templates and snippets are stored locally without encryption and are included in backups.
+
 ## Try a rounding list
 
 Choose **New document → New rounds** and paste the following fictional text into the list field.
@@ -26,15 +42,21 @@ Neuro: Example two
 
 Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement stays with Example ten. Use **Patient list** to search for a room and jump to a section. Review detected boundaries and repeated rooms before relying on the result. The parser uses text patterns and can misclassify ambiguous lines.
 
+Use **Patient list** to see progress and filter by **Unseen**, **Open items** or **To review**. Select a count to inspect that patient's outstanding work. The sidebar uses a green ring for seen patients and an amber dot for outstanding items or sections. A seen patient can still have outstanding work.
+
+**Task center** groups tasks, placeholders, review flags and carried sections by patient. Use a checkbox to complete a task or the check button beside a carried section to mark it reviewed. Selecting the text takes you to its source. Navigation never marks a patient seen or a section reviewed.
+
+Choose **Sections** to expand or collapse all clinical sections. The chevron on a heading controls just that section. Folding changes only the view. Printing and downloading still include folded content.
+
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
 
 ## Round through the day
 
 - **Copy rounds for today** (Document options) starts today's note from yesterday's. Sections with text are muted and labeled **Carried from** with the date of the older note. Editing a section clears its label, and so does choosing the label to mark it reviewed. **To review** lists what is left. Text that is still waiting keeps its original date when copied again.
-- **Start rounding** shows one patient at a time with their open items, **Previous** and **Next**, and **Mark seen**. Other patients cannot be edited by accident while they are off screen. Printing and downloads still include everyone. Seen marks apply to the current day.
+- **Start rounding** shows one patient at a time with their open items, **Previous** and **Next**, and **Mark seen**. Other patients cannot be edited by accident while they are off screen. Printing and downloads still include everyone. Seen marks apply to the current day. **Next unseen patient** skips anyone already marked seen and wraps to the beginning. End rounding to review remaining work or resume at the last patient in this tab. Resume is available while Folio can still identify the same heading on the same day. Reloading the page clears this shortcut.
 - **Patient list → Update from a new list** matches a refreshed census to the notes you have. Rooms and names that agree are suggested, and anything unclear is yours to choose. Patients missing from the list stay unless you tick **Remove**. Nothing changes until **Update list**, and one Undo reverses it. Kept notes keep their text and heading. Only the bed changes.
 - **Show what changed** (Document options or History) shows the note on screen with added text underlined and removed text struck through. Rounds start against the last version before that day, or the previous rounds document. Choose any other under **Compared with**. **Changes only** hides unchanged sections, and the arrows step through changes. It covers wording and checkboxes, not formatting or comments. Patients are matched by room and heading together. Anything less certain stays separate until you choose **Compare anyway**. The view is read-only, and printing or downloading always gives the plain note.
-- **Handoff sheet** (Document options) gathers bed, primary issue, dispo and open items to copy or print. It notes sections not yet reviewed and leaves comments out.
+- **Handoff sheet** (Document options) gathers bed, primary issue, dispo and open items to copy or print. It highlights sections awaiting review and leaves comments out. Choose a patient heading in the preview to return to that note.
 - **Condensed PDF** (Document options) fits many patients on a page, with a preview and page count. Choose text size, columns, spacing, color, paper, whether to keep each patient in one column, and which patients to include. Folio remembers the layout in this browser. The patient choice returns to everyone each time. Sections with nothing written are gathered into one line. A patient who continues in another column is named again there. Comments are left out. If any text does not fit, Folio offers the full notes instead of printing an incomplete page.
 - **Export formatted text** (Document options) copies the rounds, or downloads them as Word, rich text (RTF) or a web page. Section titles are in bold, underlined capitals. Your lines and bullets are joined into paragraphs, in your own words, except in Neuro, which stays as you wrote it. For a short list, choose **Summary and interval history** to export only each patient's room and name, summary and interval history. Choose which patients to include and check the preview before use, since joining adds periods and semicolons. Comments and edit times are left out. If any words would be lost, Folio copies and downloads nothing.
 - **Condense with AI** (Document options) shortens a patient's note, or updates its Interval History, with Claude or OpenAI. See below.
@@ -63,7 +85,7 @@ The key is forgotten when the page closes or reloads, unless you tick **Remember
 
 ## Back up your notes
 
-Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and leaves existing ones alone. If a document has changed separately in both places, the backup arrives as a second copy.
+Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, pins, templates and snippets, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and library entries and leaves existing ones alone. Older backups without a library still work. If a document has changed separately in both places, the backup arrives as a second copy.
 
 Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The sidebar shows when you last made one.
 

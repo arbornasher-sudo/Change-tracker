@@ -238,7 +238,7 @@ function splitPatients(lines) {
   return {notes,before,hasHeader:headers.length>0}
 }
 
-export function parseRounds(schema, data, slice, plain, inRounds, listField) {
+export function parseRounds(schema, data, slice, plain, inRounds, listField, layout) {
   const lines = linesFromClipboard(schema,data,slice,plain)
   // In the dedicated paste field, a compact roster can omit the column headings.
   if (listField && lines.length && lines.every(line => patientRow(line.text,true)?.issue)) {
@@ -280,7 +280,7 @@ export function parseRounds(schema, data, slice, plain, inRounds, listField) {
     }
   }
   addBody(before.filter(line => !/^(?:neuro icu rounds|nicu rounds|patient list)$/i.test(line.text)))
-  const blank = notes.some(p => !p.body.length) && createNodeFromContent(patientBody(),schema)
+  const blank = notes.some(p => !p.body.length) && createNodeFromContent(patientBody('',[],'','',layout),schema)
   notes.sort(byRoom)
   for (const {bed,issue,body} of notes) {
     heading('patient',1,issue ? [text('Bed '+bed+' '),strong(issue)] : text('Bed '+bed))

@@ -13,6 +13,7 @@ import { TaskList, TaskItem } from '@tiptap/extension-list'
 import {
   createElement, Plus, PanelLeftClose, PanelLeftOpen, Search, FileText, Folder, ChevronDown,
   Trash2, CloudCheck, Clock3, History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck,
+  BookOpen, Settings2, Maximize2, Pin, PinOff, Command, ChevronsDownUp, ChevronsUpDown, SkipForward, ArrowRight, ArrowLeft,
   Undo2, Redo2, Bold, Italic, Underline, Strikethrough, Highlighter, List, ListOrdered,
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
@@ -21,7 +22,7 @@ import {
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections } from './samples.js'
-import { packHistory, htmlOf, readBackup, mergeDocs } from './workspace.js'
+import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './workspace.js'
 import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
@@ -30,12 +31,12 @@ import { condensedForm } from './condensed-view.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
 import { readSources, replaceNote } from './ai-notes.js'
-import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
+import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
 const icons = { Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
-  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive }
+  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download }
 for (const el of document.querySelectorAll('[data-icon]')) {
   el.prepend(icon(icons[el.dataset.icon]))
   if (el.ariaLabel) el.title = el.ariaLabel
@@ -68,6 +69,12 @@ let current
 const workspace = {docs:[]}, notices = []
 let editor, rounds, editingSince = 0, preview = 0, comparing = null, toastTimeout
 const folded = new Set()
+const resumes = new Map()
+let ended = false
+const filters = $('#filters')
+const [folderFilter,typeFilter] = filters.querySelectorAll('select')
+filters.onchange = () => renderNav()
+
 function notify(message) {
   clearTimeout(toastTimeout)
   $('#toast').textContent = message
@@ -205,7 +212,7 @@ function resizeTitle() {
   title.style.height = 'auto'
   title.style.height = title.scrollHeight + 'px'
 }
-new ResizeObserver(resizeTitle).observe($('article').parentElement)
+new ResizeObserver(()=>requestAnimationFrame(resizeTitle)).observe($('article').parentElement)
 function updateName() {
   $('#name').textContent = nameOf(current.versions[preview])
   document.title = $('#name').textContent + ' · Folio'
@@ -255,6 +262,7 @@ function syncRounds() {
   rounds = active
   $('article').classList.toggle('rounds',rounds)
   $('#tag').hidden = $('#round').hidden = !rounds
+  $('#summary').hidden = !rounds
   if (!rounds) $('#openItems').hidden = $('#carried').hidden = true
   renderNav()
 }
@@ -300,6 +308,8 @@ title.onkeydown = e => {
 function showPage(index=0) {
   if (comparing) stopComparing()
   preview = index
+  ended = false
+  $('#results').hidden = true
   const v = current.versions[index]
   $('#printList').replaceChildren()
   title.value = v.title
@@ -316,9 +326,19 @@ function showPage(index=0) {
       Comment, RoomLink,
       Added.configure({getStyle:() => current.timed}),
       RoomStatus.configure({readOnly:() => !!preview,review:markReviewed}),
-      bands, TextStyle, Color, Highlight.configure({multicolor:true}), TableKit, TaskList, TaskItem,
+      SectionFolds, bands, TextStyle, Color, Highlight.configure({multicolor:true}), TableKit, TaskList, TaskItem,
     ],
-    editorProps:{handlePaste:pasteRounds,transformCopied:withoutAnnotations,transformPasted:withoutAnnotations,
+    editorProps:{handlePaste:pasteRounds, handleKeyDown(view,event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='a' && !event.altKey && !event.shiftKey && !isRounding()) {
+        editor.commands.selectAll()
+        return true
+      }
+      const {empty,$from} = view.state.selection
+      if (event.key!=='/' || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+          preview || comparing || !empty || $from.parentOffset || $from.parent.type.name!=='paragraph') return false
+      libraryView('snippet',true)
+      return true
+    },transformCopied:withoutAnnotations,transformPasted:withoutAnnotations,
       attributes:{spellcheck:'false',role:'textbox','aria-label':'Document body','aria-multiline':'true'}},
     onUpdate:record,
     onTransaction:({editor}) => refreshTools(editor),
@@ -336,7 +356,8 @@ function openDoc(doc, focusTitle=false) {
   editingSince = 0
   current = doc
   folded.delete(doc.folder)
-  search.value = ''
+  search.value = folderFilter.value = typeFilter.value = ''
+  folded.delete('Pinned')
   toggleComments(false)
   showResolved = false
   versions.hidden = true
@@ -375,6 +396,7 @@ function openFirst() {
 function setSidebar(open) {
   document.body.classList.toggle('with-sidebar',open)
   sidebar.inert = !open
+  if (open && document.body.classList.contains('focused')) $('#focusMode').click()
   if (open && narrow.matches) closeHistory()
 }
 const plainText = new WeakMap()
@@ -386,23 +408,49 @@ function textOf(version) {
   }
   return plainText.get(version)
 }
+function highlighted(el,text,query) {
+  const at = text.toLowerCase().indexOf(query)
+  if (!query || at<0) return
+  el.replaceChildren(text.slice(0,at),element('mark',text.slice(at,at+query.length)),text.slice(at+query.length))
+}
 function openMatch(doc,query) {
   openDoc(doc)
-  let hit
-  editor.state.doc.descendants((node,pos) => {
-    if (hit || !node.isTextblock) return !hit
-    const at = node.textBetween(0,node.content.size,'','\n').toLowerCase().indexOf(query)
-    if (at >= 0) hit = {from:pos+1+at,to:pos+1+at+query.length}
-  })
-  if (hit) reveal(hit)
+  const bar = $('#results'), label = element('span','')
+  let index = 0
+  function find(delta) {
+    const hits = []
+    editor.state.doc.descendants((node,pos) => {
+      if (!node.isTextblock) return
+      const text = node.textBetween(0,node.content.size,'','\n').toLowerCase()
+      for (let at=text.indexOf(query);at>=0;at=text.indexOf(query,at+query.length)) {
+        hits.push({from:pos+1+at,to:pos+1+at+query.length})
+      }
+      return false
+    })
+    if (!hits.length) {
+      label.textContent = 'No matches in the body'
+      return
+    }
+    index = (index+delta+hits.length)%hits.length
+    label.textContent = '“'+query+'” · '+(index+1)+' of '+hits.length
+    reveal(hits[index])
+  }
+  bar.replaceChildren(label,button('Previous match',ArrowLeft,()=>find(-1),true),
+    button('Next match',ArrowRight,()=>find(1),true),button('Close matches',X,()=>bar.hidden=true,true))
+  bar.hidden = false
+  find(0)
 }
 function renderNav() {
   const nav = $('nav'), query = search.value.trim().toLowerCase()
   nav.replaceChildren()
-  for (const folder of ['NICU','Personal']) {
-    const docs = workspace.docs.filter(d => !d.trashed && d.folder === folder &&
+  filters.hidden = !query
+  for (const folder of ['Pinned','NICU','Personal']) {
+    const docs = workspace.docs.filter(d => !d.trashed &&
+      (folder==='Pinned' ? d.pinned && !query : d.folder===folder && (!d.pinned || query)) &&
+      (!query || ((!folderFilter.value || d.folder===folderFilter.value) &&
+        (!typeFilter.value || typeFilter.value===(isRounds(d)?'rounds':'writing')))) &&
       (nameOf(latest(d))+'\n'+(query && textOf(latest(d)))).toLowerCase().includes(query))
-    if (query && !docs.length) continue
+    if ((query || folder==='Pinned') && !docs.length) continue
     const row = element('div','','folder')
     const expand = button(folder,ChevronDown,() => {
       if (folded.has(folder)) folded.delete(folder)
@@ -411,16 +459,21 @@ function renderNav() {
       renderNav()
     })
     expand.setAttribute('aria-expanded',!!query || !folded.has(folder))
-    row.append(expand,button('New document in '+folder,Plus,() => newDoc(folder),true))
+    row.append(expand)
+    if (folder!=='Pinned') row.append(button('New document in '+folder,Plus,() => newDoc(folder),true))
     nav.append(row)
     if (expand.ariaExpanded === 'false') continue
     for (const doc of docs) {
       const inTitle = nameOf(latest(doc)).toLowerCase().includes(query)
-      const item = button(nameOf(latest(doc)), FileText, () => inTitle ? openDoc(doc) : openMatch(doc,query))
+      const item = button(nameOf(latest(doc)),doc.pinned ? Pin : FileText,() =>
+        query && textOf(latest(doc)).toLowerCase().includes(query) ? openMatch(doc,query) : openDoc(doc))
+      highlighted(item.querySelector('span'),nameOf(latest(doc)),query)
       if (!inTitle) {
         const text = textOf(latest(doc)), at = text.toLowerCase().indexOf(query)
         item.classList.add('match')
-        item.append(element('small',(at>24?'…':'')+text.slice(Math.max(0,at-24),at+60)))
+        const snippet = element('small',(at>24?'…':'')+text.slice(Math.max(0,at-24),at+query.length+38))
+        highlighted(snippet,snippet.textContent,query)
+        item.append(snippet)
       }
       item.title = nameOf(latest(doc))
       if (doc===current) item.setAttribute('aria-current','page')
@@ -502,7 +555,7 @@ function pasteRounds(view,event,slice,plain) {
   const outside = dialog.open || event.target === title
   const replace = editor.isEmpty || (!outside && selection.from <= 1 && selection.to >= doc.content.size-1)
   if (!rounds && !replace && outside) return false
-  const parsed = parseRounds(schema,event.clipboardData,slice,plain,rounds,event.target.matches('.patientPaste'))
+  const parsed = parseRounds(schema,event.clipboardData,slice,plain,rounds,event.target.matches('.patientPaste'),current.layout)
   if (!parsed || (outside && !parsed.count)) return false
   const {content,count,subsectionCount,template,firstBed} = parsed
   const tr = separateUndo(view.state.tr).setMeta('patientTemplate',template)
@@ -555,7 +608,7 @@ const patients = (doc=editor.state.doc) => roomRanges(doc).sort(byRoom)
 const bedListed = (rows,bed) => rows.some(p => p.bed.toLowerCase()===bed.toLowerCase())
 function blankPatient(bed,issue) {
   const escape = text => element('span',text).innerHTML
-  return patientNote(escape(bed),escape(issue.trim()))
+  return patientNote(escape(bed),escape(issue.trim()),'',[],'','',current.layout)
 }
 function orderRooms(tr) {
   const rows = patients(tr.doc)
@@ -574,7 +627,10 @@ function jump(pos) {
     return comparing.view.nodeDOM(pos)?.scrollIntoView({block:'start'})
   }
   showRoom(pos)
+  unfoldAt(editor,pos)
   if (narrow.matches) setSidebar(false)
+  const heading = editor.state.doc.nodeAt(pos)
+  if (heading?.attrs.band) unfoldAt(editor,pos+heading.nodeSize)
   if (!preview) {
     editor.commands.setTextSelection(pos+1)
     editor.view.focus()
@@ -587,6 +643,7 @@ function excerpt({from,to}) {
 function reveal({from,to}) {
   dialog.close()
   showRoom(from)
+  unfoldAt(editor,from)
   if (narrow.matches) setSidebar(false)
   if (!preview) {
     editor.commands.setTextSelection({from,to})
@@ -748,7 +805,7 @@ function assignRoom({from,to,ref}=editor.state.selection) {
   function choose() {
     newRoom.hidden = newRoom.disabled = choice.value!=='new'
     const row = rows[choice.value]
-    const names = row ? row.sections.map(s => s.name) : [...sections,'Dispo','Review flags']
+    const names = row ? row.sections.map(s => s.name) : [...sections.filter((_,i)=>!current.layout || current.layout.includes(i)),'Dispo','Review flags']
     dest.replaceChildren(new Option('Summary','-1'))
     names.forEach((name,i) => dest.add(new Option(name,String(i))))
     if (names.length) dest.selectedIndex = 1
@@ -811,25 +868,74 @@ function assignRoom({from,to,ref}=editor.state.selection) {
   if (rows.length) choice.focus()
   else bed.focus()
 }
+// All three views share a snapshot. Positions only live as long as this editor document.
+let census
+function progress() {
+  const {doc} = editor.state, day = new Date().toDateString()
+  if (census?.doc===doc && census.day===day) return census
+  const rows = patients(), general = {issue:'General'}, groups = [general,...rows]
+  const items = openItems(), waiting = carriedSections(doc)
+  const byPos = new Map()
+  for (const room of groups) {
+    room.items = []
+    room.waiting = []
+    room.name = room===general ? 'General' : 'Bed '+room.bed+' · '+room.issue
+    byPos.set(room.pos,room)
+  }
+  for (const item of items) (rows.find(r => item.from>r.pos && item.from<r.to) || general).items.push(item)
+  for (const section of waiting) byPos.get(section.bed)?.waiting.push(section)
+  const seen = rows.filter(p=>seenToday(p.seen)).length
+  census = {doc,day,rows,groups,items,waiting,seen,byPos}
+  return census
+}
+function resumeRoom() {
+  const last = resumes.get(current.id)
+  if (!last || last.day!==new Date().toDateString()) return
+  const {rows,doc} = progress()
+  return rows.find(r=>doc.nodeAt(r.pos)===last.heading) ||
+    (latest(current).html===last.html && rows.find(r=>r.pos===last.pos && doc.nodeAt(r.pos).eq(last.heading)))
+}
+function renderSummary() {
+  const {rows,seen,items,waiting} = progress()
+  const summary = $('#summary')
+  const tasks = button(ended ? 'Review remaining work' : 'Task center',ListTodo,()=>taskCenter())
+  const meter = element('progress','')
+  meter.max = rows.length || 1
+  meter.value = seen
+  meter.ariaLabel = 'Seen today'
+  summary.replaceChildren(meter,element('span',seen+' of '+rows.length+' seen'),tasks)
+  if (ended) summary.append(element('span',items.length+' open · '+waiting.length+' to review'))
+  if (!preview && !isRounding() && resumeRoom()) summary.append(button('Resume rounding',Stethoscope,()=>startRound(resumeRoom())))
+  if (rows.length) summary.append(button('Sections',ChevronsDownUp,e=>sectionMenu(e.currentTarget)))
+}
 function updateCensus() {
   if (!rounds) return
-  const rows = patients()
+  const {rows,items,waiting} = progress()
   $('#tag').replaceChildren(icon(ClipboardList),'Patient list ('+rows.length+')',icon(ChevronDown))
-  const count = openItems().length
+  const count = items.length
   $('#openItems').hidden = !count
   $('#openItems').replaceChildren(icon(ListTodo),'Open items ('+count+')')
-  const waiting = carriedSections(editor.state.doc).length
-  $('#carried').hidden = !waiting
-  $('#carried').replaceChildren(icon(ClipboardCheck),'To review ('+waiting+')')
+  $('#carried').hidden = !waiting.length
+  $('#carried').replaceChildren(icon(ClipboardCheck),'To review ('+waiting.length+')')
   $('#round').disabled = !!preview || !rows.length
-  renderRound(rows)
+  renderRound()
   const group = $('.beds')
   if (!group) return
   group.replaceChildren()
-  for (const {pos,bed,issue} of rows) {
+  for (const {pos,bed,issue,seen,items,waiting} of rows) {
     const item = button(issue,null,() => jump(pos))
     item.prepend(element('b',bed))
     item.title = 'Bed '+bed+' · '+issue
+    if (!comparing) {
+      const status = [seenToday(seen) ? 'Seen today' : 'Unseen',items.length+' open',waiting.length+' to review'].join(' · ')
+      item.title += ' · '+status
+      const state = element('i','','bedState')
+      state.classList.toggle('seen',seenToday(seen))
+      state.classList.toggle('pending',!!(items.length || waiting.length))
+      state.ariaLabel = status
+      state.role = 'img'
+      item.append(state)
+    }
     group.append(item)
   }
   if (!preview && !comparing) group.append(button('Add patient',Plus,addPatient))
@@ -839,9 +945,9 @@ function listPatients(interactive=false) {
   const row = table.insertRow()
   row.append(element('th','Bed'),element('th','Patient / primary issue'))
   if (interactive && !preview) row.lastChild.colSpan = 2
-  const rows = patients()
+  const rows = progress().rows
   const passages = interactive ? annotations(editor.state.doc).links : []
-  rows.forEach(({bed,issue,pos,to,sections,id,seen},i) => {
+  rows.forEach(({bed,issue,pos,to,sections,id,seen,items,waiting},i) => {
     const tr = table.insertRow()
     const code = tr.insertCell()
     code.textContent = bed
@@ -855,7 +961,18 @@ function listPatients(interactive=false) {
       code.append(element('small','Repeated bed','duplicate'))
     }
     detail.append(button(issue,ChevronRight,() => jump(pos)))
-    if (seenToday(seen)) detail.append(element('small',seenLabel(seen),'seenNote'))
+    const stats = element('div','','patientStats')
+    stats.append(seenToday(seen) ? element('small',seenLabel(seen),'seenNote') : element('small','Unseen'))
+    for (const [list,label,mode] of [[items,'open','open'],[waiting,'to review','review']]) {
+      const count = button(list.length+' '+label,null,()=>taskCenter(mode,pos))
+      count.disabled = !list.length
+      count.ariaLabel = 'Bed '+bed+' · '+list.length+' '+label
+      stats.append(count)
+    }
+    detail.append(stats)
+    tr.dataset.unseen = String(!seenToday(seen))
+    tr.dataset.open = String(!!items.length)
+    tr.dataset.review = String(!!waiting.length)
     for (const range of passages.filter(l => l.ref===id)) {
       const passage = button(excerpt(range),BedDouble,() => reveal(range))
       passage.className = 'linkedPassage'
@@ -898,18 +1015,26 @@ $('#tag').onclick = () => {
   filter.placeholder = filter.ariaLabel = 'Find a room or patient'
   const empty = element('p','No matching patients')
   empty.hidden = true
+  let kind = 'all'
+  const tabs = tabRow([['all','All'],['unseen','Unseen'],['open','Open items'],['review','To review']],kind,key=>{
+    kind = key
+    filter.oninput()
+  })
   filter.oninput = () => {
     const term = filter.value.trim().toLowerCase()
     const rows = Array.from(table.rows).slice(1)
-    for (const row of rows) row.hidden = !row.dataset.search.includes(term)
+    for (const row of rows) row.hidden = !row.dataset.search.includes(term) || (kind!=='all' && row.dataset[kind]!=='true')
     empty.hidden = rows.some(row => !row.hidden)
   }
-  const items = [filter,table,empty]
+  const {rows,seen} = progress()
+  const items = [element('p',seen+' of '+rows.length+' seen today','progressLabel'),filter,tabs,table,empty]
   if (!preview) {
     items.push(pasteField(),button('Add patient',UserPlus,addPatient))
     if (table.rows.length>1) items.push(button('Update from a new list',RefreshCw,updateList))
   }
   openDialog('Patient list',...items)
+  dialog.className = 'overview'
+  filter.focus()
 }
 // Unchecked tasks, *** placeholders and review flags, in room order.
 function openItems() {
@@ -924,24 +1049,88 @@ function openItems() {
       const text = node.textContent.trim()
       const task = parent.type.name === 'taskItem' && parent.firstChild === node
       const flagged = flags && node.attrs.band !== 'flags' && !/^(?:none|n\/a|[–—-]+)\.?$/i.test(text)
-      if (text && (task || flagged || text.includes('***'))) items.push({text,from:pos+1,to:pos+1+node.content.size})
+      if (text && (task || flagged || text.includes('***'))) items.push({text,from:pos+1,to:pos+1+node.content.size,
+        task:task ? doc.resolve(pos).before() : null,flagged,placeholder:text.includes('***')})
     }
     if (visit(node,offset) !== false) node.descendants((child,pos) => visit(child,offset+1+pos))
   })
   return items
 }
-$('#openItems').onclick = () => {
-  const items = openItems(), rooms = patients(), groups = []
-  const inside = (item,p) => item.from>p.pos && item.from<p.to
-  const general = items.filter(item => !rooms.some(p => inside(item,p)))
-  for (const [name,rows] of [['General',general],...rooms.map(p =>
-    ['Bed '+p.bed+' · '+p.issue,items.filter(item => inside(item,p))])]) {
-    if (!rows.length) continue
-    const group = element('section','','openGroup')
-    group.append(element('h3',name),...rows.map(item => button(item.text,ChevronRight,() => reveal(item))))
-    groups.push(group)
+function tabRow(entries,selected,change) {
+  const tabs = element('div','','tabs')
+  for (const [key,label] of entries) {
+    const tab = button(label,null,()=>{
+      for (const child of tabs.children) child.ariaPressed = String(child===tab)
+      change(key)
+    })
+    tab.ariaPressed = String(selected===key)
+    tabs.append(tab)
   }
-  openDialog('Open items',element('small','Unchecked tasks, *** placeholders and review flags. Choose one to go to it.'),...groups)
+  return tabs
+}
+$('#openItems').onclick = () => taskCenter('open')
+$('#carried').onclick = () => taskCenter('review')
+function taskCenter(mode='all',only=null) {
+  const snapshot = progress()
+  const groups = only===null ? snapshot.groups : [snapshot.byPos.get(only)].filter(Boolean)
+  const {items,waiting} = only===null ? snapshot : groups[0] || {items:[],waiting:[]}
+  const tabs = tabRow([['all','All'],['open','Open items ('+items.length+')'],['review','To review ('+waiting.length+')']],
+    mode,key=>taskCenter(key,only))
+  const content = [tabs]
+  if (only!==null) content.push(button('Show all patients',ClipboardList,()=>taskCenter(mode)))
+  let total = 0
+  for (const room of groups) {
+    const open = mode==='review' ? [] : room.items
+    const pending = mode==='open' ? [] : room.waiting
+    if (!open.length && !pending.length) continue
+    total += open.length+pending.length
+    const group = element('section','','openGroup')
+    group.append(element('h3',room.name))
+    for (const item of open) {
+      const row = element('div','','taskLine')
+      if (item.task!==null && !preview) {
+        const box = element('input','')
+        box.type = 'checkbox'
+        box.ariaLabel = 'Complete '+item.text
+        box.onchange = () => {
+          showRoom(item.from)
+          unfoldAt(editor,item.from)
+          commitReview(editor.state.tr.setNodeAttribute(item.task,'checked',true))
+          taskCenter(mode,only)
+        }
+        row.append(box)
+      }
+      row.append(button(item.text,ChevronRight,()=>reveal(item)))
+      const labels = [item.task!==null && 'Task',item.placeholder && 'Placeholder',item.flagged && 'Review flag']
+      row.append(element('span',labels.filter(Boolean).join(' · '),'kind'))
+      group.append(row)
+    }
+    for (const s of pending) {
+      const row = element('div','','taskLine')
+      const link = button(s.name,ChevronRight,()=>jump(s.pos))
+      link.append(element('small',carriedLabel(s.node.attrs.carried)))
+      row.append(link)
+      if (!preview) row.append(button('Mark '+s.name+' reviewed',Check,()=>{
+        showRoom(s.pos)
+        markReviewed([s.pos])
+        taskCenter(mode,only)
+      },true))
+      group.append(row)
+    }
+    if (pending.length && !preview) {
+      const all = button('Mark all reviewed',Check,()=>{
+        showRoom(pending[0].pos)
+        markReviewed(pending.map(s=>s.pos))
+      })
+      all.ariaLabel = 'Mark all reviewed for '+room.name
+      all.className = 'reviewAll'
+      group.append(all)
+    }
+    content.push(group)
+  }
+  if (!total) content.push(element('p','No outstanding items in this view.'))
+  openDialog('Task center',...content)
+  dialog.className = 'overview'
 }
 function addPatient() {
   const form = element('form','')
@@ -997,13 +1186,16 @@ function showRoom(pos) {
   const room = patients().find(p => pos>=p.pos && pos<p.to)
   moveRound(room ? room.pos : null,false)
 }
-function renderRound(rows=patients()) {
+function renderRound() {
+  const {rows,doc,seen:seenCount} = progress()
+  renderSummary()
   const at = isRounding() ? activeRoom(rows) : -1, on = at>=0
   roundBar.hidden = !on
   document.body.classList.toggle('rounding',on)
   if (!on) return
   const focus = roundBar.contains(document.activeElement) && document.activeElement.dataset.action
   const room = rows[at], seen = seenToday(room.seen)
+  resumes.set(current.id,{pos:room.pos,heading:doc.nodeAt(room.pos),html:latest(current).html,day:new Date().toDateString()})
   const action = (name,symbol,click,key,iconOnly) => {
     const el = button(name,symbol,click,iconOnly)
     el.dataset.action = key
@@ -1016,22 +1208,25 @@ function renderRound(rows=patients()) {
   const name = action('Bed '+room.bed+' · '+room.issue,null,() => $('#tag').click(),'list')
   name.className = 'roundName'
   name.title = 'Open patient list'
-  name.append(element('small',(at+1)+' of '+rows.length+' · '+rows.filter(p => seenToday(p.seen)).length+' seen'))
+  name.append(element('small',(at+1)+' of '+rows.length+' · '+seenCount+' seen · '+room.items.length+' open · '+room.waiting.length+' to review'))
   const mark = action(seen ? seenLabel(room.seen) : 'Mark seen',seen ? CircleCheck : Circle,() => {
     commitReview(editor.state.tr.setNodeAttribute(room.pos,'seen',seen ? null : Date.now()))
   },'seen')
   mark.className = 'seenButton'
   mark.ariaPressed = String(seen)
   const main = element('div','','roundMain')
-  main.append(back,name,next,mark,action('End rounding',X,() => moveRound(null),'end',true))
+  const unseen = [...rows.slice(at+1),...rows.slice(0,at)].find(p=>!seenToday(p.seen))
+  const skip = action('Next unseen patient',SkipForward,()=>moveRound(unseen.pos),'unseen',true)
+  skip.disabled = !unseen
+  main.append(back,name,next,skip,mark,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),
+    action('End rounding',X,()=>{ ended=true; moveRound(null) },'end',true))
   const items = element('div','','roundItems')
-  for (const item of openItems()) {
-    if (item.from<=room.pos || item.from>=room.to) continue
+  for (const item of room.items) {
     const open = button(item.text,ListTodo,() => reveal(item))
     open.title = 'Go to open item'
     items.append(open)
   }
-  const waiting = carriedSections(editor.state.doc).filter(s => s.bed===room.pos)
+  const waiting = room.waiting
   if (waiting.length) {
     const review = button('Mark '+countOf(waiting.length,'carried section')+' reviewed',ClipboardCheck,
       () => markReviewed(waiting.map(s => s.pos)))
@@ -1042,12 +1237,13 @@ function renderRound(rows=patients()) {
   if (focus) roundBar.querySelector(`[data-action="${focus}"]`)?.focus()
 }
 $('#round').prepend(icon(Stethoscope))
-$('#round').onclick = () => {
-  if (preview) return
+$('#round').onclick = () => startRound()
+function startRound(target) {
+  if (preview || comparing) return
   toggleComments(false)
   if (!versions.hidden) closeHistory()
   const rows = patients()
-  if (rows.length) moveRound((rows.find(p => !seenToday(p.seen)) || rows[0]).pos)
+  if (rows.length) moveRound((target || rows.find(p => !seenToday(p.seen)) || rows[0]).pos)
 }
 
 // Text brought over from an earlier day, until it is edited or marked reviewed.
@@ -1058,30 +1254,6 @@ function markReviewed(positions) {
   commitReview(tr)
   notify(positions.length===1 ? 'Section marked reviewed' : positions.length+' sections marked reviewed')
 }
-$('#carried').onclick = () => {
-  const waiting = carriedSections(editor.state.doc), groups = []
-  const general = {pos:undefined}
-  for (const room of [general,...patients()]) {
-    const rows = waiting.filter(s => s.bed===room.pos)
-    if (!rows.length) continue
-    const name = room===general ? 'General' : 'Bed '+room.bed+' · '+room.issue
-    const group = element('section','','openGroup')
-    group.append(element('h3',name),...rows.map(s => {
-      const link = button(s.name,ChevronRight,() => jump(s.pos))
-      link.append(element('small',carriedLabel(s.node.attrs.carried)))
-      return link
-    }))
-    if (!preview) {
-      const all = button('Mark all reviewed',Check,() => markReviewed(rows.map(s => s.pos)))
-      all.ariaLabel = 'Mark all reviewed for '+name
-      all.className = 'reviewAll'
-      group.append(all)
-    }
-    groups.push(group)
-  }
-  openDialog('To review',element('small','Text copied from an earlier day. Editing a section clears it from this list.'),...groups)
-}
-
 // Compare the current note with an earlier version or another document.
 const parseNote = html => createNodeFromContent(html,editor.schema,{slice:false})
 const isRounds = doc => doc.rounds || latest(doc).html.includes('data-band="patient"')
@@ -1108,6 +1280,7 @@ function earlierNotes() {
 // The live note stays in the page, hidden on screen only, so printing and downloads never show marks.
 function showChanges() {
   if (comparing) return
+  $('#results').hidden = true
   const {choices,usual} = earlierNotes()
   if (!choices.length) return notify('There is no earlier note to compare with yet')
   const bar = $('#compareBar'), container = $('#compared'), scroll = $('#scroll')
@@ -1259,7 +1432,7 @@ function updateList() {
   box.onsubmit = event => {
     event.preventDefault()
     const data = {getData:type => type==='text/plain' ? paste.value : ''}
-    const parsed = parseRounds(editor.schema,data,null,true,true,true)
+    const parsed = parseRounds(editor.schema,data,null,true,true,true,current.layout)
     if (!parsed?.count) {
       hint.textContent = 'No patients found. Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
       return paste.focus()
@@ -1394,13 +1567,12 @@ function copyRich(source,html,text) {
 }
 // One compact page for handoff. Comments are never included.
 function handoffRows() {
-  const items = openItems(), waiting = carriedSections(editor.state.doc)
-  const rows = outline(editor.state.doc).map(({pos,to,bed,label,parts}) => {
+  const {byPos} = progress()
+  const rows = outline(editor.state.doc).map(({pos,bed,label,parts}) => {
     // Text before the first patient has no position of its own.
-    const mine = item => item.from>(pos ?? 0) && item.from<to
-    return {bed,label,dispo:parts.filter(p => p.band==='dispo').flatMap(p => p.lines),
-      items:items.filter(mine).map(item => item.text),
-      stale:waiting.filter(s => s.bed===pos).length}
+    const group = byPos.get(pos)
+    return {bed,label,pos,dispo:parts.filter(p => p.band==='dispo').flatMap(p => p.lines),
+      items:group.items.map(item=>item.text),stale:group.waiting.length}
   })
   const [general,...rooms] = rows
   rooms.sort(byRoom)
@@ -1443,6 +1615,12 @@ function handoffSheet() {
   actions.append(copy,button('Print',Printer,() => window.print()))
   // While this dialog is open, printing produces the sheet instead of the full notes.
   $('#printSheet').replaceChildren(sheet.cloneNode(true))
+  // Keep navigation controls out of the copied and printed sheets.
+  rooms.forEach((room,i)=>{
+    const cell = body.rows[i].cells[1]
+    cell.replaceChildren(button(room.label || 'Open note',ChevronRight,()=>jump(room.pos)))
+    if (room.stale) body.rows[i].className = 'hasReview'
+  })
   document.body.classList.add('printHandoff')
   openDialog('Handoff sheet',element('small','Dispo and open items for each patient. Check it against the notes before use.'),sheet,actions)
   dialog.className = 'wide'
@@ -1534,6 +1712,7 @@ function option(name,symbol,action) {
 }
 $('#new').onclick = e => menu(e.currentTarget,[
   option('Blank document',FilePlus2,() => newDoc('Personal')),
+  option('From template',BookOpen,()=>libraryView('writing')),
   option('New rounds',ClipboardList,() => {
     newDoc('NICU',makeDoc('NICU',roundsName(),'<p></p>',true))
     addPatient()
@@ -1543,8 +1722,8 @@ function download() {
   const copy = $('article').cloneNode(true)
   copy.querySelector('#compared').remove()
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
-  copy.querySelectorAll('#tag,#openItems,#carried,#round,.carriedBadge').forEach(el => el.remove())
-  copy.querySelectorAll('.offstage,.carriedText').forEach(el => el.classList.remove('offstage','carriedText'))
+  copy.querySelectorAll('#summary,#tag,#openItems,#carried,#round,.carriedBadge,.foldToggle').forEach(el => el.remove())
+  copy.querySelectorAll('.offstage,.carriedText,.foldedBlock').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock'))
   copy.querySelectorAll('[data-carried],[data-seen]').forEach(el => {
     el.removeAttribute('data-carried')
     el.removeAttribute('data-seen')
@@ -1569,9 +1748,11 @@ function saveFile(content,type,name) {
   setTimeout(() => URL.revokeObjectURL(a.href),1000)
 }
 async function restoreBackup(file) {
-  let added
+  let added, incoming
   try {
-    added = mergeDocs(workspace.docs,readBackup(await file.text()))
+    const backup = readBackup(await file.text())
+    added = mergeDocs(workspace.docs,backup.docs)
+    incoming = backup.library
   } catch {
     $('#backupNote').textContent = 'That file could not be read as a Folio backup. Nothing was changed.'
     return
@@ -1589,6 +1770,26 @@ async function restoreBackup(file) {
     }
     renderNav()
   }
+  if (incoming.length) {
+    try {
+      const entries = libraryEntries(), count = entries.length
+      const existing = new Set(entries.map(e=>JSON.stringify(e)))
+      for (const entry of incoming) {
+        const key = JSON.stringify(entry)
+        if (!existing.has(key)) entries.push(entry)
+        existing.add(key)
+      }
+      if (entries.length>count) {
+        writeLibrary(entries)
+        dialog.close()
+        notify('Restored '+countOf(added.length,'document')+' and '+(entries.length-count===1?'1 library entry':(entries.length-count)+' library entries'))
+        return
+      }
+    } catch {
+      $('#backupNote').textContent = 'Documents processed. Templates and snippets could not be saved. Keep your backup.'
+      return
+    }
+  }
   dialog.close()
   notify(added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')
 }
@@ -1597,7 +1798,10 @@ function downloadBackup() {
   editingSince = 0
   workspace.docs.forEach(packHistory)
   const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
-  saveFile(JSON.stringify({folio:1,docs:workspace.docs}),'application/json','Folio backup '+day+'.json')
+  let library
+  try { library = libraryEntries() } catch { /* Keep document backup available. */ }
+  saveFile(JSON.stringify({folio:1,docs:workspace.docs,library}),'application/json','Folio backup '+day+'.json')
+  if (!library) return notify('Notes downloaded. Could not read templates or snippets.')
   notify('Backup downloaded')
   store.backedUp().then(() => {
     renderBanner()
@@ -1631,7 +1835,7 @@ $('#backup').onclick = () => {
   note.id = 'backupNote'
   note.role = 'status'
   openDialog('Backup',
-    element('p','A backup file holds every document, comment and saved version, including Trash. It is not encrypted, so store it as carefully as the notes themselves.'),
+    element('p','A backup file holds every document, comment and saved version, including Trash, plus templates and snippets. It is not encrypted, so store it as carefully as the notes themselves.'),
     button('Download backup',Download,downloadBackup),
     button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy())
 }
@@ -1664,6 +1868,28 @@ $('#trash').onclick = () => {
   })
   openDialog('Trash',...items.length ? items : [element('p','Trash is empty')])
 }
+function sectionMenu(anchor) {
+  menu(anchor,[
+    option('Expand all',ChevronsUpDown,()=>foldAll(editor,false)),
+    option('Collapse all',ChevronsDownUp,()=>foldAll(editor,true)),
+  ])
+}
+$('#exports').onclick = e=>menu(e.currentTarget,exportActions())
+function exportActions() {
+  const actions = [
+    option('Print / Save as PDF',Printer,()=>window.print()),
+    option('Download HTML',Download,download),
+  ]
+  if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf),
+    option('Word, RTF, HTML or text',FileText,exportFormatted),option('Handoff sheet',ClipboardList,handoffSheet))
+  return actions
+}
+function togglePin() {
+  current.pinned = !current.pinned
+  folded.delete(current.pinned ? 'Pinned' : current.folder)
+  save()
+  renderNav()
+}
 $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
@@ -1673,11 +1899,14 @@ $('#more').onclick = e => {
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))
   if (!preview) actions.push(
+    option(current.pinned?'Unpin document':'Pin document',current.pinned?PinOff:Pin,togglePin),
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
       const name = rounds ? roundsName() : nameOf(latest(current))+' copy'
       const {tr,schema} = editor.state
       const html = rounds ? getHTMLFromFragment(carryForward(tr,latest(current).at).doc.content,schema) : editor.getHTML()
-      newDoc(current.folder,makeDoc(current.folder,name,html,rounds))
+      const copy = makeDoc(current.folder,name,html,rounds)
+      if (rounds && current.layout) copy.layout = current.layout.slice()
+      newDoc(current.folder,copy)
     }),
     option('Move to '+(current.folder==='NICU'?'Personal':'NICU'),FolderInput,() => {
       current.folder = current.folder==='NICU'?'Personal':'NICU'
@@ -1686,9 +1915,209 @@ $('#more').onclick = e => {
     }),
     option('Move to Trash',Trash2,moveToTrash),
   )
+  actions.unshift(option('Commands',Command,commandPalette))
+  if (!sidebar.offsetWidth) actions.unshift(option('Appearance',Settings2,appearance))
   menu(e.currentTarget,actions)
 }
 
+// Reusable content stays separate from document history. Clinical layouts contain section indexes only.
+const libraryKey = 'folio.library.1'
+function libraryEntries() {
+  return readLibrary(JSON.parse(localStorage.getItem(libraryKey) ?? '[]'))
+}
+function writeLibrary(entries) {
+  localStorage.setItem(libraryKey,JSON.stringify(readLibrary(entries)))
+}
+function insertSnippet(text) {
+  if (preview || comparing) return
+  dialog.close()
+  if (narrow.matches) setSidebar(false)
+  const {tr,schema} = editor.state
+  const nodes = []
+  for (const [i,line] of text.split('\n').entries()) {
+    if (i) nodes.push(schema.nodes.hardBreak.create())
+    if (line) nodes.push(schema.text(line))
+  }
+  commitReview(tr.replaceSelection(new Slice(Fragment.fromArray(nodes),0,0)).scrollIntoView())
+  editor.view.focus()
+}
+function useEntry(entry) {
+  if (entry.kind==='snippet') return insertSnippet(entry.text)
+  dialog.close()
+  if (entry.kind==='rounds') {
+    const doc = makeDoc('NICU',roundsName(),'<p></p>',true)
+    doc.layout = entry.layout
+    newDoc('NICU',doc)
+    addPatient()
+  } else {
+    const html = entry.text.split('\n').filter(t=>t.trim()).map(t=>element('h2',t.trim()).outerHTML+'<p></p>').join('')
+    newDoc('Personal',makeDoc('Personal',entry.name,html))
+  }
+}
+const libraryTypes = [['writing','Writing'],['rounds','Rounds'],['snippet','Snippets']]
+function libraryView(kind='writing',slash=false) {
+  let entries
+  try { entries=libraryEntries() } catch {
+    if (slash) insertSnippet('/')
+    return notify('Could not read the library in this browser')
+  }
+  const tabs = tabRow(libraryTypes,kind,key=>libraryView(key))
+  const list = element('div','','libraryList')
+  const searchBox = element('input','')
+  searchBox.type = 'search'
+  searchBox.placeholder = searchBox.ariaLabel = kind==='snippet'?'Find a snippet':'Find a template'
+  searchBox.oninput = ()=>{
+    list.replaceChildren()
+    const query = searchBox.value.trim().toLowerCase()
+    for (const entry of entries.filter(e=>e.kind===kind && e.name.toLowerCase().includes(query))) {
+      const row = element('div','','libraryRow')
+      const use = button(entry.name,kind==='snippet'?Plus:FilePlus2,()=>useEntry(entry))
+      use.disabled = kind==='snippet' && (!!preview || !!comparing)
+      use.append(element('small',entry.layout ? entry.layout.map(i=>sections[i]).join(', ') : entry.text))
+      row.append(use,button('Delete '+entry.name,Trash2,()=>{
+        if (!confirm('Delete this library entry? Existing notes stay unchanged.')) return
+        try {
+          const updated = libraryEntries()
+          const index = updated.findIndex(e=>JSON.stringify(e)===JSON.stringify(entry))
+          if (index>=0) updated.splice(index,1)
+          writeLibrary(updated)
+          libraryView(kind)
+        } catch { notify('Could not update the library') }
+      },true))
+      list.append(row)
+    }
+    if (!list.childElementCount) list.append(element('p',query?'No matches.':'Create a '+(kind==='snippet'?'snippet':'template')+' to reuse it here.'))
+  }
+  searchBox.onkeydown = e=>{
+    if (e.key==='Enter') { e.preventDefault(); list.querySelector('button')?.click() }
+  }
+  searchBox.oninput()
+  const add = button(kind==='snippet'?'New snippet':'New template',Plus,()=>entryForm(kind))
+  openDialog('Templates & snippets',tabs,searchBox,list,add)
+  if (slash) $('#contents').append(button('Insert /',null,()=>insertSnippet('/')))
+  searchBox.focus()
+}
+function entryForm(kind) {
+  const form = element('form','','libraryForm'), name = element('input','')
+  name.ariaLabel = name.placeholder = 'Name'
+  name.required = true
+  name.maxLength = 80
+  form.append(name)
+  const text = element('textarea','')
+  if (kind==='rounds') {
+    form.append(element('p','Choose sections for each blank patient. Summary, Dispo and Review flags are always included.'))
+    sections.forEach((label,i)=>{
+      const option = element('label',''), box = element('input','')
+      box.type = 'checkbox'
+      box.checked = current.layout ? current.layout.includes(i) : true
+      box.value = i
+      option.append(box,label)
+      form.append(option)
+    })
+  } else {
+    text.ariaLabel = text.placeholder = kind==='snippet'?'Snippet text':'Section headings, one per line'
+    text.maxLength = 8000
+    text.rows = 6
+    text.required = true
+    form.append(element('p',text.placeholder),text)
+  }
+  const error = element('p','')
+  error.role = 'alert'
+  form.append(element('small','Use de-identified information only. Included in backups.'),error,
+    element('button',kind==='snippet'?'Save snippet':'Save template','primary'))
+  form.onsubmit = e=>{
+    e.preventDefault()
+    const entry = {kind,name:name.value.trim()}
+    if (!entry.name) return name.focus()
+    if (kind==='rounds') {
+      entry.layout = Array.from(form.querySelectorAll(':checked'),b=>Number(b.value))
+      if (!entry.layout.length) { error.textContent = 'Select a section.'; return }
+    } else {
+      if (!text.value.trim()) return text.focus()
+      entry.text = text.value
+    }
+    try {
+      const entries = libraryEntries()
+      if (entries.some(e=>e.kind===kind && e.name.toLowerCase()===entry.name.toLowerCase())) {
+        error.textContent = 'Choose a different name.'
+        return
+      }
+      writeLibrary([...entries,entry])
+      libraryView(kind)
+    } catch { error.textContent = 'Could not save in this browser. Check available storage.' }
+  }
+  openDialog(kind==='snippet'?'New snippet':'New template',form)
+  name.focus()
+}
+$('#library').onclick = ()=>libraryView(rounds?'rounds':'writing')
+function commandPalette() {
+  const input = element('input',''), list = element('div','','commands')
+  input.type = 'search'
+  input.placeholder = input.ariaLabel = 'Find a command or patient'
+  const actions = [
+    ['Appearance',appearance],['Focus mode',()=>$('#focusMode').click()],
+    ['Search documents',()=>{ setSidebar(true); search.select() }],
+    ['Templates & snippets',()=>libraryView()],['History',()=>$('#history').click()],
+    ['Export',()=>$('#exports').click()],['Download HTML',download],['Print / Save as PDF',()=>window.print()],
+  ]
+  if (!preview && !comparing) actions.push(['Snippets',()=>libraryView('snippet')],
+    [current.pinned?'Unpin document':'Pin document',togglePin],['Save version',checkpoint])
+  if (rounds && !comparing) {
+    actions.push(['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
+      ['Expand all',()=>foldAll(editor,false)],['Collapse all',()=>foldAll(editor,true)],
+      ['Handoff sheet',handoffSheet],['Condensed PDF',condensedPdf],['Export formatted text',exportFormatted])
+    if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',addPatient])
+    for (const room of progress().rows) actions.push([room.name,()=>jump(room.pos)])
+  }
+  input.oninput = ()=>{
+    list.replaceChildren()
+    for (const [label,run] of actions.filter(([label])=>label.toLowerCase().includes(input.value.trim().toLowerCase()))) {
+      list.append(button(label,ArrowRight,()=>{ dialog.close(); run() }))
+    }
+    if (!list.childElementCount) list.append(element('p','No matches.'))
+  }
+  input.onkeydown = e=>{
+    if (e.key==='Enter') { e.preventDefault(); list.querySelector('button')?.click() }
+    if (e.key==='ArrowDown') { e.preventDefault(); list.querySelector('button')?.focus() }
+  }
+  input.oninput()
+  openDialog('Commands',input,list)
+  input.focus()
+}
+const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+function preference(key,fallback) {
+  try { return localStorage.getItem('folio.'+key) || fallback } catch { return fallback }
+}
+let theme = preference('theme','system'), density = preference('density','comfortable')
+function applyAppearance() {
+  document.documentElement.classList.toggle('dark',theme==='dark' || (theme==='system' && systemTheme.matches))
+  document.body.classList.toggle('compact',density==='compact')
+  resizeTitle()
+}
+systemTheme.onchange = applyAppearance
+applyAppearance()
+function appearance() {
+  function choose(key,value) {
+    if (key==='theme') theme=value
+    else density=value
+    applyAppearance()
+    try { localStorage.setItem('folio.'+key,value) } catch { notify('Appearance changed for this session only') }
+  }
+  openDialog('Appearance',element('h3','Color theme'),
+    tabRow([['system','System'],['light','Light'],['dark','Dark']],theme,v=>choose('theme',v)),
+    element('h3','Page density'),tabRow([['comfortable','Comfortable'],['compact','Compact']],density,v=>choose('density',v)))
+}
+$('#appearance').onclick = appearance
+$('#focusMode').onclick = () => {
+  const on = document.body.classList.toggle('focused')
+  $('#focusMode').ariaPressed = String(on)
+  if (on) {
+    toggleComments(false)
+    if (!versions.hidden && !preview) closeHistory()
+    if (narrow.matches) setSidebar(false)
+  }
+  resizeTitle()
+}
 const commands = []
 const run = (command,...args) => editor.chain().focus()[command](...args).run()
 function tool(label,symbol,action,mark) {
@@ -1698,8 +2127,8 @@ function tool(label,symbol,action,mark) {
   return control
 }
 function divider() { tools.append(element('i','')) }
-function formatMenu() {
-  menu(format,[
+function formatMenu(anchor=format) {
+  menu(anchor,[
     option('Paragraph',Pilcrow,() => run('setParagraph')),
     option('Heading 2',Heading2,() => run('setHeading',{level:2})),
     option('Heading 3',Heading3,() => run('setHeading',{level:3})),
@@ -1709,14 +2138,14 @@ function formatMenu() {
 const undo = tool('Undo',Undo2,() => run('undo'))
 const redo = tool('Redo',Redo2,() => run('redo'))
 divider()
-const format = tool('Text style',null,formatMenu)
+const format = tool('Text style',null,()=>formatMenu())
 format.append(element('span','Paragraph'),icon(ChevronDown))
 format.className = 'format'
 divider()
 tool('Bold',Bold,() => run('toggleBold'),'bold')
 tool('Italic',Italic,() => run('toggleItalic'),'italic')
 tool('Underline',Underline,() => run('toggleUnderline'),'underline')
-tool('Strikethrough',Strikethrough,() => run('toggleStrike'),'strike')
+
 divider()
 const ink = ['#202823','#595959','#c00000','#b04d00','#936500','#375623','#126452','#245abb','#1f3864','#7030a0','#ad2672','#ffffff']
 const tints = ['#d9dee2','#efefef','#ffc7c7','#ffdfbc','#fff099','#dbefad','#b6f1d8','#c4e4ff','#cbd4fc','#e6cdff','#ffd2ed','#ffffff']
@@ -1760,18 +2189,33 @@ divider()
 tool('Bulleted list',List,() => run('toggleBulletList'),'bulletList')
 tool('Numbered list',ListOrdered,() => run('toggleOrderedList'),'orderedList')
 tool('Checklist',ListChecks,() => run('toggleTaskList'),'taskList')
-tool('Table',Table2,e => {
+function tableOptions(anchor) {
   if (!editor.isActive('table')) return run('insertTable',{rows:3,cols:3,withHeaderRow:true})
-  menu(e.currentTarget,[
+  menu(anchor,[
     option('Add row below',Rows2,() => run('addRowAfter')),
     option('Add column right',Columns2,() => run('addColumnAfter')),
     option('Delete row',Trash2,() => run('deleteRow')),
     option('Delete column',Trash2,() => run('deleteColumn')),
     option('Delete table',Trash2,() => run('deleteTable')),
   ])
-},'table')
+}
+tool('More formatting',Ellipsis,e=>{
+  const anchor = e.currentTarget
+  const extra = [...tools.querySelectorAll('.secondary')].filter(el=>!el.offsetWidth).map(el=>
+    option(el.ariaLabel,null,()=>{
+      if (el===format) return formatMenu(anchor)
+      if (el===color || el.ariaLabel==='Highlight') return palette(anchor,el!==color)
+      el.click()
+    }))
+  menu(anchor,[...extra,option('Strikethrough',Strikethrough,()=>run('toggleStrike')),
+    option('Table',Table2,()=>tableOptions(anchor)),option('Snippets',BookOpen,()=>libraryView('snippet')),
+    option('Commands',Command,commandPalette)])
+})
 divider()
 tool('Clear formatting',RemoveFormatting,() => run('unsetAllMarks'))
+for (const el of tools.querySelectorAll('button')) {
+  if (!['Undo','Redo','Bold','Italic','Checklist','Add comment','More formatting'].includes(el.ariaLabel)) el.classList.add('secondary')
+}
 function refreshTools(ed) {
   for (const control of [annotate,assign]) control.classList.toggle('ready',!ed.state.selection.empty)
   for (const [el,mark] of commands) el.setAttribute('aria-pressed',ed.isActive(mark))
@@ -1787,7 +2231,10 @@ for (const el of [tools,popup]) el.onmousedown = event => {
 document.addEventListener('keydown',event => {
   if (dialog.open) return
   if (event.key==='Escape' && !popup.matches(':popover-open')) {
-    if (comparing) leaveComparison()
+    if (document.body.classList.contains('focused')) $('#focusMode').click()
+    else if (narrow.matches && document.body.classList.contains('with-sidebar')) setSidebar(false)
+    else if (!$('#results').hidden) $('#results').hidden=true
+    else if (comparing) leaveComparison()
     else if (!versions.hidden) closeHistory()
     else if (!comments.hidden) toggleComments(false)
     else if (narrow.matches) setSidebar(false)
@@ -1798,6 +2245,7 @@ document.addEventListener('keydown',event => {
     return commentForm()
   }
   switch (event.key.toLowerCase()) {
+    case 'p': if (event.shiftKey) { event.preventDefault(); commandPalette() } break
     case 's': event.preventDefault(); checkpoint(); break
     case 'k': event.preventDefault(); setSidebar(true); search.select(); break
   }
@@ -1869,6 +2317,10 @@ setupTimeHints($('#editor'))
 
 const covered = [sidebar,...$('main').children].filter(el => el !== $('#banner'))
 setSidebar(!narrow.matches)
+// Refresh daily seen counts even when the same tab stays open overnight.
+setInterval(()=>{
+  if (rounds && census && census.day!==new Date().toDateString() && !dialog.open) updateCensus()
+},60000)
 async function start() {
   covered.forEach(el => el.inert = true)
   let loaded

@@ -1,3 +1,4 @@
+import { sections } from './samples.js'
 // Versions mostly repeat each other. Older ones are kept as lists of indexes into
 // doc.pool, a set of unique HTML blocks. The current version always keeps its full HTML.
 const blockStart = /(?=<(?:h[1-3]|p|ul|ol|table|blockquote|pre)[ >])/
@@ -26,7 +27,21 @@ const isTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15
 export function readBackup(text) {
   const data = JSON.parse(text)
   check(data?.folio === 1 && Array.isArray(data.docs))
-  return data.docs.map(readDoc)
+  return {docs:data.docs.map(readDoc),library:readLibrary(data.library)}
+}
+function readLayout(layout) {
+  check(Array.isArray(layout) && layout.length && layout.every(i=>Number.isInteger(i) && i>=0 && i<sections.length))
+  return [...new Set(layout)]
+}
+export function readLibrary(entries=[]) {
+  check(Array.isArray(entries))
+  return entries.map(entry=>{
+    check(entry && isText(entry.name) && entry.name.trim() && entry.name.length<=80)
+    const {name,kind} = entry
+    if (kind==='rounds') return {name,kind,layout:readLayout(entry.layout)}
+    check(['writing','snippet'].includes(kind) && isText(entry.text) && entry.text.trim() && entry.text.length<=8000)
+    return {name,kind,text:entry.text}
+  })
 }
 export function readDoc(doc) {
   check(doc && isText(doc.id) && isTime(doc.created) && Array.isArray(doc.versions) && doc.versions.length)
@@ -46,6 +61,8 @@ export function readDoc(doc) {
   })
   const copy = {id:doc.id,folder:doc.folder==='NICU'?'NICU':'Personal',created:doc.created,
     rounds:!!doc.rounds,versions,pool,roomsScanned:!!doc.roomsScanned,trashed:!!doc.trashed}
+  if (doc.pinned===true) copy.pinned = true
+  if (doc.layout!==undefined) copy.layout = readLayout(doc.layout)
   const style = doc.timed
   if (style && isTime(style.since) && /^#[0-9a-f]{6}$/i.test(style.color)) {
     copy.timed = {since:style.since,color:style.color,bold:!!style.bold,italic:!!style.italic}

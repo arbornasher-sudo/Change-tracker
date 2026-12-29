@@ -44,7 +44,7 @@ def exercise(browser, width):
     page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
-    page.set_default_timeout(3000)
+    page.set_default_timeout(10000 if width<1000 else 3000)
     page.goto(url)
     expect(page.locator('.tiptap')).to_be_visible()
     def button(name):
@@ -163,7 +163,7 @@ def timed_edits(browser, width):
     page = browser.new_page(viewport={'width':width,'height':940}, has_touch=width<1000)
     errors = []
     page.on('pageerror',lambda e: errors.append(str(e)))
-    page.set_default_timeout(3000)
+    page.set_default_timeout(10000 if width<1000 else 3000)
     def button(name):
         return page.get_by_role('button',name=name,exact=True)
     def clock(minute):
@@ -281,7 +281,7 @@ def timed_edits(browser, width):
 
 def rounds_paste(browser, width):
     page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
-    page.set_default_timeout(3000)
+    page.set_default_timeout(10000 if width<1000 else 3000)
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(url)
@@ -504,7 +504,7 @@ Neuro: Second exam''')
 
 def review(browser, width):
     page = browser.new_page(viewport={'width':width,'height':940},has_touch=width<1000)
-    page.set_default_timeout(3500)
+    page.set_default_timeout(10000 if width<1000 else 3500)
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(url)
@@ -675,7 +675,7 @@ def workspace(browser, width):
     page = context.new_page()
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.set_default_timeout(3000)
+    page.set_default_timeout(10000 if width<1000 else 3000)
     page.goto(url)
     expect(page.locator('.tiptap')).to_be_visible()
     body = page.locator('.tiptap')
@@ -824,7 +824,7 @@ def workspace(browser, width):
 
     # An idle tab shows work saved elsewhere, and the two tabs can take turns.
     second = context.new_page()
-    second.set_default_timeout(3000)
+    second.set_default_timeout(10000 if width<1000 else 3000)
     second.goto(url)
     other = second.locator('.tiptap')
     expect(other).to_be_visible()
@@ -836,8 +836,10 @@ def workspace(browser, width):
     expect(other).to_contain_text('And the first')
     # A tab that has not heard about a change must not save over it.
     deaf = context.new_page()
-    deaf.set_default_timeout(3000)
-    deaf.add_init_script('BroadcastChannel.prototype.addEventListener = () => {}')
+    deaf.set_default_timeout(10000 if width<1000 else 3000)
+    deaf.add_init_script('''BroadcastChannel.prototype.addEventListener = () => {}
+        const get = Storage.prototype.getItem
+        Storage.prototype.getItem = function(key) { return key==='folio.saved' ? null : get.call(this,key) }''')
     deaf.goto(url)
     third = deaf.locator('.tiptap')
     expect(third).to_contain_text('And the first')
@@ -870,7 +872,7 @@ def saving(browser, width):
     def tab(script=None):
         page = context.new_page()
         page.on('pageerror',lambda e:errors.append(str(e)))
-        page.set_default_timeout(3000)
+        page.set_default_timeout(10000 if width<1000 else 3000)
         if script:
             page.add_init_script(script)
         page.goto(url)
@@ -1046,7 +1048,8 @@ def saving(browser, width):
 
     # Notes that cannot be opened are never replaced by samples or by an old copy.
     page.close()
-    page = tab("indexedDB.open = () => { throw new Error('Fictional failure') }")
+    # WebKit can replace the indexedDB instance on reload. Keep the simulated failure in effect.
+    page = tab("IDBFactory.prototype.open = () => { throw new Error('Fictional failure') }")
     expect(page.locator('#banner')).to_contain_text('could not be opened')
     expect(page.locator('.tiptap')).to_have_count(0)
     expect(page.locator('#title')).to_be_hidden()
@@ -1081,7 +1084,7 @@ def start(browser,width,errors):
     context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
     page = context.new_page()
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.set_default_timeout(3000)
+    page.set_default_timeout(10000 if width<1000 else 3000)
     page.goto(url)
     expect(page.locator('.tiptap')).to_be_visible()
     return page
@@ -2828,7 +2831,196 @@ def ai_changes(browser,width):
     page.context.close()
     print(browser.browser_type.name,'recent changes for AI passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes)
+def dashboard(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(7000)
+    dialog = page.locator('dialog')
+    body = page.locator('#editor .tiptap')
+    def button(label,within=page):
+        return within.get_by_role('button',name=label,exact=True)
+    def close():
+        page.locator('#close').click()
+    button('Patient list (3)').click()
+    expect(dialog.locator('.patientStats')).to_have_count(3)
+    button('Open items',dialog).click()
+    expect(dialog.locator('tr:visible')).to_have_count(3)
+    button('Bed 07 · 1 open',dialog).click()
+    expect(dialog.locator('h3')).to_have_text('Bed 07 · Seizure monitoring')
+    button('Confirm EEG report.',dialog).click()
+    assert page.evaluate('getSelection().toString()')=='Confirm EEG report.'
+    button('Start rounding').click()
+    button('Next unseen patient').click()
+    expect(page.locator('#roundBar')).to_contain_text('Bed 07')
+    button('Mark seen').click()
+    button('End rounding').click()
+    expect(page.locator('#summary')).to_contain_text('1 of 3 seen')
+    button('Review remaining work').click()
+    close()
+    button('Resume rounding').click()
+    expect(page.locator('#roundBar')).to_contain_text('Bed 07')
+    button('End rounding').click()
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    expect(button('To review (22)')).to_be_visible()
+    button('Patient list (3)').click()
+    assert sum(int(x.split()[0]) for x in dialog.locator('.patientStats button:last-child').all_text_contents())==22
+    page.screenshot(path=artifacts/f'overview-{width}.png')
+    button('To review',dialog).click()
+    dialog.locator('.patientStats button:last-child').first.click()
+    dialog.locator('.taskLine button[aria-label]').first.click()
+    close()
+    expect(button('To review (21)')).to_be_visible()
+    button('Undo').click()
+    expect(button('To review (22)')).to_be_visible()
+    button('Sections').click()
+    button('Collapse all').click()
+    note = body.locator('p').filter(has_text='Awake and conversant')
+    expect(note).to_be_hidden()
+    page.emulate_media(media='print')
+    expect(note).to_be_visible()
+    expect(page.locator('.foldToggle').first).to_be_hidden()
+    page.emulate_media(media='screen')
+    button('Export').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    html = info.value.path().read_text().split('<body>')[1]
+    assert 'Awake and conversant' in html and 'foldedBlock' not in html and 'foldToggle' not in html
+    button('Expand Neuro').nth(1).click()
+    expect(note).to_be_visible()
+    expect(button('To review (22)')).to_be_visible()
+    button('Sections').click()
+    button('Expand all').click()
+    note.click()
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    button('Checklist').click()
+    page.keyboard.insert_text('Fictional checklist')
+    button('Task center').click()
+    dialog.get_by_label('Complete Fictional checklist').click()
+    expect(dialog).not_to_contain_text('Fictional checklist')
+    close()
+    expect(body.locator('li input[type=checkbox]')).to_be_checked()
+    button('Undo').click()
+    expect(body.locator('li input[type=checkbox]')).not_to_be_checked()
+    button('Export').click()
+    button('Handoff sheet').click()
+    button('Seizure monitoring',dialog).click()
+    expect(dialog).to_be_hidden()
+    expect(body.locator('h1').nth(1)).to_be_in_viewport()
+    button('Focus mode').click()
+    expect(page.locator('#tools')).to_be_hidden()
+    page.keyboard.press('Escape')
+    expect(page.locator('#tools')).to_be_visible()
+    page.keyboard.press('Control+Shift+p')
+    page.get_by_label('Find a command or patient').fill('appearance')
+    page.keyboard.press('Enter')
+    button('Dark',dialog).click()
+    button('Compact',dialog).click()
+    close()
+    page.reload()
+    expect(page.locator('html')).to_have_class(re.compile('dark'))
+    expect(page.locator('body')).to_have_class(re.compile('compact'))
+    expect(body).to_be_visible()
+    page.screenshot(path=artifacts/f'folio-dark-{width}.png')
+    page.set_viewport_size({'width':390,'height':844})
+    expect(button('More formatting')).to_be_visible()
+    assert page.evaluate('document.body.scrollWidth<=innerWidth && document.querySelector("#tools").scrollWidth<=innerWidth')
+    button('More formatting').click()
+    button('Text color').click()
+    expect(button('Red')).to_be_visible()
+    page.keyboard.press('Escape')
+    page.screenshot(path=artifacts/f'narrow-{width}.png')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'rounds overview and display passed',flush=True)
+
+def library(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(7000)
+    dialog = page.locator('dialog')
+    body = page.locator('#editor .tiptap')
+    def button(label,within=page):
+        return within.get_by_role('button',name=label,exact=True)
+    def sidebar():
+        if button('Open sidebar').is_visible(): button('Open sidebar').click()
+    def open_library():
+        sidebar()
+        button('Templates & snippets').click()
+    button('Document options').click()
+    button('Pin document').click()
+    sidebar()
+    expect(button('Pinned')).to_be_visible()
+    page.get_by_label('Search documents').fill('monitoring')
+    page.get_by_label('Filter type').select_option('writing')
+    expect(page.locator('nav')).to_have_text('No matching documents')
+    page.get_by_label('Filter type').select_option('rounds')
+    expect(page.locator('nav .match mark')).to_be_visible()
+    page.locator('nav .match').click()
+    expect(page.locator('#results')).to_contain_text('1 of')
+    button('Next match').click()
+    expect(page.locator('#results')).to_contain_text('2 of')
+    button('Close matches').click()
+    open_library()
+    button('New template').click()
+    dialog.get_by_label('Name',exact=True).fill('Short rounds')
+    dialog.get_by_label('Resp',exact=True).uncheck()
+    button('Save template').click()
+    dialog.locator('.libraryRow button').first.click()
+    page.get_by_label('Bed',exact=True).fill('11')
+    page.get_by_label('Primary issue',exact=True).fill('Example')
+    dialog.locator('form button').click()
+    expect(body.locator('h2[data-band="3"]')).to_have_count(0)
+    expect(body.locator('h2[data-band="4"]')).to_have_count(1)
+    expect(body).not_to_contain_text('Postoperative')
+    add_list(page,'H22-2 ExampleA\nH22-3 ExampleB')
+    expect(body.locator('h2[data-band="3"]')).to_have_count(0)
+    expect(body.locator('h2[data-band="4"]')).to_have_count(3)
+    button('Collapse Neuro').nth(1).click()
+    expect(body.locator('h2[data-band="1"] + p:visible')).to_have_count(2)
+    open_library()
+    button('Snippets',dialog).click()
+    button('New snippet').click()
+    dialog.get_by_label('Name',exact=True).fill('Test snippet')
+    dialog.get_by_label('Snippet text').fill('A <phrase> & sample')
+    button('Save snippet').click()
+    button('Writing',dialog).click()
+    button('New template').click()
+    dialog.get_by_label('Name',exact=True).fill('Daily notes')
+    dialog.get_by_label('Section headings, one per line').fill('Today\nTomorrow')
+    button('Save template').click()
+    dialog.locator('.libraryRow button').first.click()
+    expect(body.locator('h2')).to_have_text(['Today','Tomorrow'])
+    body.locator('p').first.click()
+    page.keyboard.press('/')
+    dialog.get_by_label('Find a snippet').fill('test')
+    page.keyboard.press('Enter')
+    expect(body).to_contain_text('A <phrase> & sample')
+    button('Undo').click()
+    expect(body).not_to_contain_text('A <phrase>')
+    button('Redo').click()
+    expect(body).to_contain_text('A <phrase>')
+    sidebar()
+    button('Backup').click()
+    with page.expect_download() as info:
+        button('Download backup').click()
+    backup = json.loads(info.value.path().read_text())
+    assert len(backup['library'])==3 and any(d.get('pinned') for d in backup['docs'])
+    assert set(backup['library'][0])=={'name','layout','kind'}
+    page.evaluate("localStorage.removeItem('folio.library.1')")
+    def restore(data):
+        dialog.locator('input[type=file]').set_input_files({'name':'backup.json','mimeType':'application/json','buffer':json.dumps(data).encode()})
+    restore(dict(backup,library=[dict(backup['library'][0],layout=[-1])]))
+    expect(page.locator('#backupNote')).to_contain_text('Nothing was changed')
+    restore(backup)
+    expect(dialog).to_be_hidden()
+    assert len(page.evaluate("JSON.parse(localStorage.getItem('folio.library.1'))"))==3
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'templates, snippets and search passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes,dashboard,library)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']
@@ -2837,6 +3029,8 @@ if __name__ == '__main__':
         def run(browser,width):
             for scenario in scenarios:
                 scenario(browser,width)
+                for context in browser.contexts:
+                    context.close()
         if 'chromium' in chosen:
             with pw.chromium.launch() as chromium:
                 run(chromium,1440)

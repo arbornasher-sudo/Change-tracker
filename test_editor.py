@@ -2707,7 +2707,7 @@ def ai_changes(browser,width):
 
     # An old value is marked as removed text, an invented one as new, and repeating a value in Interval history is fine.
     good = {'ONE-LINER':'62F SAH.','INTERVAL HISTORY':'Extubated to 2 L NC. EVD 10 -> 15. Na 128 -> 134. CTA done. ICP 22.','NEURO':'# SAH\n- EVD open at 15\n[x] CTA head',
-        'RESP':'2 L NC.','RENAL/GU':'Na 134.','DISPO':'Neuro ICU'}
+        'RESP':'2 L NC.','RENAL/GU':'Na 134.','L/D/A':'EVD.','DISPO':'Neuro ICU'}
     send(good)
     request = sent[-1]
     assert request['messages']==[{'role':'user','content':shown}],request['messages']
@@ -2721,13 +2721,14 @@ def ai_changes(browser,width):
     expect(cards.locator('.aiCheck')).to_contain_text('Only in removed text: 10 and 128. Check that this reads as past, not current.')
     expect(cards.locator('.aiCheck')).to_contain_text('Wording and missed events are not checked.')
     expect(cards.locator('.aiSource')).to_contain_text('removed: Na 128.')
-    expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','Dispo'])
+    expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','L/D/A','Dispo'])
     page.screenshot(path=artifacts / f'folio-ai-changes-review-{width}.png')
     page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.copied = {}
         DataTransfer.prototype.setData = function(type,value) { window.copied[type] = value; return set.call(this,type,value) } }""")
     button('Copy',cards).click()
     copied = page.evaluate('window.copied')
-    for bold in ['<b>INTERVAL HISTORY</b>: Extubated','<b><u>NEURO</u></b>','<b># SAH</b>','<b><u>RESP</u></b>: 2 L','<b>Dispo</b>: Neuro ICU']:
+    for bold in ['<b><u>INTERVAL HISTORY</u></b>: Extubated','<b><u>NEURO</u></b>','<b># SAH</b>','<b><u>RESP</u></b>: 2 L',
+            '<b><u>L/D/A</u></b>: EVD','<b><u>Dispo</u></b>: Neuro ICU']:
         assert bold in copied['text/html'],(bold,copied['text/html'])
     assert copied['text/plain']==cards.locator('.aiResult').inner_text() and 'removed' not in copied['text/plain'],copied['text/plain']
     # More copies in Interval history do not hide one lost from another section.

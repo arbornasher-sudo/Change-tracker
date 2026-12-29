@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 from xml.etree import ElementTree
 from zipfile import ZipFile
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import Error, sync_playwright, expect
 
 url = Path(__file__).resolve().with_name('index.html').as_uri()
 artifacts = Path(mkdtemp(prefix='folio-tests-'))
@@ -2290,7 +2290,312 @@ def formatted(browser,width):
     page.context.close()
     print(browser.browser_type.name,'formatted passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted)
+def condense_ai(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    dialog, body = page.locator('dialog'), page.locator('.tiptap')
+    cards, patients = dialog.locator('.aiCard'), dialog.locator('.condensedSettings summary')
+    sent, replies, held = [], [], []
+    cors = {'access-control-allow-origin':'*'}
+    def answer(route):
+        """Replies come from the list in order. A real service is never contacted."""
+        request = route.request
+        sent.append({'url':request.url,'headers':request.headers,'text':request.post_data,'body':request.post_data_json})
+        reply = replies.pop(0)
+        if callable(reply):
+            # Two notes go out together, so the reply depends on which one this is.
+            reply = reply(request.post_data)
+        if reply=='never':
+            held.append(route)
+            return
+        if reply=='offline':
+            return route.abort()
+        status,data = reply if isinstance(reply,tuple) else (200,reply)
+        route.fulfill(status=status,headers=cors,json=data)
+    page.context.route(re.compile('^https?:'),answer)
+    def note(sections,flags=()):
+        return json.dumps({'sections':[{'name':name,'text':text} for name,text in sections.items()],'flags':list(flags)})
+    def claude(sections,flags=(),stop='end_turn'):
+        return {'type':'message','stop_reason':stop,'content':[{'type':'thinking','thinking':''},{'type':'text','text':note(sections,flags)}]}
+    def openai(sections,flags=()):
+        return {'status':'completed','output':[{'type':'reasoning','summary':[]},
+            {'type':'message','content':[{'type':'output_text','text':note(sections,flags)}]}]}
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def patient(bed,name,text,extra=''):
+        return f'<h1 data-band="patient"{extra}>Bed {bed} <strong>{name}</strong></h1>{text}'
+    def load(*notes):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':'Test list','at':1,'html':''.join(notes)}]}]}))
+    def open_form():
+        button('Document options').click()
+        button('Condense with AI').click()
+    def send(*answers,label='Send to Claude'):
+        replies.extend(answers)
+        button(label,dialog).click()
+        expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    def marked(kind,on=cards):
+        return on.locator(f'mark.{kind}').all_inner_texts()
+
+    first = patient('04','Hiddenname',
+        '<p>62F with HTN, SAH on 12/1. <s>Heparin 5000 units BID.</s></p>'
+        '<h2 data-band="1" data-carried="1000">Neuro</h2><p>Nimodipine 60 mg every 4 hours. SBP goal &lt;160.</p>'
+        '<p>Ask <span data-comment="c1" data-message="Private remark" data-created="2026-01-01T00:00:00Z" data-resolved="false">about the scan</span> '
+        '<span data-room-link="p7">with neighbor</span>. RASS -2, SpO2 98%.</p><ul><li><p>EEG ***</p></li></ul>'
+        '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Call family</p></li></ul>'
+        '<h2 data-band="3">Resp: PEEP 5</h2><p>FiO2 40%. Rate 5.</p><h2 data-band="5">GI</h2><p>Tube feeds 45 mL/hr.</p>'
+        '<h2 data-band="6">Endo</h2><p></p><p data-band="dispo"><strong>DISPO</strong> &nbsp; Neuro ICU</p>',' data-patient-id="p4"')
+    second = patient('04','Secondname','<p>Day 2 after surgery. Potassium 4.1.</p>',' data-patient-id="p7"')
+    good = {'ONE-LINER':'62F HTN, SAH 12/1.','NEURO':'# SAH\n- Nimodipine 60 mg q4h\n- SBP <160\n- RASS -2, SpO2 98%\n- EEG ***\n- Scan q w neighbor\n[ ] Call family',
+        'RESP':'PEEP 5, FiO2 40%, rate 5.','GI':'TF 45 mL/hr.','DISPO':'Neuro ICU'}
+
+    # Opening the form sends nothing. The text on screen is the text that is sent.
+    load(first,second)
+    before = body.inner_html()
+    open_form()
+    expect(patients).to_have_text('Patients: 1 of 2')
+    preview = dialog.locator('.aiOutgoing')
+    shown = preview.inner_text()
+    for words in ['Nimodipine 60 mg every 4 hours','~~Heparin 5000 units BID.~~','PEEP 5','[ ] Call family','[NEURO]','[DISPO]\nNeuro ICU']:
+        assert words in shown,(words,shown)
+    for private in ['Hiddenname','Secondname','Private remark','Bed 0','Potassium','2026-01-01','[ENDO]']:
+        assert private not in shown,private
+    expect(dialog).to_contain_text('api.anthropic.com')
+    button('Send to Claude',dialog).click()
+    expect(dialog.get_by_role('alert')).to_have_text('Enter your Claude API key.')
+    assert not sent
+    page.screenshot(path=artifacts / f'folio-ai-form-{width}.png')
+    dialog.get_by_label('Claude API key').fill('sk-fictional-key')
+    send(claude(good,['Check the EEG date.']))
+    request = sent[-1]
+    assert len(sent)==1 and request['url']=='https://api.anthropic.com/v1/messages'
+    assert request['headers']['x-api-key']=='sk-fictional-key' and request['headers']['anthropic-dangerous-direct-browser-access']=='true'
+    assert request['body']['model']=='claude-opus-5-6' and request['body']['messages']==[{'role':'user','content':shown}],request['body']['messages']
+    for private in ['Hiddenname','Secondname','Private remark','Potassium','Test list','sk-fictional-key']:
+        assert private not in request['text'],private
+
+    # Nothing is flagged when every value is there. The struck-out dose is listed for review.
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text('Check the EEG date.')
+    assert marked('gone')==['5000 units'],marked('gone')
+    assert marked('added')==[],marked('added')
+    expect(cards.locator('.aiCheck')).to_contain_text('5000 units')
+    expect(cards).to_contain_text('Replacing removes the comments and room links in this note')
+    page.screenshot(path=artifacts / f'folio-ai-review-{width}.png')
+    page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.copied = {}
+        DataTransfer.prototype.setData = function(type,value) { window.copied[type] = value; return set.call(this,type,value) } }""")
+    button('Copy',cards).click()
+    expect(button('Copied',cards)).to_be_visible()
+    copied = page.evaluate('window.copied')
+    assert copied['text/plain'].startswith('62F HTN, SAH 12/1.\n\nNEURO\n# SAH\n- Nimodipine 60 mg q4h\n'),copied['text/plain']
+    assert '\n\nRESP: PEEP 5, FiO2 40%, rate 5.\nGI: TF 45 mL/hr.\n' in copied['text/plain'] and copied['text/plain'].endswith('\nDispo: Neuro ICU'),copied['text/plain']
+    assert '<mark' not in copied['text/html'] and '<b><u>RESP</u></b>' in copied['text/html'],copied['text/html']
+    assert body.inner_html().replace(' style=""','')==before
+
+    # Replace one of two notes with the same bed. Headings and carried status stay.
+    button('Replace note',cards).click()
+    expect(button('Replaced',cards)).to_be_disabled()
+    button('Close',dialog).click()
+    expect(body.locator('h1')).to_have_text(['Bed 04 Hiddenname','Bed 04 Secondname'])
+    expect(body.locator('h1').first).to_have_attribute('data-patient-id','p4')
+    expect(body.locator('h2')).to_have_text([re.compile('^Neuro'),'Resp','GI','Endo'])
+    expect(body.locator('h2').first).to_have_attribute('data-carried','1000')
+    expect(body.locator('ul:not([data-type]) li')).to_have_text(['Nimodipine 60 mg q4h','SBP <160','RASS -2, SpO2 98%','EEG ***','Scan q w neighbor'])
+    expect(body.locator('ul[data-type=taskList] li p')).to_have_text('Call family')
+    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Neuro ICU')
+    # Headings that did not change are not marked as added now.
+    expect(body.locator('h2 time')).to_have_text(['Resp'])
+    expect(body).to_contain_text('Day 2 after surgery. Potassium 4.1.')
+    expect(body).not_to_contain_text('Heparin')
+    saved = saved_notes(page)['docs'][0]
+    assert len(saved['versions'])==2 and saved['versions'][0]['label']=='Condensed with AI · Bed 04',saved['versions'][0]
+    assert 'sk-fictional-key' not in json.dumps(saved)
+    body.press('Control+z')
+    expect(body).to_contain_text('Heparin 5000 units BID.')
+    expect(body.locator('[data-comment]')).to_have_text('about the scan')
+    expect(body.locator('h2').first).to_have_attribute('data-carried','1000')
+    assert body.inner_html().replace(' style=""','')==before
+    body.press('Control+Shift+z')
+    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Neuro ICU')
+    # The page forgets a key that was not remembered.
+    assert page.evaluate("Object.values(localStorage).concat(Object.values(sessionStorage)).join().includes('sk-fictional')") is False
+    page.reload()
+    open_form()
+    expect(dialog.get_by_label('Claude API key')).to_have_value('')
+
+    # Changed, lost and invented values, a lost section, and a value that is there fewer times.
+    load(first,second)
+    open_form()
+    dialog.get_by_label('Claude API key').fill('sk-fictional-key')
+    send(claude({**good,'ONE-LINER':'62F, SAH 12/1. Hgb 7.','NEURO':'Nimodipine 60 mcg q4h. SBP 160. RASS 2, SpO2 98%.','RESP':'PEEP 5, FiO2 40%.','GI':''}))
+    assert marked('gone')==['5000 units','60 mg','<160','-2','***','[ ]'],marked('gone')
+    assert marked('added')==['7','60 mcg','160','2'],marked('added')
+    assert marked('fewer')==['5','5','5'],marked('fewer')
+    expect(cards.locator('.aiCheck')).to_contain_text('GI did not come back, so its original text is kept.')
+    expect(cards.locator('.aiResult')).to_contain_text('Tube feeds 45 mL/hr.')
+
+    # A remembered key returns, stays out of backups, and is forgotten on request.
+    button('Back',dialog).click()
+    dialog.get_by_label('Remember on this device').check()
+    button('Close',dialog).click()
+    page.reload()
+    if width<1000:
+        button('Open sidebar').click()
+    button('Backup').click()
+    with page.expect_download() as waiting:
+        button('Download backup',dialog).click()
+    path = artifacts / 'ai-backup.json'
+    waiting.value.save_as(path)
+    assert 'sk-fictional' not in path.read_text(encoding='utf-8')
+    button('Close',dialog).click()
+    if width<1000:
+        button('Collapse sidebar').click()
+    open_form()
+    expect(dialog.get_by_label('Claude API key')).to_have_value('sk-fictional-key')
+    dialog.get_by_label('Remember on this device').uncheck()
+    assert page.evaluate("Object.values(localStorage).join().includes('sk-fictional')") is False
+
+    # OpenAI has its own key and address. Both patients go in separate requests.
+    button('OpenAI',dialog).click()
+    expect(dialog).to_contain_text('api.openai.com')
+    dialog.get_by_label('OpenAI API key').fill('sk-other-key')
+    patients.click()
+    button('Select all',dialog).click()
+    count = len(sent)
+    either = lambda text:openai({'ONE-LINER':'POD 2. K 4.1.'} if 'Potassium' in text else good)
+    send(either,either,label='Send 2 notes to OpenAI')
+    expect(cards).to_have_count(2)
+    assert len(sent)==count+2
+    for request in sent[-2:]:
+        assert request['url']=='https://api.openai.com/v1/responses' and request['headers']['authorization']=='Bearer sk-other-key'
+        assert request['body']['store'] is False and request['body']['model']=='gpt-6.3-astra'
+        assert 'sk-fictional' not in json.dumps(request['headers'])
+    assert ('Potassium' in sent[-2]['text']) != ('Potassium' in sent[-1]['text'])
+    expect(cards.nth(1).locator('.aiCheck')).to_have_text('Every number, dose unit and *** matches the original. Wording is not checked.')
+    button('Replace note',cards.nth(1)).click()
+    button('Replace note',cards.nth(0)).click()
+    expect(button('Replaced',cards)).to_have_count(2)
+    button('Close',dialog).click()
+    expect(body).to_contain_text('POD 2. K 4.1.')
+    expect(body.locator('h1')).to_have_count(2)
+    body.press('Control+z')
+    expect(body).to_contain_text('Nimodipine 60 mg every 4 hours')
+    expect(body).to_contain_text('POD 2. K 4.1.')
+
+    # A note sent back word for word raises nothing and says the same after it is replaced.
+    def echo(data):
+        parts = re.findall(r'\[([A-Z/ -]{2,})\]\n(.*?)(?=\n\n\[|\Z)',json.loads(data)['messages'][0]['content'],re.S)
+        return claude(dict(parts))
+    load(patient('11','Odd layout','<p></p><h2 data-band="0">Overnight events</h2><p>Fever 38.5 °C.<br>Tylenol 650 mg × 1.</p>'
+        '<h2 data-band="1">Neurology exam 12/2</h2><ol><li><p>GCS 14</p><ul><li><p>E3 V5 M6</p></li></ul></li><li><p>MAP ≥65</p></li></ol>'
+        '<h3>Drain</h3><table><tbody><tr><th>Day</th><th>mL</th></tr><tr><td>12/1</td><td>120</td></tr></tbody></table>'
+        '<h2 data-band="2">CV: <s>NE 5 mcg/min</s> off</h2><h2 data-band="1">Neuro</h2><p>NSGY exam: 4/5.</p>'
+        '<h2 data-band="flags">Review flags</h2><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>*** done</p></li></ul>'),second)
+    open_form()
+    dialog.get_by_label('Claude API key').fill('sk-x')
+    first_text = preview.inner_text()
+    assert first_text==('[INTERVAL HISTORY]\nFever 38.5 °C.\nTylenol 650 mg × 1.\n\n[NEURO]\nNeurology exam 12/2\n- GCS 14\n  - E3 V5 M6\n- MAP ≥65\n'
+        'Drain\nDay | mL\n12/1 | 120\nNSGY exam: 4/5.\n\n[CV]\n~~NE 5 mcg/min~~ off\n\n[REVIEW FLAGS]\n[x] *** done'),first_text
+    send(echo)
+    expect(cards.locator('.aiCheck')).to_have_text('Every number, dose unit and *** matches the original. Wording is not checked.')
+    expect(cards).to_contain_text('Replacing removes the colors, highlights and tables in this note.')
+    button('Replace note',cards).click()
+    button('Close',dialog).click()
+    expect(body.locator('h2')).to_have_text(['Overnight events','Neuro','CV','Review flags'])
+    expect(body.locator('ul[data-type=taskList] input')).to_be_checked()
+    expect(body).to_contain_text('Day 2 after surgery. Potassium 4.1.')
+    # A system the note did not have yet gets its own heading in the usual place.
+    open_form()
+    send(claude({'ONE-LINER':'62F.','HEME':'Hgb 9.','NEURO':'GCS 14','DISPO':'Floor'}))
+    button('Replace note',cards).click()
+    button('Close',dialog).click()
+    expect(body.locator('h2')).to_have_text(['Overnight events','Neuro','CV','Heme','Review flags'])
+    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Floor')
+    whole = body.text_content()
+    places = [whole.index(text) for text in ['62F.','Overnight','GCS 14','Hgb 9.','DISPO','Review flags','Secondname']]
+    assert places==sorted(places),whole
+    # Closing stops a request that is still waiting.
+    replies.append('never')
+    open_form()
+    with page.expect_event('requestfailed'):
+        button('Send to Claude',dialog).click()
+        expect(dialog.locator('.aiWaiting')).to_have_text('Condensing…')
+        button('Close',dialog).click()
+    try:
+        held.pop().abort()
+    except Error:
+        pass  # The page has already dropped the request.
+
+    # Problems leave the note alone and can be tried again.
+    load(second)
+    untouched = body.inner_html()
+    open_form()
+    dialog.get_by_label('Claude API key' if dialog.get_by_label('Claude API key').is_visible() else 'OpenAI API key').fill('sk-x')
+    button('Claude',dialog).click()
+    dialog.get_by_label('Claude API key').fill('sk-x')
+    send((401,{'type':'error','error':{'type':'authentication_error','message':'invalid x-api-key'}}))
+    problem = cards.get_by_role('alert')
+    expect(problem).to_contain_text('Claude did not accept this API key.')
+    broken = [((429,{'error':{'message':'slow down'}}),'too many requests'),((529,{'error':{'message':'Overloaded'}}),'busy'),
+        ((400,{'error':{'message':'Credit balance is too low'}}),'Credit balance is too low'),('offline','Could not reach Claude'),
+        (claude(good,stop='max_tokens'),'cut off'),(claude({},stop='refusal'),'declined'),
+        ({'stop_reason':'end_turn','content':[{'type':'text','text':'{"sections":"none"}'}]},'could not be read'),
+        ({'stop_reason':'end_turn','content':[{'type':'text','text':note({'POEMS':'x'})}]},'could not be read')]
+    for reply,message in broken:
+        replies.append(reply)
+        button('Try again',cards).click()
+        expect(problem).to_contain_text(message)
+        expect(button('Replace note',cards)).to_have_count(0)
+    replies.append(claude({'ONE-LINER':'POD 2 → K ≥ 4.1 <img src=x onerror=alert(1)>'}))
+    button('Try again',cards).click()
+    expect(cards.locator('.aiResult')).to_contain_text('POD 2 -> K >= 4.1 <img src=x onerror=alert(1)>')
+    expect(cards.locator('img')).to_have_count(0)
+    button('Close',dialog).click()
+    assert body.inner_html()==untouched
+
+    # One-patient view: the note on screen can be replaced, and so can one that is hidden.
+    load(first,second.replace('Bed 04','Bed 07'))
+    button('Start rounding').click()
+    open_form()
+    dialog.get_by_label('Claude API key').fill('sk-x')
+    patients.click()
+    dialog.get_by_label('Bed 04 · Hiddenname',exact=True).uncheck()
+    dialog.get_by_label('Bed 07 · Secondname',exact=True).check()
+    send(claude({'ONE-LINER':'POD 2. K 4.1.'}))
+    button('Replace note',cards).click()
+    expect(button('Replaced',cards)).to_be_visible()
+    button('Close',dialog).click()
+    expect(page.locator('#roundBar')).to_contain_text('Bed 04')
+    expect(body).to_contain_text('POD 2. K 4.1.')
+
+    # Older versions can be copied but not changed. Other documents do not have the option.
+    button('End rounding').click()
+    button('History').click()
+    page.locator('.version').last.click()
+    open_form()
+    dialog.get_by_label('Claude API key').fill('sk-x')
+    send(claude(good))
+    expect(button('Copy',cards)).to_be_visible()
+    expect(button('Replace note',cards)).to_have_count(0)
+    button('Close',dialog).click()
+    # The page can reach the two services and nothing else.
+    count = len(sent)
+    assert page.evaluate("fetch('https://example.com/').then(() => 'reached',() => 'blocked')")=='blocked' and len(sent)==count
+    load()
+    open_form()
+    expect(dialog).to_contain_text('There are no patient notes to condense yet.')
+    button('Close',dialog).click()
+    seed(page,json.dumps({'docs':[{'id':'own','folder':'Personal','created':1,'rounds':False,'versions':[{'title':'Own','at':1,'html':'<p>Text</p>'}]}]}))
+    button('Document options').click()
+    expect(button('Download HTML')).to_be_visible()
+    expect(button('Condense with AI')).to_be_hidden()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'condense with AI passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

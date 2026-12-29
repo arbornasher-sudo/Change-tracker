@@ -41,8 +41,8 @@ function styleOf(marks) {
   return style
 }
 
-// Styled runs for each line of a text block.
-function linesOf(node,roomLabel) {
+// Styled runs for each line of a text block. Without roomLabel, the names of linked rooms are left out.
+export function linesOf(node,roomLabel) {
   const lines = [[]], linkOf = child => child?.marks.find(mark => mark.type.name==='roomLink')?.attrs.ref
   node.forEach((child,offset,i) => {
     if (child.type.name==='hardBreak') lines.push([])
@@ -51,11 +51,11 @@ function linesOf(node,roomLabel) {
       if (text) lines.at(-1).push({...styleOf(child.marks),text})
     })
     const ref = linkOf(child)
-    if (ref && ref!==linkOf(node.maybeChild(i+1))) lines.at(-1).push({text:' ['+roomLabel(ref)+']',added:true})
+    if (roomLabel && ref && ref!==linkOf(node.maybeChild(i+1))) lines.at(-1).push({text:' ['+roomLabel(ref)+']',added:true})
   })
   return lines
 }
-function cut(runs,at) {
+export function cut(runs,at) {
   const before = [], after = []
   for (const run of runs) {
     const {length} = run.text, here = Math.max(0,Math.min(at,length))
@@ -97,7 +97,7 @@ function markerOf(list,item,i) {
 }
 
 // Every line, bullet and indent as it is in the note.
-function layout(nodes,roomLabel,{indent=0,marker,bold,cell,titles}={}) {
+export function layout(nodes,roomLabel,{indent=0,marker,bold,cell,titles}={}) {
   return nodes.flatMap((node,n) => {
     // Only the first line of a list item carries its bullet.
     const mine = n ? undefined : marker, inside = {indent,marker:mine,bold,cell}

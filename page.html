@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.anthropic.com https://api.openai.com; base-uri 'none'; form-action 'none'">
 <title>Folio</title>
 <style>/* styles */</style>
 </head>
@@ -24,7 +24,7 @@
   <button id="backup" data-icon="Archive">Backup</button>
   <small id="lastBackup"></small>
   <button id="trash" data-icon="Trash2">Trash</button>
-  <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. Use fictional or de-identified information only.">Use de-identified notes only</div>
+  <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. Condense with AI sends the notes you choose to Claude or OpenAI. Use fictional or de-identified information only.">Use de-identified notes only</div>
 </aside>
 <button id="shade" aria-label="Dismiss sidebar"></button>
 <main>

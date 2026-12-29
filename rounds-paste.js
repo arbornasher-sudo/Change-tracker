@@ -18,7 +18,7 @@ sections.forEach((name,i) => {
 })
 
 // A label must stand alone or have a separator. Ordinary sentences stay in their section.
-function section(text) {
+export function section(text) {
   const match = /^(?:#{1,3}\s*)?([a-z0-9 /&]{2,36}?)(?:\s*[:|–—\t]\s*|\s+-\s+|$)/i.exec(text)
   if (!match) return
   const key = match[1].trim().toLowerCase().replace(/\s*[/&]\s*/g,'/').replace(/ +/g,' ')

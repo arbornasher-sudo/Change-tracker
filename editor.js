@@ -17,7 +17,7 @@ import {
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
-  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper,
+  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections } from './samples.js'
@@ -28,6 +28,8 @@ import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
 import { condensedForm } from './condensed-view.js'
 import { formattedForm } from './formatted-view.js'
+import { aiForm } from './ai-view.js'
+import { readSources, replaceNote } from './ai-notes.js'
 import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
@@ -1453,6 +1455,30 @@ function exportFormatted() {
   dialog.className = 'wide condensed'
   form.update()
 }
+let asking
+function condenseWithAi() {
+  const {doc,selection} = editor.state, rows = roomRanges(doc), visible = roundPosition(editor.state)
+  asking = aiForm({doc,canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+    start:rows.findIndex(r => visible===null ? selection.head>=r.pos && selection.head<r.to : r.pos===visible)})
+  openDialog('Condense with AI',asking.element)
+  dialog.className = 'wide condensed'
+}
+// Beds can repeat, so the patient is found by position. The text must be what was sent.
+function applyCondensed(i,source,result) {
+  const {doc,tr} = editor.state, row = roomRanges(doc)[i]
+  if (preview || readSources(doc)[i]?.text!==source.text) {
+    notify('This note changed after it was sent. Nothing was replaced.')
+    return false
+  }
+  editingSince = 0
+  editor.view.dispatch(separateUndo(replaceNote(tr,{from:row.pos+doc.nodeAt(row.pos).nodeSize,to:row.to},source,result)
+    .setMeta('condensed',true).setMeta('wholeRooms',true)))
+  editor.view.dispatch(separateUndo(editor.state.tr))
+  editingSince = 0
+  latest(current).label = 'Condensed with AI · Bed '+row.bed
+  save()
+  return true
+}
 let condensing
 function condensedPdf() {
   const form = condensedForm({doc:editor.state.doc,title:nameOf(current.versions[preview]),date:dateText(current.created),
@@ -1472,6 +1498,8 @@ dialog.addEventListener('close',() => {
   document.body.classList.remove('printHandoff')
   $('#printSheet').replaceChildren()
   stopCondensing()
+  asking?.stop()
+  asking = null
 })
 
 function menu(anchor,items,className='') {
@@ -1621,6 +1649,7 @@ $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
   actions.push(option('Show what changed',GitCompare,showChanges))
+  if (rounds) actions.push(option('Condense with AI',Sparkles,condenseWithAi))
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))

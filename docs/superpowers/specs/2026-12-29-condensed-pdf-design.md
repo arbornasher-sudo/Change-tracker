@@ -1,6 +1,6 @@
 # Condensed rounds PDF
 
-Status: awaiting approval
+Status: approved by the user on 2026-12-29
 
 ## Why
 

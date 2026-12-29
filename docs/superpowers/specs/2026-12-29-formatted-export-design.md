@@ -52,3 +52,13 @@ Offline, under the existing content security policy, with no new runtime depende
 - Text typed into a section heading after a colon, such as "Neuro: stable", becomes section text.
 - Text above the first patient stays as written and can be left out in the patient picker.
 - Files start with the document title. The copied text does not, since it is usually pasted into another note.
+
+## Added later: a shorter export
+
+The user asked for an export with only the patient's room and name, summary and interval events. It is a **Contents** choice in the same dialog, so it has the same formats, patient picker and safety check. Calls made while building:
+
+- The dialog always opens on **Full note**, so a short export is never made by accident. The title and file name of a short one end in "Summary and interval history".
+- Text above the first patient is left out.
+- An empty interval history is listed as "Nothing written".
+- A heading typed by hand, such as "Plan", ends the summary or interval history. One that names the interval history starts it.
+- "Interval events" is now also recognized as Interval history when a list is pasted.

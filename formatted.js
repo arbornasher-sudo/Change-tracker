@@ -1,6 +1,7 @@
 import { sections } from './samples.js'
 import { bandName, dispoLabel } from './compare.js'
 import { noteParts, squeeze } from './condensed.js'
+import { section } from './rounds-paste.js'
 
 // The one section that keeps its own layout.
 const asWritten = String(sections.indexOf('Neuro'))
@@ -273,9 +274,20 @@ function readHeading(node,{bed},roomLabel) {
   const [before,after] = cut(runs,at+bed.length)
   return embolden([...before,{text:' ·',added:true},...after])
 }
-// The note as plain blocks of styled text, ready for any format.
-export function readFormatted(doc) {
-  const {groups,roomLabel} = noteParts(doc)
+const interval = String(sections.indexOf('Interval history'))
+// The summary and interval history. A heading typed by hand has no band, so its text would otherwise count as theirs.
+const brief = parts => parts.filter(({band}) => !band || band===interval).map(part => {
+  let wanted = true
+  return {...part,nodes:part.nodes.filter(node => {
+    if (node.type.name==='heading' && node.attrs.level<3 && node.textContent.trim()) {
+      wanted = section(node.textContent)?.band===interval
+    }
+    return wanted
+  })}
+})
+// The note as plain blocks of styled text, ready for any format. short keeps only the summary and interval history.
+export function readFormatted(doc,short) {
+  const {groups,roomLabel} = noteParts(doc,short ? brief : undefined)
   const [general,...patients] = groups.map(({node,room,parts,nothing,source,boxes}) => {
     const blocks = node ? [{type:'patient',runs:readHeading(node,room,roomLabel)}] : []
     for (const {band,name,nodes,filled,bare} of parts) {

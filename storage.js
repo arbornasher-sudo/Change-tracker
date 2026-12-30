@@ -49,7 +49,20 @@ export function createStore({documents,onStatus,onRemote}) {
   const known = new Map(), stored = new Map(), orders = new Map(), dirty = new Map(), conflicts = new Set(), uncounted = new Set(), drafted = new Set()
   let connection, storeId, limited = false, legacyText = null, backup = {}, moved = null
   let edits = 0, quiet, latest, retry, running, failed = false, release, refreshing, again = false
-  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('folio') : null
+  // WebKit can share the file's IndexedDB across tabs but isolate their
+  // BroadcastChannels. Signal a commit without writing any note data here.
+  const signal = 'folio.saved'
+  let channel, lastSignal = local.get(signal)
+  try {
+    if (window.origin!=='null' && 'BroadcastChannel' in window) channel = new BroadcastChannel('folio')
+  } catch { /* Some browsers block messaging in local files. */ }
+  function announceSave() {
+    if (channel) {
+      try { channel.postMessage('saved'); return } catch { /* Fall back to a storage event. */ }
+    }
+    const marker = crypto.randomUUID()
+    if (local.set(signal,marker)) lastSignal = marker
+  }
 
   function open() {
     connection ??= new Promise((resolve,reject) => {
@@ -180,7 +193,7 @@ export function createStore({documents,onStatus,onRemote}) {
       drafted.delete(docId)
       local.remove(draftKey(docId))
     }
-    if (written.length) channel?.postMessage('saved')
+    if (written.length) announceSave()
   }
   function schedule() {
     clearTimeout(quiet)
@@ -259,6 +272,17 @@ export function createStore({documents,onStatus,onRemote}) {
     } catch { /* The next save reports storage problems. */ }
   }
   channel?.addEventListener('message',refresh)
+  function checkSignal() {
+    const marker = local.get(signal)
+    if (marker && marker!==lastSignal) {
+      lastSignal = marker
+      refresh()
+    }
+  }
+  addEventListener('storage',event => { if (event.key===signal) checkSignal() })
+  // After a reload some file tabs also stop receiving storage events.
+  // Read just the marker while visible, without opening a database transaction.
+  if (!channel) setInterval(() => { if (!limited && !document.hidden) checkSignal() },1500)
 
   // Copy the old workspace, read it back and compare before the transaction may commit.
   async function begin(text) {
@@ -440,7 +464,7 @@ export function createStore({documents,onStatus,onRemote}) {
         meta.put(info,'backup')
         backup = info
       })
-      channel?.postMessage('saved')
+      announceSave()
     } catch { /* The reminder returns. */ }
   }
   addEventListener('pagehide',() => { flush(); release?.() })
@@ -517,7 +541,7 @@ export function createStore({documents,onStatus,onRemote}) {
       stored.delete(doc.id)
       orders.delete(doc.id)
       this.forget([doc])
-      channel?.postMessage('saved')
+      announceSave()
       return 'removed'
     },
     // Without IndexedDB, another tab's save is picked up by reloading.

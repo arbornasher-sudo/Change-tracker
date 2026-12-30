@@ -40,8 +40,16 @@ def seed(page, text):
     page.reload()
     expect(page.locator('.tiptap')).to_be_visible()
 
+def device(browser, width):
+    settings = dict(viewport={'width':width,'height':940}, has_touch=width<1000)
+    if sys.platform.startswith('linux') and browser.browser_type.name == 'webkit':
+        # Linux WebKit reports desktop Safari on macOS, but sends Linux keyboard
+        # events. With touch enabled Tiptap would bind Ctrl+A to start of line.
+        settings['user_agent'] = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
+    return settings
+
 def exercise(browser, width):
-    page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
+    page = browser.new_page(**device(browser,width))
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.set_default_timeout(3000)
@@ -160,7 +168,7 @@ def exercise(browser, width):
     print(browser.browser_type.name, width, 'passed',flush=True)
 
 def timed_edits(browser, width):
-    page = browser.new_page(viewport={'width':width,'height':940}, has_touch=width<1000)
+    page = browser.new_page(**device(browser,width))
     errors = []
     page.on('pageerror',lambda e: errors.append(str(e)))
     page.set_default_timeout(3000)
@@ -280,7 +288,7 @@ def timed_edits(browser, width):
     print(browser.browser_type.name, 'timed edits passed',flush=True)
 
 def rounds_paste(browser, width):
-    page = browser.new_page(viewport={'width':width, 'height':940}, has_touch=width<1000)
+    page = browser.new_page(**device(browser,width))
     page.set_default_timeout(3000)
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -503,7 +511,7 @@ Neuro: Second exam''')
     print(browser.browser_type.name,'rounds paste passed',flush=True)
 
 def review(browser, width):
-    page = browser.new_page(viewport={'width':width,'height':940},has_touch=width<1000)
+    page = browser.new_page(**device(browser,width))
     page.set_default_timeout(3500)
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -671,7 +679,7 @@ def review(browser, width):
     print(browser.browser_type.name,'room assignment and comments passed',flush=True)
 
 def workspace(browser, width):
-    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    context = browser.new_context(**device(browser,width),accept_downloads=True)
     page = context.new_page()
     errors = []
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -837,7 +845,11 @@ def workspace(browser, width):
     # A tab that has not heard about a change must not save over it.
     deaf = context.new_page()
     deaf.set_default_timeout(3000)
-    deaf.add_init_script('BroadcastChannel.prototype.addEventListener = () => {}')
+    deaf.add_init_script("""BroadcastChannel.prototype.addEventListener = () => {}
+        const read = Storage.prototype.getItem
+        Storage.prototype.getItem = function(key) {
+            return key==='folio.saved' ? null : read.call(this,key)
+        }""")
     deaf.goto(url)
     third = deaf.locator('.tiptap')
     expect(third).to_contain_text('And the first')
@@ -865,7 +877,7 @@ def workspace(browser, width):
 
 def saving(browser, width):
     """Moving old notes, lost tabs, failures, older copies of Folio and backup reminders."""
-    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    context = browser.new_context(**device(browser,width),accept_downloads=True)
     errors = []
     def tab(script=None):
         page = context.new_page()
@@ -1078,7 +1090,7 @@ def saving(browser, width):
     print(browser.browser_type.name,'saving passed',flush=True)
 
 def start(browser,width,errors):
-    context = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000,accept_downloads=True)
+    context = browser.new_context(**device(browser,width),accept_downloads=True)
     page = context.new_page()
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(3000)
@@ -1304,6 +1316,110 @@ def rounding(browser,width):
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'rounding passed',flush=True)
+
+def patient_navigation(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('#editor .tiptap'), page.locator('dialog')
+    context = page.locator('#currentPatient')
+    search = dialog.get_by_label('Find a room or patient')
+    rows = dialog.locator('tbody tr:visible')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def choose(label):
+        dialog.locator('.patientFilters button').filter(has_text=label).click()
+    # Scrolling, as well as editing, updates the context without writing a version.
+    before = saved_notes(page)
+    expect(context).to_be_hidden()
+    body.locator('h2[data-band="1"]').nth(1).evaluate("el => el.scrollIntoView()")
+    expect(context).to_contain_text('Bed 07 · Seizure monitoring')
+    expect(page.locator('.beds [aria-current] b')).to_have_text('07')
+    page.screenshot(path=artifacts / f'folio-patient-context-{width}.png')
+    context.click()
+    expect(button('Hide sections for bed 07')).to_be_visible()
+    button('Resp',dialog).click()
+    expect(body.locator('h2[data-band="3"]').nth(1)).to_be_in_viewport()
+    context.click()
+    choose('Open items')
+    expect(rows).to_have_count(2)
+    search.fill('09')
+    expect(dialog).to_contain_text('No matching patients')
+    button('Clear filters').click()
+    expect(rows).to_have_count(3)
+    search.press('ArrowDown')
+    expect(button('Postoperative monitoring',dialog)).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(button('Seizure monitoring',dialog)).to_be_focused()
+    page.keyboard.press('ArrowUp')
+    page.keyboard.press('ArrowUp')
+    expect(search).to_be_focused()
+    search.fill('bed 07')
+    search.press('Enter')
+    expect(dialog).to_be_hidden()
+    expect(body.locator('h1').nth(1)).to_be_in_viewport()
+    assert before == saved_notes(page)
+
+    # Skip already seen patients, wrapping from the last to an earlier one.
+    button('Start rounding').click()
+    expect(context).to_be_hidden()
+    button('Next patient').click()
+    button('Mark seen').click()
+    button('Next unseen').click()
+    expect(page.locator('.roundName')).to_contain_text('Bed 09')
+    button('Mark seen').click()
+    button('Next unseen').click()
+    expect(page.locator('.roundName')).to_contain_text('Bed 04')
+    page.locator('.roundName').click()
+    choose('Unseen')
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text('Postoperative monitoring')
+    choose('All')
+    button('Show open items for bed 07').click()
+    button('Confirm EEG report.',dialog).click()
+    expect(body.locator('h1:visible')).to_have_text('Bed 07 Seizure monitoring')
+    assert page.evaluate('getSelection().toString()')=='Confirm EEG report.'
+    page.locator('.roundName').click()
+    choose('Unseen')
+    expect(rows).to_have_count(1)
+    page.clock.set_fixed_time((page.evaluate('Date.now()')+86400000)/1000)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(rows).to_have_count(3)
+    expect(dialog.locator('.seenNote:visible')).to_have_count(0)
+    button('Close').click()
+    expect(page.locator('.roundName')).to_contain_text('0 seen')
+    button('End rounding').click()
+
+    # Repeated beds must keep separate items even after a copy and a sort.
+    new_rounds(page,'1200 East\nNeuro: *** East task\n1200 West\nNeuro: West note\n1100 North\nNeuro: North note')
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    page.locator('#tag').click()
+    choose('Repeated beds')
+    expect(rows).to_have_count(2)
+    west = rows.filter(has_text='West')
+    expect(west.locator('.patientTasksToggle')).to_have_count(0)
+    west.locator('.patientReviewToggle').click()
+    expect(west.locator('.patientReview')).to_contain_text('Neuro')
+    page.screenshot(path=artifacts / f'folio-patient-list-{width}.png')
+    choose('To review')
+    expect(rows).to_have_count(3)
+    choose('Open items')
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text('East')
+    button('Show open items for bed 1200').click()
+    button('*** East task',dialog).click()
+    expect(context).to_contain_text('Bed 1200 · East')
+    page.keyboard.insert_text('Complete')
+    expect(page.locator('#openItems')).to_be_hidden()
+    button('Undo').click()
+    expect(page.locator('#openItems')).to_have_text('Open items (1)')
+    context.click()
+    expect(dialog.locator('[aria-current]')).to_contain_text('East')
+    assert dialog.locator('.patientRows').evaluate('el=>el.scrollWidth<=el.clientWidth')
+    button('Close').click()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'patient navigation passed',flush=True)
 
 def changes(browser,width):
     errors = []
@@ -2828,7 +2944,7 @@ def ai_changes(browser,width):
     page.context.close()
     print(browser.browser_type.name,'recent changes for AI passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes)
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

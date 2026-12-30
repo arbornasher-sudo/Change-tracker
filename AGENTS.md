@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs fifteen scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs sixteen scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -46,6 +46,7 @@ The export command does not run the tests. Run them separately. The standalone f
 | `ai-notes.js` | Condense with AI: a patient's note as labelled text, its recent changes, the value check, bold text, and the replacement |
 | `ai-service.js` | Tasks and their rules, services and models, requests, reading replies and error messages |
 | `ai-view.js` | Condense with AI dialog: task, key, patient choice, text to be sent and side-by-side review |
+| `patient-list.js` | Patient context in the header, open items by patient, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `storage.js` | IndexedDB saving, drafts, the move from localStorage, tab conflicts and backup reminders |
@@ -105,6 +106,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `saving` | Moving old notes, drafts after a closed tab, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
 | `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
 | `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
+| `patient_navigation` | Reading position, keyboard and filtered navigation, skipping seen patients, day rollover, repeated beds and status after undo |
 | `changes` | Marks in the note, Changes only, patient pairing, default earlier note, tables, checkboxes, failure message, clean storage, print and download |
 | `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
 | `handoff` | Sheet contents, copy, print and comment privacy |

@@ -30,11 +30,12 @@ import { condensedForm } from './condensed-view.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
 import { readSources, replaceNote } from './ai-notes.js'
+import { patientList, patientStatus, trackPatient } from './patient-list.js'
 import { RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
-const icons = { Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
+const icons = { BedDouble, Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
   History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive }
 for (const el of document.querySelectorAll('[data-icon]')) {
   el.prepend(icon(icons[el.dataset.icon]))
@@ -57,6 +58,10 @@ function button(label, symbol, click, iconOnly=false) {
 
 const title = $('#title'), tools = $('#tools'), sidebar = $('#sidebar'), popup = $('#popup')
 const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
+$('#currentPatient').append(icon(ChevronDown))
+const context = trackPatient({
+  scroll:$('#scroll'), control:$('#currentPatient'), view:() => editor.view, open:showPatientList,
+})
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
 const localTime = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'})
@@ -122,6 +127,7 @@ function renderBanner(state=store.status) {
   }
   if (text === bannerShown) return
   bannerShown = text
+  $('#banner').classList.toggle('sample',!!text && text===notices[0]?.text && !!notices[0]?.sample)
   $('#banner').hidden = !text
   $('#banner').replaceChildren(element('span',text),...actions.map(make => make()))
 }
@@ -205,11 +211,12 @@ function resizeTitle() {
   title.style.height = 'auto'
   title.style.height = title.scrollHeight + 'px'
 }
-new ResizeObserver(resizeTitle).observe($('article').parentElement)
+// Let the browser finish measuring the viewport before changing title height.
+new ResizeObserver(() => requestAnimationFrame(resizeTitle)).observe($('#scroll'))
 function updateName() {
   $('#name').textContent = nameOf(current.versions[preview])
   document.title = $('#name').textContent + ' · Folio'
-  const item = $('nav [aria-current] span')
+  const item = $('nav > [aria-current] span')
   if (item) item.textContent = nameOf(latest(current))
 }
 const bands = Extension.create({
@@ -255,7 +262,11 @@ function syncRounds() {
   rounds = active
   $('article').classList.toggle('rounds',rounds)
   $('#tag').hidden = $('#round').hidden = !rounds
-  if (!rounds) $('#openItems').hidden = $('#carried').hidden = true
+  if (!rounds) {
+    $('#openItems').hidden = $('#carried').hidden = roundBar.hidden = true
+    document.body.classList.remove('rounding')
+    context.reset([])
+  }
   renderNav()
 }
 function editLocation() {
@@ -321,6 +332,7 @@ function showPage(index=0) {
     editorProps:{handlePaste:pasteRounds,transformCopied:withoutAnnotations,transformPasted:withoutAnnotations,
       attributes:{spellcheck:'false',role:'textbox','aria-label':'Document body','aria-multiline':'true'}},
     onUpdate:record,
+    onSelectionUpdate:context.schedule, onFocus:context.schedule,
     onTransaction:({editor}) => refreshTools(editor),
   })
   syncRounds()
@@ -813,104 +825,95 @@ function assignRoom({from,to,ref}=editor.state.selection) {
 }
 function updateCensus() {
   if (!rounds) return
-  const rows = patients()
+  const physical = roomRanges(editor.state.doc)
+  const items = openItems(), waiting = carriedSections(editor.state.doc)
+  const notes = patientStatus(physical,items,waiting)
+  const rows = [...notes].sort(byRoom)
   $('#tag').replaceChildren(icon(ClipboardList),'Patient list ('+rows.length+')',icon(ChevronDown))
-  const count = openItems().length
-  $('#openItems').hidden = !count
-  $('#openItems').replaceChildren(icon(ListTodo),'Open items ('+count+')')
-  const waiting = carriedSections(editor.state.doc).length
-  $('#carried').hidden = !waiting
-  $('#carried').replaceChildren(icon(ClipboardCheck),'To review ('+waiting+')')
+  $('#openItems').hidden = !items.length
+  $('#openItems').replaceChildren(icon(ListTodo),'Open items ('+items.length+')')
+  $('#carried').hidden = !waiting.length
+  $('#carried').replaceChildren(icon(ClipboardCheck),'To review ('+waiting.length+')')
   $('#round').disabled = !!preview || !rows.length
   renderRound(rows)
+  context.reset(comparing || isRounding() ? [] : notes)
   const group = $('.beds')
   if (!group) return
   group.replaceChildren()
-  for (const {pos,bed,issue} of rows) {
+  for (const row of rows) {
+    const {pos,bed,issue,seen,items} = row
     const item = button(issue,null,() => jump(pos))
+    row.link = item
     item.prepend(element('b',bed))
     item.title = 'Bed '+bed+' · '+issue
+    if (seenToday(seen)) {
+      item.append(icon(CircleCheck))
+      item.title += ' · '+seenLabel(seen)
+    }
+    if (items.length) {
+      const count = element('small',String(items.length))
+      count.ariaHidden = 'true'
+      item.append(count)
+      item.title += ' · '+countOf(items.length,'open item')
+    }
+    item.setAttribute('aria-description',item.title)
+    if (roundPosition(editor.state)===pos) item.setAttribute('aria-current','location')
     group.append(item)
   }
   if (!preview && !comparing) group.append(button('Add patient',Plus,addPatient))
 }
-function listPatients(interactive=false) {
+// Print and download use only the two public columns.
+function listPatients() {
   const table = element('table','')
-  const row = table.insertRow()
-  row.append(element('th','Bed'),element('th','Patient / primary issue'))
-  if (interactive && !preview) row.lastChild.colSpan = 2
-  const rows = patients()
-  const passages = interactive ? annotations(editor.state.doc).links : []
-  rows.forEach(({bed,issue,pos,to,sections,id,seen},i) => {
-    const tr = table.insertRow()
-    const code = tr.insertCell()
-    code.textContent = bed
-    const detail = tr.insertCell()
-    if (!interactive) {
-      detail.textContent = issue
-      return
-    }
-    tr.dataset.search = (bed+' '+issue).toLowerCase()
-    if (rows.some((p,j) => j!==i && p.bed.toLowerCase()===bed.toLowerCase())) {
-      code.append(element('small','Repeated bed','duplicate'))
-    }
-    detail.append(button(issue,ChevronRight,() => jump(pos)))
-    if (seenToday(seen)) detail.append(element('small',seenLabel(seen),'seenNote'))
-    for (const range of passages.filter(l => l.ref===id)) {
-      const passage = button(excerpt(range),BedDouble,() => reveal(range))
-      passage.className = 'linkedPassage'
-      passage.title = 'Go to linked text'
-      detail.append(passage)
-    }
-    if (sections.length) {
-      const links = element('div','','sectionLinks')
-      links.hidden = true
-      const expand = button(sections.length+(sections.length===1?' section':' sections'),ChevronDown,() => {
-        links.hidden = !links.hidden
-        expand.ariaExpanded = String(!links.hidden)
-        expand.ariaLabel = (links.hidden?'Show':'Hide')+' sections for bed '+bed
-      })
-      expand.className = 'sectionToggle'
-      expand.ariaLabel = 'Show sections for bed '+bed
-      expand.ariaExpanded = 'false'
-      for (const section of sections) links.append(button(section.name,null,() => jump(section.pos)))
-      detail.append(expand,links)
-    }
-    if (!preview) {
-      const remove = button('Remove bed '+bed,Trash2,() => {
-        const warning = passages.some(l => l.ref===id && (l.from<pos || l.to>to)) ?
-          ' Linked text elsewhere will need reassignment.' : ''
-        if (!confirm('Remove bed '+bed+' and its note from this list?'+warning+' The previous version will remain in History.')) return
-        editingSince = 0
-        editor.view.dispatch(separateUndo(editor.state.tr))
-        editor.chain().setMeta('wholeRooms',true).deleteRange({from:pos,to}).run()
-        dialog.close()
-      },true)
-      tr.insertCell().append(remove)
-    }
-  })
+  table.insertRow().append(element('th','Bed'),element('th','Patient / primary issue'))
+  for (const {bed,issue} of patients()) table.insertRow().append(element('td',bed),element('td',issue))
   return table
 }
-$('#tag').onclick = () => {
-  const table = listPatients(true)
-  const filter = element('input','')
-  filter.type = 'search'
-  filter.placeholder = filter.ariaLabel = 'Find a room or patient'
-  const empty = element('p','No matching patients')
-  empty.hidden = true
-  filter.oninput = () => {
-    const term = filter.value.trim().toLowerCase()
-    const rows = Array.from(table.rows).slice(1)
-    for (const row of rows) row.hidden = !row.dataset.search.includes(term)
-    empty.hidden = rows.some(row => !row.hidden)
+function showPatientList(focus) {
+  const {doc} = editor.state, passages = annotations(doc).links
+  const rows = patientStatus(roomRanges(doc),openItems(),carriedSections(doc)).sort(byRoom)
+  function remove({bed,issue,id,pos,to}) {
+    const warning = passages.some(l => l.ref===id && (l.from<pos || l.to>to)) ?
+      ' Linked text elsewhere will need reassignment.' : ''
+    if (!confirm('Remove bed '+bed+' · '+issue+' and its note from this list?'+warning+' The previous version will remain in History.')) return
+    editingSince = 0
+    editor.view.dispatch(separateUndo(editor.state.tr))
+    editor.chain().setMeta('wholeRooms',true).deleteRange({from:pos,to}).run()
+    dialog.close()
   }
-  const items = [filter,table,empty]
+  const {panel,newDay,show} = patientList({rows,active:focus ?? roundPosition(editor.state),focus,passages,
+    excerpt,jump,reveal,remove:preview ? null : remove,element,button,icon,seenLabel})
+  const items = [panel]
   if (!preview) {
-    items.push(pasteField(),button('Add patient',UserPlus,addPatient))
-    if (table.rows.length>1) items.push(button('Update from a new list',RefreshCw,updateList))
+    const actions = element('div','','patientActions')
+    if (rows.length) actions.append(button('Update from a new list',RefreshCw,updateList))
+    const add = button('Add patient',UserPlus,addPatient)
+    add.className = 'primary'
+    actions.append(add)
+    items.push(pasteField(),actions)
   }
   openDialog('Patient list',...items)
+  dialog.className = 'patientDialog'
+  refreshListDay = newDay
+  show()
 }
+$('#tag').onclick = () => showPatientList()
+
+// Seen marks belong to a local calendar day, even if the file stays open
+// overnight. Refresh the controls without changing the note or the selection.
+let displayedDay = new Date().toDateString(), refreshListDay
+function checkDay() {
+  const today = new Date().toDateString()
+  if (today===displayedDay) return
+  displayedDay = today
+  if (current && rounds) updateCensus()
+  if (dialog.open && dialog.classList.contains('patientDialog')) refreshListDay?.()
+}
+dialog.addEventListener('close',() => { refreshListDay = null })
+window.addEventListener('focus',checkDay)
+document.addEventListener('visibilitychange',checkDay)
+setInterval(checkDay,30000)
+
 // Unchecked tasks, *** placeholders and review flags, in room order.
 function openItems() {
   const {doc} = editor.state, items = []
@@ -988,7 +991,7 @@ function moveRound(pos,scroll=true) {
   const tr = setRound(editor.state.tr,pos)
   if (pos!==null) tr.setSelection(TextSelection.near(tr.doc.resolve(pos+1)))
   editor.view.dispatch(tr)
-  renderRound()
+  updateCensus()
   if (scroll) $('#scroll').scrollTop = 0
 }
 // Links from lists and comments bring their patient on screen first.
@@ -997,7 +1000,7 @@ function showRoom(pos) {
   const room = patients().find(p => pos>=p.pos && pos<p.to)
   moveRound(room ? room.pos : null,false)
 }
-function renderRound(rows=patients()) {
+function renderRound(rows) {
   const at = isRounding() ? activeRoom(rows) : -1, on = at>=0
   roundBar.hidden = !on
   document.body.classList.toggle('rounding',on)
@@ -1013,7 +1016,7 @@ function renderRound(rows=patients()) {
   const next = action('Next patient',ChevronRight,() => moveRound(rows[at+1].pos),'next',true)
   back.disabled = !at
   next.disabled = at===rows.length-1
-  const name = action('Bed '+room.bed+' · '+room.issue,null,() => $('#tag').click(),'list')
+  const name = action('Bed '+room.bed+' · '+room.issue,null,() => showPatientList(room.pos),'list')
   name.className = 'roundName'
   name.title = 'Open patient list'
   name.append(element('small',(at+1)+' of '+rows.length+' · '+rows.filter(p => seenToday(p.seen)).length+' seen'))
@@ -1023,15 +1026,17 @@ function renderRound(rows=patients()) {
   mark.className = 'seenButton'
   mark.ariaPressed = String(seen)
   const main = element('div','','roundMain')
-  main.append(back,name,next,mark,action('End rounding',X,() => moveRound(null),'end',true))
+  main.append(back,name,next,mark)
+  const unseen = [...rows.slice(at+1),...rows.slice(0,at)].find(p => !seenToday(p.seen))
+  if (unseen && seen) main.append(action('Next unseen',ChevronRight,() => moveRound(unseen.pos),'unseen'))
+  main.append(action('End rounding',X,() => moveRound(null),'end',true))
   const items = element('div','','roundItems')
-  for (const item of openItems()) {
-    if (item.from<=room.pos || item.from>=room.to) continue
+  for (const item of room.items) {
     const open = button(item.text,ListTodo,() => reveal(item))
     open.title = 'Go to open item'
     items.append(open)
   }
-  const waiting = carriedSections(editor.state.doc).filter(s => s.bed===room.pos)
+  const waiting = room.waiting
   if (waiting.length) {
     const review = button('Mark '+countOf(waiting.length,'carried section')+' reviewed',ClipboardCheck,
       () => markReviewed(waiting.map(s => s.pos)))
@@ -1886,7 +1891,7 @@ async function start() {
   workspace.docs = loaded.docs
   if (loaded.missing) notices.push({restore:true,text:loaded.fresh ? 'This browser no longer has your saved notes. If you have a backup, restore it.' :
     'This browser cleared your saved notes. An older copy from before the storage update was opened. Restore your latest backup to get newer notes.'})
-  else if (loaded.fresh && !store.limited) notices.push({restore:true,text:'These are sample notes. Notes stay in this browser on this device. Use a backup to bring notes from another one.'})
+  else if (loaded.fresh && !store.limited) notices.push({restore:true,sample:true,text:'These are sample notes. Your notes stay in this browser. Use a backup to move them to another device.'})
   if (store.limited) notices.push({text:'Folio could not use this browser’s larger storage, so space is limited. Your notes are unchanged. Download backups often.'})
   const damaged = loaded.damaged.length
   if (damaged) notices.push({restore:true,text:countOf(damaged,'document')+' could not be read and '+(damaged===1?'was':'were')+' left alone. A backup may hold a good copy.'})
@@ -1903,7 +1908,7 @@ async function start() {
   renderBanner()
   if (loaded.recovered) notify('Unsaved text restored')
   await loaded.settle()
-  renderBanner()
+  showStatus(store.status)
   // Ask the browser not to clear these notes when space runs low.
   navigator.storage?.persist?.().catch(() => {})
 }

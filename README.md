@@ -28,10 +28,17 @@ Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement sta
 
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
 
+## Find a patient or task
+
+- While you edit, the header shows the patient at the visible cursor. When you scroll past a patient heading, it follows the note at the top of the page if the cursor is off screen. Choose the name in the header to open that patient's sections. The sidebar highlights the same patient. An amber number counts open items and a check means seen today.
+- In **Patient list**, choose **Unseen**, **Open items**, **To review** or **Repeated beds**. Each count is a number of patients. A repeated bed can have more than one note. Check the heading before editing or removing one.
+- Search within the filtered list by room or patient. Press **Enter** to open a single match. With several matches, press the down arrow to focus the first, use the arrow keys to move, then press **Enter**. **Clear filters** brings back everyone when there are no matches.
+- Choose a patient's section count, open item count or review count to see the links for that note. Following a link takes you to the original text. It leaves the item open and the review status unchanged.
+
 ## Round through the day
 
 - **Copy rounds for today** (Document options) starts today's note from yesterday's. Sections with text are muted and labeled **Carried from** with the date of the older note. Editing a section clears its label, and so does choosing the label to mark it reviewed. **To review** lists what is left. Text that is still waiting keeps its original date when copied again.
-- **Start rounding** shows one patient at a time with their open items, **Previous** and **Next**, and **Mark seen**. Other patients cannot be edited by accident while they are off screen. Printing and downloads still include everyone. Seen marks apply to the current day.
+- **Start rounding** shows one patient at a time with their open items, **Previous** and **Next**, and **Mark seen**. Other patients cannot be edited by accident while they are off screen. Printing and downloads still include everyone. Seen marks apply to the current day. After marking a patient seen, choose **Next unseen** to skip patients already seen today. It wraps to the start of the list if needed.
 - **Patient list → Update from a new list** matches a refreshed census to the notes you have. Rooms and names that agree are suggested, and anything unclear is yours to choose. Patients missing from the list stay unless you tick **Remove**. Nothing changes until **Update list**, and one Undo reverses it. Kept notes keep their text and heading. Only the bed changes.
 - **Show what changed** (Document options or History) shows the note on screen with added text underlined and removed text struck through. Rounds start against the last version before that day, or the previous rounds document. Choose any other under **Compared with**. **Changes only** hides unchanged sections, and the arrows step through changes. It covers wording and checkboxes, not formatting or comments. Patients are matched by room and heading together. Anything less certain stays separate until you choose **Compare anyway**. The view is read-only, and printing or downloading always gives the plain note.
 - **Handoff sheet** (Document options) gathers bed, primary issue, dispo and open items to copy or print. It notes sections not yet reviewed and leaves comments out.

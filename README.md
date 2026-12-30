@@ -1,6 +1,6 @@
 # Folio
 
-Folio is an offline rich text editor for personal writing and Neuro ICU rounding notes on desktops and tablets. It runs as a single HTML file with fictional examples. It has no account, server, or sync service. One optional feature, **AI skills**, uses the internet and your own API key. It includes **Condense note** and instructions you save yourself.
+Folio is an offline rich text editor for personal writing and Neuro ICU rounding notes on desktops and tablets. It runs as a single HTML file with fictional examples. It has no account, server, or sync service. Two optional features, **AI skills** and **transcribing a dictation**, use the internet and your own API key. AI skills include **Condense note** and instructions you save yourself.
 
 ## Open the app
 
@@ -90,6 +90,7 @@ Typed `•` bullets, `[ ]` and `[x]` boxes become real lists, and `# Problem` li
 - **Handoff sheet** (Document options) opens a table of beds, primary issues, dispo, open items and review warnings. Switch to **Cards** for individual reports. Choose the fields, their order and the types of open items to include. Copy with formatting, copy plain text or print. Choose a patient heading in the preview to return to that note.
 - **Condensed PDF** (Document options) fits multiple patients on each page. Start with every section or choose what to include for the whole list and for individual patients. Adjust the layout in the live preview, then use **Print / Save as PDF**.
 - **Export formatted text** (Document options) copies the rounds, or downloads them as Word, rich text (RTF) or a web page. Section titles are in bold, underlined capitals. Your lines and bullets are joined into paragraphs, in your own words, except in Neuro, which stays as you wrote it. For a short list, choose **Summary and interval history** to export only each patient's room and name, summary and interval history. Choose which patients to include and check the preview before use, since joining adds periods and semicolons. Comments and edit times are left out. If any words would be lost, Folio copies and downloads nothing.
+- **Dictate** (microphone in the rounding bar, or Document options) records an addition for one patient and turns it into text with OpenAI. See below.
 - **AI skills** (Document options) shortens a patient's note, updates its Interval History or runs instructions you saved, with Claude or OpenAI. See below.
 
 ## Customize rounds exports
@@ -146,6 +147,18 @@ A skill is a set of instructions you write once and run on any patient's note. C
 **Send de-identified text only.** The service receives the text and handles it under your API account's terms. Both services can keep requests, usually for about 30 days and longer if a safety system flags them. Folio also asks OpenAI not to save the response for later use. If Claude's safety check declines a note, Claude tries once more with another Claude model.
 
 The key is forgotten when the page closes or reloads, unless you tick **Remember on this device**. A remembered key is stored in this browser without encryption. Clear the tick to remove the saved key for that service. **Clear API keys** removes both services’ keys from this tab and browser storage. Close any other Folio tabs that might still hold a key. Do not remember a key on a shared computer.
+
+## Dictation
+
+1. Start rounding and tap the microphone, or put the cursor in a patient's note and choose **Document options → Dictate**. A red bar names the patient while it records, for up to 10 minutes.
+2. Choose **Stop & transcribe** to send the recording to OpenAI, or **Save for later** to send nothing yet. Moving to the next patient while rounding stops and saves. **Recordings** beside the patient list shows what is waiting.
+3. Read the text next to the recording. Numbers and doses are listed under **Listen again for**, and choosing one selects it in the text. Check drug names yourself.
+4. Choose a section and **Insert**. The text goes below what is there, and one Undo takes it out. **Sort into sections** sends the dictated text to OpenAI and proposes where each part goes. Nothing is inserted until you choose **Insert**.
+
+- **Dictate your own words, without names or other identifiers.** Do not record patients, families or colleagues. Audio is billed to and handled under your OpenAI account's terms. The key is the same one AI skills uses.
+- A recording stays with its patient when beds change or repeat. If that patient is no longer in the list, Folio asks where the text goes.
+- Recordings and their text are stored in this browser without encryption. They are deleted once the text is in a saved note, and are never in backups, downloads or printouts. If the page closes while recording, the last few seconds may be lost.
+- Allow the microphone when the browser asks. Safari may refuse when Folio is opened as a file, so open it from a web address there. Only one Folio tab can record at a time.
 
 ## Edit and review
 

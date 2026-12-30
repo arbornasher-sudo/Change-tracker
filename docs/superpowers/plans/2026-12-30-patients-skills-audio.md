@@ -1,6 +1,6 @@
 # Smarter patient entry, custom skills and audio notes
 
-Date: 2026-12-30. Status: **parts 1 and 2 built**. Parts 3 and 4 are proposed.
+Date: 2026-12-30. Status: **parts 1, 2 and 4A (dictation) built**. Parts 3 and 4B (bedside) are proposed.
 
 **Goal:** Add patients from whatever text is at hand and get a properly formatted note, run your own AI instructions as well as Condense, and record a note for each patient on rounds, by dictation or at the bedside.
 
@@ -190,12 +190,19 @@ Folio splits the text into numbered pieces. The AI returns only numbers: which p
 
 **4A, dictation**
 
-- [ ] **4.1** Add ADR-0005 for sending your own dictation.
-- [ ] **4.2** New `audio-store.js`: `begin`, `append`, `finish`, `list(docId)`, `remove`. Handle storage full, and clips whose document was deleted.
-- [ ] **4.3** New `audio-notes.js`: recorder states, microphone refused, no microphone, interruption, second tab already recording.
-- [ ] **4.4** `transcribe({key, blob, signal})` in `ai-service.js`, with the existing timeout and error handling. Asks for an OpenAI key if there is none.
-- [ ] **4.5** Transcript review, insert, and **Sort into sections** using part 2.
-- [ ] **4.6** Scenario `audio_notes`: right patient with repeated beds, sort and undo during recording, reload in the middle, offline then retry, deletion after insert, nothing in backup, print or download. Chromium uses its fake microphone. WebKit needs a stand-in recorder, so it does not prove Safari works.
+**Built 2026-12-30.** Changes from the plan:
+
+- Away from rounding, **Dictate** is in Document options and Commands instead of the section menu, which only folds sections.
+- A new `audio-view.js` holds the recording bar and the **Recordings** window.
+- Text goes in place of a section's blank line when that is all the section holds. This now also applies to text inserted from a skill.
+- If the note cannot be saved after inserting, the recording is kept and **Insert** goes away, so the text cannot go in twice.
+
+- [x] **4.1** Add ADR-0005 for sending your own dictation.
+- [x] **4.2** New `audio-store.js`: `begin`, `append`, `finish`, `list(docId)`, `remove`. Handle storage full, and clips whose document was deleted.
+- [x] **4.3** New `audio-notes.js`: recorder states, microphone refused, no microphone, interruption, second tab already recording.
+- [x] **4.4** `transcribe({key, blob, signal})` in `ai-service.js`, with the existing timeout and error handling. Asks for an OpenAI key if there is none.
+- [x] **4.5** Transcript review, insert, and **Sort into sections** using part 2.
+- [x] **4.6** Scenario `audio_notes`: right patient with repeated beds, sort and undo during recording, reload in the middle, offline then retry, deletion after insert, nothing in backup, print or download. Chromium uses its fake microphone. WebKit needs a stand-in recorder, so it does not prove Safari works.
 
 **4B, bedside** (after 4A, and after the three items above are confirmed)
 

@@ -4296,7 +4296,390 @@ def custom_skills(browser,width):
     page.context.close()
     print(browser.browser_type.name,'custom skills passed',flush=True)
 
-scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,dashboard,library,customization,task_workflows)
+# Records what goes to a service, and stands in for the microphone where the browser has no fake one.
+SPY = """() => {
+    const real = window.fetch
+    window.sentForms = []
+    window.fetch = async (url,init) => {
+        if (init?.body instanceof FormData) {
+            const fields = []
+            for (const [name,value] of init.body) fields.push([name,typeof value==='string' ? value : {name:value.name,type:value.type,size:value.size}])
+            window.sentForms.push(fields)
+        }
+        return real(url,init)
+    }
+}"""
+STANDIN = """() => {
+    class Track { stop() { this.stopped = true } }
+    navigator.mediaDevices.getUserMedia = async () => { const track = window.track = new Track(); return {getTracks:() => [track],getAudioTracks:() => [track]} }
+    window.MediaRecorder = class {
+        static isTypeSupported(type) { return type.startsWith('audio/mp4') }
+        constructor(stream,{mimeType}) { this.mimeType = mimeType; this.state = 'inactive' }
+        requestData() { this.ondataavailable?.({data:new Blob(['sound'],{type:this.mimeType})}) }
+        start() { this.state = 'recording'; this.timer = setInterval(() => this.requestData(),300) }
+        stop() { clearInterval(this.timer); this.state = 'inactive'; this.requestData(); setTimeout(() => this.onstop?.()) }
+    }
+}"""
+
+def audio_notes(browser,width):
+    kind = browser.browser_type
+    if kind.name!='chromium' or width<1000:
+        run_audio_notes(browser,width,True)
+    else:
+        with kind.launch(args=['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']) as fake:
+            run_audio_notes(fake,width,False)
+    print(kind.name,'dictation passed',flush=True)
+
+def run_audio_notes(browser,width,standin):
+    errors, sent, replies = [], [], []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    page.context.add_init_script('('+SPY+')()')
+    if standin: page.context.add_init_script('('+STANDIN+')()')
+    dialog, body, bar = page.locator('dialog'), page.locator('#editor .tiptap'), page.locator('#recordBar')
+    cards, toast = dialog.locator('.clipCard'), page.locator('#toast')
+    def answer(route):
+        sent.append(route.request.url)
+        reply = replies.pop(0)
+        if reply=='offline': return route.abort()
+        status,data = reply if isinstance(reply,tuple) else (200,reply)
+        route.fulfill(status=status,headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'},json=data)
+    page.context.route(re.compile('^https?:'),answer)
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def field(name,on=dialog):
+        return on.get_by_label(name,exact=True)
+    def options(name):
+        button('Document options').click()
+        button(name).click()
+    def recorded(seconds=1):
+        """Wait until sound has been stored, so a stop cannot find an empty recording."""
+        expect(bar).to_be_visible()
+        page.wait_for_timeout(int(seconds*1000))
+    def stored():
+        return page.evaluate("""async () => {
+            const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+            const db = await wait(indexedDB.open('folio-audio')), tx = db.transaction(['clips','chunks'])
+            const [clips,chunks] = await Promise.all([wait(tx.objectStore('clips').getAll()),wait(tx.objectStore('chunks').getAllKeys())])
+            db.close()
+            return {clips,chunks:chunks.length}
+        }""")
+    def spoken(text):
+        return {'text':text,'languages':[{'code':'en'}],'usage':{'type':'tokens'}}
+    def openai(sections,flags=()):
+        text = json.dumps({'sections':[{'name':name,'text':text} for name,text in sections.items()],'flags':list(flags)})
+        return {'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':text}]}]}
+    first = ('<h1 data-band="patient">Bed 04 <strong>Firstname</strong></h1><p>62F with SAH.</p>'
+        '<h2 data-band="0">Interval history</h2><p></p><h2 data-band="1" data-carried="1000">Neuro</h2><p>Exam stable.</p>')
+    second = '<h1 data-band="patient">Bed 04 <strong>Secondname</strong></h1><p>Potassium 4.1.</p><h2 data-band="1">Neuro</h2><p>Awake.</p>'
+    seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':'List','at':1,'html':first+second}]},
+        {'id':'other','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':'Other list','at':1,'html':'<h1 data-band="patient">Bed 09 <strong>Third</strong></h1><p>Text</p>'}]}]}))
+    heads = body.locator('h1')
+
+    # Record for one of two patients with the same bed. Editing and undo during it do not lose the patient.
+    button('Start rounding').click()
+    button('Dictate').click()
+    recorded()
+    expect(bar).to_contain_text('Bed 04 · Firstname')
+    expect(bar).to_contain_text('Do not say names')
+    expect(bar.locator('.recordTime')).to_have_text(re.compile(r'0:0[1-9]'))
+    owner = heads.first.get_attribute('data-patient-id')
+    assert owner
+    body.locator('p').first.click()
+    page.keyboard.type('Typed ')
+    button('Undo').click()
+    expect(body).not_to_contain_text('Typed')
+    assert heads.first.get_attribute('data-patient-id')==owner
+    page.screenshot(path=artifacts/f'dictate-{width}.png')
+    page.emulate_media(media='print')
+    expect(bar).to_be_hidden()
+    page.emulate_media(media='null')
+    # A reload in the middle keeps what was stored.
+    page.wait_for_timeout(100 if standin else 2600)
+    page.reload()
+    expect(button('Recordings (1)')).to_be_visible()
+    # Moving to another patient stops and saves. Nothing has been sent.
+    button('Start rounding').click()
+    button('Next patient').click()
+    button('Dictate').click()
+    recorded()
+    expect(bar).to_contain_text('Secondname')
+    button('Previous patient').click()
+    expect(bar).to_be_hidden()
+    expect(toast).to_contain_text('Recording saved for Bed 04 · Secondname')
+    button('2 recordings waiting').click()
+    expect(cards).to_have_count(2)
+    expect(cards.nth(0)).to_contain_text('Bed 04 · Firstname')
+    expect(cards.nth(0)).to_contain_text('interrupted')
+    expect(cards.nth(1)).to_contain_text('Bed 04 · Secondname')
+    if not standin:
+        # What was kept can be played, including the interrupted one.
+        for audio in cards.locator('audio').all():
+            audio.evaluate("a => new Promise((y,n) => { a.muted = true; a.onplaying = () => { a.pause(); y() }; a.onerror = () => n(new Error('Not playable')); a.play().catch(n) })")
+    assert not sent
+    assert {c['patientId'] for c in stored()['clips']}=={owner,heads.nth(1).get_attribute('data-patient-id')}
+
+    # Transcribe. A failure keeps the recording. The patient is never named in the request.
+    button('Transcribe',cards.nth(1)).click()
+    expect(dialog.get_by_role('alert').filter(has_text='Enter your OpenAI API key')).to_be_visible()
+    field('OpenAI API key').fill('sk-fake')
+    replies.append('offline')
+    button('Transcribe',cards.nth(1)).click()
+    expect(cards.nth(1).get_by_role('alert')).to_contain_text('Could not reach OpenAI')
+    replies.append(spoken('   '))
+    button('Transcribe',cards.nth(1)).click()
+    expect(cards.nth(1).get_by_role('alert')).to_contain_text('No speech')
+    replies.append(spoken('Started levetiracetam 500 mg BID. Potassium 4.1. <b>Call</b> family.'))
+    button('Transcribe',cards.nth(1)).click()
+    text = field('Dictated text',cards.nth(1))
+    expect(text).to_have_value('Started levetiracetam 500 mg BID. Potassium 4.1. <b>Call</b> family.')
+    assert set(sent)=={'https://api.openai.com/v1/audio/transcriptions'} and len(sent)==3
+    form = page.evaluate('window.sentForms.at(-1)')
+    fields = dict(form)
+    assert fields['model']=='gpt-transcribe' and fields['response_format']=='json' and fields['languages[]']=='en',form
+    assert fields['file']['size']>0 and fields['file']['name']==('dictation.mp4' if standin else 'dictation.webm') and ';' not in fields['file']['type'],form
+    assert sum(name=='keywords[]' for name,_ in form)>20 and not any(c in value for name,value in form if name=='keywords[]' for c in '<>\n')
+    assert not any(word in json.dumps(form) for word in ['Firstname','Secondname','Bed 0'])
+    # Numbers are listed for listening again. Choosing one selects it in the text.
+    values = cards.nth(1).locator('.heard button')
+    expect(values).to_have_text(['500 mg','4.1'])
+    values.first.click()
+    assert text.evaluate('t => t.value.slice(t.selectionStart,t.selectionEnd)')=='500 mg'
+    page.screenshot(path=artifacts/f'recordings-{width}.png')
+    # Edits are kept when the window closes.
+    text.fill('Started levetiracetam 500 mg BID. <b>Call</b> family.')
+    button('Close').click()
+    page.reload()
+    button('Recordings (2)').click()
+    expect(field('Dictated text')).to_have_value('Started levetiracetam 500 mg BID. <b>Call</b> family.')
+    button('Close').click()
+    before = body.inner_html().replace(' style=""','')
+    button('Recordings (2)').click()
+    expect(button('Insert',cards.nth(1))).to_be_disabled()
+    assert field('Insert into',cards.nth(1)).locator('option').all_inner_texts()==['Choose a section','Summary','Neuro']
+    field('Insert into',cards.nth(1)).select_option(label='Neuro')
+    button('Insert',cards.nth(1)).click()
+    expect(cards).to_have_count(1)
+    state = stored()
+    assert [c['patientId'] for c in state['clips']]==[owner],state
+    expect(body.locator('> *').last).to_have_text('Started levetiracetam 500 mg BID. <b>Call</b> family.')
+    expect(body.locator('> *').nth(-2)).to_have_text('Awake.')
+    button('Close').click()
+    assert saved_notes(page)['docs'][0]['versions'][0]['label']=='Dictation added · Bed 04'
+    button('Undo').click()
+    assert body.inner_html().replace(' style=""','')==before
+
+    # Sort one dictation into sections. Only its text is sent. A section the note lacks needs a choice.
+    button('Recordings (1)').click()
+    field('OpenAI API key').fill('sk-fake')
+    replies.append(spoken('No events overnight. Exam stable, SBP goal under 160. Afebrile, vanc trough 15.'))
+    button('Transcribe',cards).click()
+    expect(field('Dictated text')).to_be_visible()
+    replies.append(openai({'INTERVAL HISTORY':'No events overnight.','NEURO':'Exam stable. SBP goal under 140.','ID':'Afebrile.'},['Check the goal.']))
+    with page.expect_request('**/v1/responses') as info:
+        button('Sort into sections',cards).click()
+    request = info.value.post_data_json
+    assert request['input']=='No events overnight. Exam stable, SBP goal under 160. Afebrile, vanc trough 15.' and request['store'] is False
+    assert 'Firstname' not in info.value.post_data and 'SAH' not in request['input']
+    rows = cards.locator('.clipRow')
+    expect(rows).to_have_count(3)
+    assert [r.locator('select option:checked').inner_text() for r in rows.all()]==['Interval history','Neuro','Choose a section']
+    expect(cards).to_contain_text('Check the goal.')
+    expect(cards.locator('.aiCheck')).to_contain_text('Missing after sorting: 160 and 15')
+    expect(cards.locator('.aiCheck')).to_contain_text('Not in your dictation: 140')
+    page.screenshot(path=artifacts/f'sorted-{width}.png')
+    cards.get_by_text('Your dictation before sorting').click()
+    expect(cards.locator('details p')).to_have_text('No events overnight. Exam stable, SBP goal under 160. Afebrile, vanc trough 15.')
+    button('Undo sorting',cards).click()
+    expect(rows).to_have_count(1)
+    replies.append(openai({'INTERVAL HISTORY':'No events overnight.','NEURO':'- Exam stable\n- SBP goal under 160','ID':'Afebrile, vanc trough 15.'}))
+    button('Sort into sections',cards).click()
+    expect(rows).to_have_count(3)
+    expect(cards.locator('.aiCheck')).not_to_contain_text('Missing')
+    expect(button('Insert',cards)).to_be_disabled()
+    field('Insert into',rows.nth(2)).select_option(label='Summary')
+    button('Insert',cards).click()
+    expect(dialog).to_be_hidden()
+    assert stored()=={'clips':[],'chunks':0}
+    expect(button(re.compile('^Recordings'))).to_have_count(0)
+    # An empty section is filled rather than left with a blank line. Existing text stays.
+    assert body.evaluate("b => [...b.children].slice(0,7).map(e => e.localName+':'+e.innerText.trim())")[1:4]==['p:62F with SAH.','p:Afebrile, vanc trough 15.',body.evaluate("b => 'h2:'+b.children[3].innerText.trim()")]
+    expect(body.locator('h2[data-band="0"]+p')).to_have_text('No events overnight.')
+    expect(body.locator('h2[data-band="1"]').first.locator('xpath=following-sibling::p[1]')).to_have_text('Exam stable.')
+    expect(body.locator('li')).to_have_text(['Exam stable','SBP goal under 160'])
+    expect(body.locator('h2[data-band="1"]').first).to_have_attribute('data-carried','1000')
+    button('Undo').click()
+    assert body.inner_html().replace(' style=""','')==before
+
+    # From the cursor, without rounding. Stop & transcribe opens the text at once.
+    body.locator('h1').first.click()
+    options('Dictate')
+    recorded()
+    replies.append(spoken('Private transcript.'))
+    button('Stop & transcribe').click()
+    expect(field('Dictated text')).to_have_value('Private transcript.')
+    button('Close').click()
+    # Recordings and their text stay out of backups and downloads.
+    with page.expect_download() as info:
+        options('Download HTML')
+    html = info.value.path().read_text(encoding='utf-8')
+    assert 'Private transcript' not in html and 'Recordings (' not in html and 'recordBar' not in html.split('<body>')[1]
+    if button('Open sidebar').is_visible(): button('Open sidebar').click()
+    button('Backup').click()
+    expect(dialog).to_contain_text('Recordings are not included')
+    with page.expect_download() as info:
+        button('Download backup').click()
+    assert 'Private transcript' not in info.value.path().read_text(encoding='utf-8')
+    button('Close').click()
+    if width<1000: button('Collapse sidebar').click()
+
+    # The patient is gone, so Folio asks. It never falls back to the bed.
+    page.once('dialog',lambda d:d.accept())
+    page.locator('#tag').click()
+    dialog.get_by_role('button',name='Remove bed 04',exact=True).first.click()
+    expect(heads).to_have_count(1)
+    button('Recordings (1)').click()
+    expect(cards).to_contain_text('no longer in this list')
+    expect(field('Insert into')).to_have_count(0)
+    field('Patient').select_option(label='Bed 04 · Secondname')
+    expect(field('Insert into')).to_be_visible()
+    # Deleting asks first.
+    page.once('dialog',lambda d:d.dismiss())
+    button('Delete',cards).click()
+    expect(cards).to_have_count(1)
+    page.once('dialog',lambda d:d.accept())
+    button('Delete',cards).click()
+    expect(dialog).to_be_hidden()
+    assert stored()=={'clips':[],'chunks':0}
+
+    # One recording at a time across tabs. Another document stops it and shows where it belongs.
+    body.locator('h1').first.click()
+    options('Dictate')
+    recorded()
+    second_tab = page.context.new_page()
+    second_tab.goto(url)
+    button('Document options',second_tab).click()
+    button('Dictate',second_tab).click()
+    expect(second_tab.locator('dialog')).to_contain_text('Another Folio tab is recording')
+    second_tab.close()
+    if button('Open sidebar').is_visible(): button('Open sidebar').click()
+    page.locator('nav').get_by_role('button',name='Other list',exact=True).click()
+    expect(bar).to_be_hidden()
+    button('Recordings (1)').click()
+    expect(cards).to_contain_text('List')
+    expect(field('Insert into')).to_have_count(0)
+    button('Open List',cards).click()
+    expect(page.locator('#name')).to_have_text('List')
+
+    # A second tab that still shows a recording cannot insert it again.
+    button('Recordings (1)').click()
+    replies.append(spoken('Inserted once.'))
+    button('Transcribe',cards).click()
+    field('Insert into').select_option(label='Neuro')
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-audio'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['clips'],'readwrite'), clips = tx.objectStore('clips')
+        await new Promise(y => { const r = clips.getAll(); r.onsuccess = () => { window.kept = r.result; clips.clear() }; tx.oncomplete = y })
+        db.close()
+    }""")
+    button('Insert',cards).click()
+    expect(cards.get_by_role('alert')).to_contain_text('another tab')
+    expect(body).not_to_contain_text('Inserted once.')
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-audio'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['clips'],'readwrite')
+        window.kept.forEach(clip => tx.objectStore('clips').put(clip))
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    button('Close').click()
+    # A note that cannot be saved keeps the recording, and the text goes in only once.
+    button('Recordings (1)').click()
+    field('Insert into').select_option(label='Neuro')
+    page.evaluate("() => { const put = IDBObjectStore.prototype.put; window.mend = () => IDBObjectStore.prototype.put = put; IDBObjectStore.prototype.put = function(...args) { if (this.name==='docs') throw new DOMException('full','QuotaExceededError'); return put.apply(this,args) } }")
+    button('Insert',cards).click()
+    expect(cards.get_by_role('alert')).to_contain_text('not saved yet')
+    expect(button('Insert',cards)).to_have_count(0)
+    expect(body.get_by_text('Inserted once.')).to_have_count(1)
+    assert len(stored()['clips'])==1
+    page.evaluate('() => window.mend()')
+    button('Close').click()
+    expect(page.locator('#status')).to_have_text('Saved locally',timeout=30000)
+    button('Undo').click()
+    # The document is gone, so the text can go to a patient in the one that is open.
+    page.reload()
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-audio'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['clips'],'readwrite'), clips = tx.objectStore('clips')
+        clips.getAll().onsuccess = e => e.target.result.forEach(clip => clips.put({...clip,docId:'gone'}))
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    page.reload()
+    button('Recordings (1)').click()
+    expect(cards).to_contain_text('no longer here')
+    field('Patient').select_option(label='Bed 04 · Secondname')
+    expect(field('Insert into')).to_be_visible()
+    button('Close').click()
+
+    # A new patient that sorts above this one during the recording does not change whose it is.
+    add_list(page,'1234 Lateexample 67M\n\nNeuro: ok')
+    body.locator('h1',has_text='Lateexample').click()
+    options('Dictate')
+    recorded()
+    add_list(page,'1100 Earlyexample 50M\n\nNeuro: ok')
+    assert [re.search('Secondname|Early|Late',t)[0] for t in heads.all_text_contents()]==['Secondname','Early','Late']
+    button('Stop & transcribe').click()
+    expect(dialog.get_by_role('alert').filter(has_text='Enter your OpenAI API key')).to_be_visible()
+    field('OpenAI API key').fill('sk-fake')
+    late = cards.filter(has_text='Lateexample')
+    replies.append(spoken('Moved with its patient.'))
+    button('Transcribe',late).click()
+    field('Insert into',late).select_option(label='Neuro')
+    button('Insert',late).click()
+    expect(cards).to_have_count(1)
+    button('Close').click()
+    expect(body.locator('h1',has_text='Lateexample').locator('xpath=following-sibling::p[last()]')).to_have_text('Moved with its patient.')
+    expect(body.locator('h1',has_text='Earlyexample').locator('xpath=following-sibling::h1/preceding-sibling::*[1]').last).not_to_have_text('Moved with its patient.')
+
+    # Problems with the microphone or storage are said, and nothing pretends to record.
+    def refuse(name):
+        page.evaluate("name => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('x',name) } }",name)
+    body.locator('h1').first.click()
+    for name,words in [('NotAllowedError','not allowed to use the microphone'),('NotFoundError','No microphone'),('NotReadableError','could not be started')]:
+        refuse(name)
+        options('Dictate')
+        expect(dialog).to_contain_text(words)
+        expect(bar).to_be_hidden()
+        button('Close').click()
+    assert len(stored()['clips'])==1
+    page.reload()
+    body.locator('h1').first.click()
+    options('Dictate')
+    recorded()
+    page.evaluate("() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function(...args) { if (this.name==='chunks') throw new DOMException('full','QuotaExceededError'); return put.apply(this,args) } }")
+    if not standin: page.evaluate("() => dispatchEvent(new Event('focus'))")
+    expect(bar).to_be_hidden(timeout=8000)
+    # Real recorders are stopped after their first stored part, the stand-in before or after it.
+    kept = [c for c in stored()['clips'] if c.get('docId')=='test'][1:]
+    expect(toast).to_contain_text('The first part is saved' if kept else 'nothing was saved')
+    page.reload()
+    # Ten minutes is the limit.
+    if standin:
+        page.clock.install()
+        page.reload()
+        body.locator('h1').first.click()
+        options('Dictate')
+        expect(bar).to_be_visible()
+        page.clock.run_for(9*60*1000)
+        expect(bar.locator('.recordTime')).to_have_text(re.compile('^(8:5|9:0)'))
+        page.clock.run_for(70*1000)
+        expect(bar).to_be_hidden()
+        expect(toast).to_contain_text('10 minutes')
+    assert not errors,errors
+    page.context.close()
+
+scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

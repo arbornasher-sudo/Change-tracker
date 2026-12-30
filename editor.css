@@ -186,7 +186,7 @@ dialog::backdrop{background:#1628224d}
   :root{background:white}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   html,body,main,#work,#scroll,article{display:block!important;overflow:visible!important;height:auto;min-height:0;padding:0!important;margin:0!important;background:white;border:0;box-shadow:none;max-width:none}
-  #sidebar,#shade,header,#banner,#tools,#versions,#toast,#tag,#openItems,#carried,#round,#roundBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
+  #sidebar,#shade,header,#banner,#tools,#versions,#toast,#tag,#openItems,#carried,#recordings,#round,#roundBar,#recordBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
   .rounds #printList{display:block}
   .rounds .metadata{border-bottom:2px solid #ffd966;margin-bottom:10px;padding-bottom:8px}
   #title{font:700 18pt Arial;letter-spacing:0}
@@ -330,6 +330,39 @@ nav>button.match span{flex:1}
 .roundItems button{flex-shrink:1;max-width:100%;min-height:36px;background:#fff8e1;font-size:13px;line-height:1.35;padding:5px 10px}
 .roundItems svg{width:15px}
 .rounding :is(#title,.metadata){display:none}
+#recordBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;flex:none;padding:10px clamp(10px,3vw,40px);background:#fdecea;border-bottom:1px solid #e3b4ac;color:#6f1d12}
+#recordBar[hidden]{display:none}
+.recordName{display:flex;flex-wrap:wrap;align-items:center;gap:2px 9px;flex:1 1 260px;min-width:0}
+.recordName strong{overflow-wrap:anywhere}
+.recordName small{flex-basis:100%;font-size:13px}
+.recordName i{width:12px;height:12px;border-radius:50%;background:#c22a18;animation:recording 1.6s ease-in-out infinite}
+@keyframes recording{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.recordName i{animation:none}}
+.recordTime{font-variant-numeric:tabular-nums;font-weight:600}
+.recordActions{display:flex;gap:8px}
+.recordActions button{min-height:46px;padding:0 14px}
+.recordActions button:not(.primary){border:1px solid #d39d93;color:inherit}
+.clips{display:flex;flex-direction:column;gap:12px}
+#contents .clips :is(p,small){margin:0;line-height:1.5}
+.clips>.outlined{align-self:flex-start}
+.clipKey{border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.clipKey summary{font-weight:550;cursor:pointer}
+.clipKey[open] summary{margin-bottom:10px}
+.clipCard{border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
+.clipTop{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}
+.clipTop h3{margin:0;font-size:16px;color:var(--green)}
+.clipCard audio{width:100%;height:44px}
+.clipCard .condensedProblem:empty{display:none}
+.clipRows{display:flex;flex-direction:column;gap:14px}
+.clipRow textarea{display:block;width:100%;font:16px/1.5 Arial,sans-serif;color:var(--ink);background:white;border:1px solid var(--line);border-radius:7px;padding:10px 12px;resize:vertical;margin-top:8px}
+.heard{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.heard button{min-height:36px;padding:0 10px;border:1px solid #c9b98a;background:#fff8e1;color:#5f4500;font-size:14px}
+.clipCard .editActions{flex-wrap:wrap}
+.clipCard summary{cursor:pointer;font-weight:550;min-height:32px}
+.clipCard .spoken{white-space:pre-wrap}
+.clipCard .editActions button{min-height:44px;flex:1 1 auto;white-space:nowrap}
+.clipCard .editActions button:not(.primary){border:1px solid var(--line);font-weight:550}
+.clipCard button:disabled{opacity:.55;cursor:default}
 #contents small.seenNote{color:var(--green);margin:-2px 0 4px}
 
 /* Text carried from an earlier day */
@@ -1019,6 +1052,11 @@ dialog:has(.appearancePanel){width:min(560px,96vw)}
 @media screen {
   .dark .reviewNav{background:#1c2825}
   .dark .aiPlan.attention{color:#ffba97}
+  .dark #recordBar{background:#43241f;border-color:#6b3b33;color:#ffd5cc}
+  .dark .recordName i{background:#ff7d68}
+  .dark .recordActions button:not(.primary){border-color:#8a5449}
+  .dark .heard button{background:#483a21;border-color:#6d5a35;color:#ffe2ae}
+  .dark .clipCard audio{color-scheme:dark}
   .dark .aiRefine,.dark .runLog{background:#243530;border-color:#3a5249}
   .dark .aiRefine.done{background:#1f3830;border-color:#3b7562}
   .dark .refineOutgoing,.dark .runLogBody{background:#182320;color:var(--ink);border-color:#3a5249}

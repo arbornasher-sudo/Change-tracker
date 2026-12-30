@@ -10,6 +10,8 @@ const bands = new Map([['ONE-LINER',null],...['INTERVAL HISTORY','NEURO','CV','R
 export const sectionKeys = [...bands.keys()]
 export const intervalKey = 'INTERVAL HISTORY'
 export const changesTitle = 'CHANGES SINCE EARLIER NOTE'
+// The kind of section a name in a reply stands for, as in statusSections().
+export const bandOf = key => bands.get(key) ?? 'patient'
 const keyOf = band => sectionKeys.find(key => bands.get(key)===(band ?? null))
 
 // Struck-out text is marked, so it is never read as current.

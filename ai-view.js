@@ -23,6 +23,23 @@ function readSettings(jobs) {
   }
   return settings
 }
+// Dictation uses the same keys and models. `remembered` asks only for a key saved on this device.
+export function serviceKey(id,remembered=false) {
+  return readSettings(new Map()).keys[id] ?? (remembered ? '' : typed[id] ?? '')
+}
+export const serviceModel = id => readSettings(new Map()).models[id]
+// Returns false if the browser did not take the change.
+export function keepServiceKey(id,key,remember) {
+  typed[id] = key
+  let saved
+  try { saved = JSON.parse(local.get(storageKey)) } catch {}
+  if (!remember && saved?.keys?.[id]===undefined) return true
+  const keys = {...saved?.keys}
+  if (remember) keys[id] = key
+  else delete keys[id]
+  const value = JSON.stringify({...saved,keys})
+  return local.set(storageKey,value) && local.get(storageKey)===value
+}
 function field(name,input) {
   const label = element('label','','aiField')
   label.append(element('span',name),input)

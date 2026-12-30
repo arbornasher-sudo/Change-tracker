@@ -12,7 +12,7 @@ files = [
     'README.md', 'AGENTS.md', '.superdesign/design-system.md', '.gitignore',
     'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
     'page.html', 'editor.css', 'editor.js', 'appearance.js', 'annotations.js', 'timed-edits.js',
-    'rounds-paste.js', 'tidy.js', 'add-patients.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'export-options.js', 'export-view.js', 'handoff.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-agent.js', 'ai-service.js', 'ai-view.js', 'ai-review.js', 'ai-text-review.js', 'skills.js', 'skills-view.js', 'rounding.js', 'patient-list.js', 'workspace.js', 'storage.js', 'samples.js', 'test_editor.py', 'index.html',
+    'rounds-paste.js', 'tidy.js', 'add-patients.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'export-options.js', 'export-view.js', 'handoff.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-agent.js', 'ai-service.js', 'ai-view.js', 'ai-review.js', 'ai-text-review.js', 'audio-store.js', 'audio-notes.js', 'audio-view.js', 'skills.js', 'skills-view.js', 'rounding.js', 'patient-list.js', 'workspace.js', 'storage.js', 'samples.js', 'test_editor.py', 'index.html',
 ]
 contents = {name: (root / name).read_bytes() for name in files}
 licenses = {}

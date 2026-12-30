@@ -1,4 +1,5 @@
 import { losses, complete, checkNote, noteBold, noteHtml, compareValues, toPlain } from './ai-notes.js'
+import { MAX_REFINEMENTS, buildRefinement } from './ai-agent.js'
 import { element, action } from './condensed-view.js'
 import { countOf } from './compare-view.js'
 
@@ -54,7 +55,7 @@ const titleFor = key => key==='ONE-LINER' ? 'Summary' : key==='INTERVAL HISTORY'
 
 // One independent working draft per patient. Only an explicit replacement writes
 // to the editor. Copy, value checks and replacement all use the same selection.
-export function reviewCard({card,top,source,reply,only,manual,canReplace,onReplace,onCopy,cancelCopy}) {
+export function reviewCard({card,top,source,reply,only,manual,canReplace,onReplace,onCopy,cancelCopy,onRefine,noteIndex,onChecked}) {
   const original = new Map(source.sections.map(s=>[s.key,s.text]))
   const base = only ? {sections:[]} : source
   const proposal = manual ? {sections:source.sections,kept:[]} :
@@ -66,10 +67,19 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
     const draft = locked || toPlain(before)===text ? before : text
     return {key,before,draft,initial:draft,locked,use:before!==draft}
   })
-  const missing = proposal.kept.filter(key=>!source.excluded.has(key))
+  let missing = proposal.kept.filter(key=>!source.excluded.has(key))
+  let refinementsUsed = 0, refining = false, refinementNote = '', previewOpen = false
+  let metaUsage = reply.usage ? {inputTokens:reply.usage.inputTokens || 0,outputTokens:reply.usage.outputTokens || 0} : null
+  let totalDurationMs = reply.durationMs || 0
+  let fallbackModel = reply.responseModel && reply.requestedModel && reply.responseModel!==reply.requestedModel ? reply.responseModel : ''
+  const flagsList = [...reply.flags]
+
+  const flagsBox = element('div','','aiFlags')
+  const metaLine = element('small','','aiMeta')
   const choices = element('div','','reviewChoices'), summary = element('div','','reviewSummary')
   const status = element('strong'), guidance = element('small')
   const panel = element('div','','sectionPanel'), checks = element('div','','aiCheck')
+  const refineBox = element('div','','aiRefine')
   const pair = element('div','','aiPair'), actions = element('div','','editActions')
   const warning = element('small'), error = element('p','','condensedProblem')
   const comparison = element('div','','reviewConcerns')
@@ -78,13 +88,18 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
   choices.role = 'group'
   choices.ariaLabel = 'Review sections'
   let active, applied = false, result, after, text
-  card.replaceChildren(top)
-  if (reply.flags.length) {
-    const flags = element('div','','aiFlags'), items = element('ul')
-    items.append(...reply.flags.map(flag => element('li',flag)))
-    flags.append(element('strong','Points to check'),items)
-    card.append(flags)
+
+  function renderFlags() {
+    flagsBox.replaceChildren()
+    flagsBox.hidden = !flagsList.length
+    if (!flagsList.length) return
+    const items = element('ul')
+    items.append(...flagsList.map(flag => element('li',flag)))
+    flagsBox.append(element('strong','Points to check'),items)
   }
+
+  card.replaceChildren(top,metaLine,flagsBox)
+  renderFlags()
   if (source.repeated.size) {
     card.append(element('p','Repeated headings stay in their original positions in the editor. The text preview groups them together.','attention'))
   }
@@ -96,7 +111,7 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
   summary.append(status,keep,use)
   guidance.textContent = manual ? 'Edit one or more sections here. Nothing is sent. Changes stay in this review until you apply them.' :
     'Choose a section to compare or edit. Check the final wording and any missing events before use.'
-  card.append(summary,guidance,choices,panel,comparison,checks,pair,warning,error,actions)
+  card.append(summary,guidance,choices,panel,comparison,refineBox,checks,pair,warning,error,actions)
   for (const row of rows) {
     row.pick = action('',()=>{
       open(active===row ? null : row)
@@ -169,6 +184,118 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
     }
     draw()
   }
+
+  function refinementTargets(attention) {
+    const targets = []
+    for (const [row,notes] of attention) {
+      if (!row.locked) targets.push({key:row.key,before:row.before,draft:row.draft,issues:notes})
+    }
+    for (const key of missing) {
+      const row = rows.find(item=>item.key===key)
+      if (row && !row.locked && !row.use && !targets.some(t=>t.key===key))
+        targets.push({key:row.key,before:row.before,draft:'',issues:['Section was omitted from the previous reply']})
+    }
+    return targets
+  }
+
+  async function runRefinement(payload,beforeTargetCount) {
+    if (refining || refinementsUsed>=MAX_REFINEMENTS || !onRefine) return
+    error.textContent = ''
+    refining = true
+    draw()
+    try {
+      const refined = await onRefine({source,keys:payload.keys,text:payload.text,estTokens:payload.estTokens,noteIndex})
+      refinementsUsed += 1
+      refining = false
+      if (refined.usage) {
+        metaUsage = {
+          inputTokens:(metaUsage?.inputTokens || 0)+(refined.usage.inputTokens || 0),
+          outputTokens:(metaUsage?.outputTokens || 0)+(refined.usage.outputTokens || 0),
+        }
+      }
+      if (refined.durationMs) totalDurationMs += refined.durationMs
+      if (refined.responseModel && refined.requestedModel && refined.responseModel!==refined.requestedModel)
+        fallbackModel = refined.responseModel
+      for (const {key,text:raw} of refined.sections) {
+        if (!payload.keys.includes(key)) continue
+        const clean = toPlain(raw).split('\n').map(line=>line.trimEnd()).filter(line=>line.trim()).join('\n')
+        const row = rows.find(item=>item.key===key)
+        if (!row || row.locked || !clean) continue
+        row.draft = toPlain(row.before)===clean ? row.before : clean
+        row.use = row.draft!==row.before
+        missing = missing.filter(item=>item!==key)
+      }
+      for (const flag of refined.flags || []) {
+        if (!flagsList.includes(flag)) flagsList.push(flag)
+      }
+      renderFlags()
+      const remaining = rows.filter(row=>!row.locked &&
+        ((row.use && concerns(row.before,row.draft).length) || (missing.includes(row.key) && !row.use))).length
+      const resolved = Math.max(0,beforeTargetCount-remaining)
+      refinementNote = remaining ?
+        'Resolved '+resolved+' of '+countOf(beforeTargetCount,'flagged section')+'; '+countOf(remaining,'section')+' still needs review. Edit remaining differences locally.' :
+        'All '+countOf(beforeTargetCount,'flagged section')+' cleared automated checks. Read the final wording before use.'
+      open(active)
+    } catch (err) {
+      refining = false
+      if (err?.name!=='AbortError') error.textContent = err.message
+      draw()
+    }
+  }
+
+  function drawMeta() {
+    if (manual || (!metaUsage && !refinementsUsed && !fallbackModel)) {
+      metaLine.hidden = true
+      metaLine.textContent = ''
+      return
+    }
+    const parts = ['Pass '+(1+refinementsUsed)+' of '+(1+MAX_REFINEMENTS)]
+    if (metaUsage) parts.push(metaUsage.inputTokens.toLocaleString()+' in / '+metaUsage.outputTokens.toLocaleString()+' out tokens')
+    if (totalDurationMs) parts.push((totalDurationMs/1000).toFixed(1)+' s')
+    if (fallbackModel) parts.push('Fallback model: '+fallbackModel)
+    metaLine.hidden = false
+    metaLine.textContent = parts.join(' · ')
+  }
+
+  function drawRefine(attention) {
+    refineBox.replaceChildren()
+    refineBox.className = 'aiRefine'
+    if (manual || !onRefine || applied) {
+      refineBox.hidden = true
+      return
+    }
+    if (refining) {
+      refineBox.hidden = false
+      const busy = element('p','Refining flagged sections…','refineWaiting')
+      busy.role = 'status'
+      refineBox.append(busy)
+      return
+    }
+    if (refinementsUsed>=MAX_REFINEMENTS) {
+      refineBox.hidden = false
+      refineBox.classList.add('done')
+      refineBox.append(element('strong','Refinement limit reached ('+refinementsUsed+' of '+MAX_REFINEMENTS+' pass used)'),
+        element('small',refinementNote))
+      return
+    }
+    const targets = refinementTargets(attention)
+    const payload = buildRefinement({source,targets,only})
+    if (!payload) {
+      refineBox.hidden = true
+      return
+    }
+    refineBox.hidden = false
+    const head = element('div','','reviewSummary')
+    const go = action('Refine flagged sections',()=>runRefinement(payload,targets.length))
+    head.append(element('strong','Refine flagged sections ('+MAX_REFINEMENTS+' pass max)'),
+      element('small',countOf(payload.keys.length,'section')+' · ~'+payload.estTokens.toLocaleString()+' est. tokens'),go)
+    const details = element('details')
+    details.open = previewOpen
+    details.ontoggle = () => { previewOpen = details.open }
+    details.append(element('summary','Preview exact refinement request'),element('pre',payload.text,'refineOutgoing'))
+    refineBox.append(head,details)
+  }
+
   function draw() {
     cancelCopy()
     copy.textContent = 'Copy'
@@ -182,23 +309,24 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
       const differences = row.draft && row.draft!==row.before ? concerns(row.before,row.draft) : []
       if (row.use && differences.length) attention.push([row,differences])
       row.pick.ariaPressed = String(row===active)
-      row.pick.disabled = applied
+      row.pick.disabled = applied || refining
       row.pick.classList.toggle('hasConcern',row.use && !!differences.length)
       row.pick.lastChild.textContent = row.locked ? 'Protected' : !row.use ? (row.before ? 'Original' : 'Omitted') :
         (row.draft!==row.initial ? 'Edited' : 'Draft')+(differences.length ? ' · Check' : '')
       row.pick.ariaDescription = row.pick.lastChild.textContent
       if (row===active && !row.locked) {
         row.toggle.textContent = row.use ? (row.before ? 'Keep original' : 'Omit section') : 'Use draft'
-        row.toggle.disabled = !row.draft || row.before===row.draft
-        row.reset.disabled = row.draft===row.initial
+        row.toggle.disabled = refining || !row.draft || row.before===row.draft
+        row.reset.disabled = refining || row.draft===row.initial
         row.hint.textContent = !row.draft ? 'An empty draft leaves the original unchanged.' :
           row.draft===row.before ? 'No changes in this section.' : row.use ? 'Using the draft in the final text.' : 'Draft excluded from the final text.'
       }
     }
+    drawMeta()
     guidance.hidden = applied
     status.textContent = applied ? 'Applied to note' : countOf(selected.length,'section')+' changed'
-    keep.disabled = !selected.length
-    use.disabled = !rows.some(row=>!row.use && !row.locked && row.draft && row.draft!==row.before)
+    keep.disabled = refining || !selected.length
+    use.disabled = refining || !rows.some(row=>!row.use && !row.locked && row.draft && row.draft!==row.before)
     keep.hidden = use.hidden = applied || rows.length<2
     comparison.replaceChildren()
     comparison.hidden = !attention.length
@@ -206,12 +334,13 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
       comparison.append(element('strong','Check these sections'))
       for (const [row,notes] of attention) {
         const link = action(titleFor(row.key),()=>{open(row); panel.scrollIntoView({block:'nearest'})})
-        link.disabled = applied
+        link.disabled = applied || refining
         const line = element('div')
         line.append(link,element('span',notes.join(' · ')))
         comparison.append(line)
       }
     }
+    drawRefine(attention)
     const check = checkNote(source,sections,only)
     text = check.after
     checks.replaceChildren()
@@ -224,6 +353,7 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
     checks.classList.toggle('attention',!!checks.childElementCount)
     if (selected.length) note('Automated checks can miss changes in meaning, values and events.')
     checks.hidden = !checks.childElementCount
+    onChecked?.({missingSections:missing.length,valueIssues:check.missing.length+check.added.length+check.fewer.length+attention.length})
     const before = marked(check.before,check.sourceMarks,'aiSource')
     after = marked(text,check.resultMarks,'aiResult',noteBold(sections))
     const names = only ? ['Earlier text and changes','Updated Interval History'] : ['Original','Final text']
@@ -239,8 +369,8 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
     const lost = losses(source,accepted)
     warning.hidden = !canReplace || !lost.length || applied
     warning.textContent = warning.hidden ? '' : 'Replacing removes the '+lost.join(', and the ')+' in '+(only ? 'Interval History' : 'this note')+'. Undo brings them back.'
-    replace.disabled = applied || !selected.length
-    copy.disabled = !text
+    replace.disabled = applied || refining || !selected.length
+    copy.disabled = refining || !text
   }
   open(manual ? rows.find(r=>!r.locked) : null)
 }

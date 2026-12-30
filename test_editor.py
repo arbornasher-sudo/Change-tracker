@@ -2900,12 +2900,12 @@ def condense_ai(browser,width):
     saved = saved_notes(page)['docs'][0]
     assert len(saved['versions'])==2 and saved['versions'][0]['label']=='Condensed with AI · Bed 04',saved['versions'][0]
     assert 'sk-fictional-key' not in json.dumps(saved)
-    body.press('Control+z')
+    body.press('ControlOrMeta+z')
     expect(body).to_contain_text('Heparin 5000 units BID.')
     expect(body.locator('[data-comment]')).to_have_text('about the scan')
     expect(body.locator('h2').first).to_have_attribute('data-carried','1000')
     assert body.inner_html().replace(' style=""','')==before
-    body.press('Control+Shift+z')
+    body.press('ControlOrMeta+Shift+z')
     expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO Neuro ICU')
     # The page forgets a key that was not remembered.
     assert page.evaluate("Object.values(localStorage).concat(Object.values(sessionStorage)).join().includes('sk-fictional')") is False
@@ -2968,7 +2968,7 @@ def condense_ai(browser,width):
     button('Close',dialog).click()
     expect(body).to_contain_text('POD 2. K 4.1.')
     expect(body.locator('h1')).to_have_count(2)
-    body.press('Control+z')
+    body.press('ControlOrMeta+z')
     expect(body).to_contain_text('Nimodipine 60 mg every 4 hours')
     expect(body).to_contain_text('POD 2. K 4.1.')
 
@@ -3218,7 +3218,7 @@ def ai_changes(browser,width):
     expect(body.locator('[data-comment]')).to_have_text('EVD open at 15.')
     expect(body.locator('s')).to_have_text('Heparin 5000 units BID.')
     assert saved_notes(page)['docs'][0]['versions'][0]['label']=='Interval History updated with AI · Bed 04'
-    body.press('Control+z')
+    body.press('ControlOrMeta+z')
     assert body.inner_html().replace(' style=""','')==before.replace(' style=""','')
 
     # Another section in the reply is not used. No events leaves the note alone.
@@ -3643,7 +3643,204 @@ def task_workflows(browser,width):
     page.context.close()
     print(browser.browser_type.name,'task creation, filters and section views passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,dashboard,library,customization,task_workflows)
+def ai_guardrails(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    dialog, body = page.locator('dialog'), page.locator('.tiptap')
+    cards, patients = dialog.locator('.aiCard'), dialog.locator('.condensedSettings summary')
+    sent, replies, held = [], [], []
+    def answer(route):
+        req = route.request
+        sent.append({'url':req.url,'body':req.post_data_json,'text':req.post_data})
+        reply = replies.pop(0)
+        if callable(reply):
+            reply = reply(req.post_data_json)
+        if reply=='never':
+            held.append(route)
+            return
+        if isinstance(reply,tuple) and len(reply)==3:
+            status,data,extra = reply
+            headers = {'access-control-allow-origin':'*','access-control-expose-headers':'retry-after',**extra}
+        elif isinstance(reply,tuple):
+            status,data = reply
+            headers = {'access-control-allow-origin':'*'}
+        else:
+            status,data = 200,reply
+            headers = {'access-control-allow-origin':'*'}
+        route.fulfill(status=status,headers=headers,json=data)
+    page.context.route(re.compile('^https?:'),answer)
+    def claude(sections,flags=(),usage=None,model=None):
+        payload = {'type':'message','stop_reason':'end_turn','content':[{'type':'text','text':json.dumps({'sections':[{'name':k,'text':v} for k,v in sections.items()],'flags':list(flags)})}]}
+        if usage: payload['usage'] = usage
+        if model: payload['model'] = model
+        return payload
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def patient(bed,name,text,pid):
+        return f'<h1 data-band="patient" data-patient-id="{pid}">Bed {bed} <strong>{name}</strong></h1>{text}'
+    def load(*notes):
+        if dialog.is_visible():
+            button('Close',dialog).click()
+        seed(page,json.dumps({'docs':[{'id':'guard','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':'Guardrail rounds','at':1,'html':''.join(notes)}]}]}))
+    def open_form():
+        button('Document options').click()
+        button('Condense with AI').click()
+
+    p1 = patient('04','Hiddenname',
+        '<p>SSN 123-45-6789 FIN 987654 https://chart.example.org/p1</p>'
+        '<h2 data-band="1">Neuro</h2><p><span data-comment="c1" data-message="Private remark" data-created="2026-01-01T00:00:00Z" data-resolved="false">Nimodipine 60 mg q4h, no seizure.</span></p>'
+        '<h2 data-band="3">Resp</h2><p>PEEP 5, FiO2 40%.</p>'
+        '<h2 data-band="5">GI</h2><p>Tube feeds 45 mL/hr.</p>','p1')
+    p2 = patient('05','Secondname','<p>POD 1. Na 138.</p>','p2')
+    p3 = patient('06','Thirdname','<p>POD 2. Na 139.</p>','p3')
+    p4 = patient('07','Fourthname','<p>POD 3. Na 140.</p>','p4')
+    load(p1,p2,p3,p4)
+    open_form()
+
+    # Expanded local privacy hints catch SSN, FIN/record number and web links, with no false positives on clinical sections.
+    hint = dialog.locator('.privacyHint')
+    for label in ['SSN','record number','web link']:
+        expect(hint).to_contain_text(label)
+    dialog.locator('.sendScope summary').click()
+    dialog.get_by_label('ONE-LINER',exact=True).uncheck()
+    expect(hint).to_have_count(0)
+    button('Include all',dialog).click()
+
+    # Pre-send token plan and hard Max requests per run guardrail block oversized batches before any network call.
+    patients.click()
+    button('Select all',dialog).click()
+    expect(dialog.locator('.aiPlan')).to_contain_text('Plan: 4 requests')
+    expect(dialog.locator('.aiPlan')).to_contain_text('est. input tokens')
+    dialog.get_by_label('Max requests per run').select_option('3')
+    expect(dialog.locator('.aiPlan')).to_contain_text('Exceeds limit of 3.')
+    dialog.get_by_label('Claude API key').fill('sk-fictional-key')
+    button('Send 4 notes to Claude',dialog).click()
+    expect(dialog.get_by_role('alert')).to_contain_text('above your limit of 3')
+    assert not sent
+    dialog.get_by_label('Max requests per run').select_option('10')
+
+    # Multi-patient circuit breaker pauses unstarted queue items on 429 and surfaces Retry-After + token/fallback telemetry.
+    def rate_reply(body):
+        text = body['messages'][0]['content']
+        if 'Nimodipine' in text:
+            return (429,{'error':{'message':'slow down'}},{'retry-after':'45'})
+        if 'Na 138' in text:
+            return claude({'ONE-LINER':'POD 1. Na 138.'},usage={'input_tokens':210,'output_tokens':95},model='claude-sonnet-5-6')
+        return claude({'ONE-LINER':'POD 2. Na 139.'},usage={'input_tokens':210,'output_tokens':95})
+    replies.extend([rate_reply,rate_reply,rate_reply])
+    button('Send 4 notes to Claude',dialog).click()
+    expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    assert len(sent)==3,len(sent)
+    expect(cards.nth(0).get_by_role('alert')).to_contain_text('Wait about 45 s')
+    expect(cards.nth(3)).to_contain_text('Paused after a rate limit response')
+    expect(cards.nth(1).locator('.aiMeta')).to_contain_text('Fallback model: claude-sonnet-5-6')
+    expect(dialog.locator('.reviewProgress')).to_contain_text('2 of 4 ready')
+    expect(dialog.locator('.reviewProgress')).to_contain_text('420 in / 190 out tokens')
+    expect(button('Resume paused',dialog)).to_be_visible()
+    replies.extend([claude({'ONE-LINER':'SSN 123-45-6789 FIN 987654 https://chart.example.org/p1','NEURO':'Nimodipine 60 mg q4h, no seizure.','RESP':'PEEP 5, FiO2 40%.','GI':'TF 45 mL/hr.'}),
+        claude({'ONE-LINER':'POD 3. Na 140.'})])
+    button('Resume paused',dialog).click()
+    expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    expect(dialog.locator('.reviewProgress')).to_contain_text('4 of 4 ready')
+
+    # Stop remaining cancels in-flight/queued requests while preserving already completed cards.
+    button('Back',dialog).click()
+    def stop_reply(body):
+        return claude({'ONE-LINER':'POD 1. Na 138.'}) if 'Na 138' in body['messages'][0]['content'] else 'never'
+    replies.extend([stop_reply,stop_reply,stop_reply,stop_reply])
+    button('Send 4 notes to Claude',dialog).click()
+    expect(button('Replace note',cards.nth(1))).to_be_visible()
+    button('Stop remaining',dialog).click()
+    expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    expect(button('Replace note',cards.nth(1))).to_be_visible()
+    expect(cards.nth(0)).to_contain_text('Stopped before finishing.')
+    expect(button('Retry failed',dialog)).to_be_visible()
+    while held:
+        try: held.pop().abort()
+        except Error: pass
+    button('Close',dialog).click()
+
+    # Bounded 1-pass reflection sends only flagged/omitted sections, enforces schema, updates checks, and logs redacted telemetry.
+    load(p1)
+    open_form()
+    dialog.get_by_label('Claude API key').fill('sk-fictional-key')
+    dialog.locator('.sendScope summary').click()
+    dialog.get_by_label('ONE-LINER',exact=True).uncheck()
+    sent.clear()
+    replies.append(claude({'NEURO':'Nimodipine 60 mcg q4h. Seizure.','RESP':'PEEP 5, FiO2 40%.','GI':''},
+        usage={'input_tokens':300,'output_tokens':120}))
+    button('Send to Claude',dialog).click()
+    expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    refine_box = cards.locator('.aiRefine')
+    expect(refine_box).to_contain_text('Refine flagged sections (1 pass max)')
+    expect(refine_box).to_contain_text('2 sections')
+    refine_box.locator('summary').click()
+    refine_preview = refine_box.locator('.refineOutgoing').inner_text()
+    assert '[NEURO]' in refine_preview and '[GI]' in refine_preview and '60 mg' in refine_preview,refine_preview
+    for leak in ['[RESP]','[ONE-LINER]','Hiddenname','Bed 04','Private remark','123-45-6789']:
+        assert leak not in refine_preview,leak
+    # Out-of-scope section in refinement reply is rejected and does not consume the 1-pass budget.
+    replies.append(claude({'RESP':'Unauthorized change'}))
+    button('Refine flagged sections',refine_box).click()
+    expect(cards.get_by_role('alert')).to_contain_text('could not be read')
+    expect(button('Refine flagged sections',refine_box)).to_be_visible()
+    # Valid refinement fixes flagged sections, enforces the 1-pass cap, and accumulates usage.
+    replies.append(claude({'NEURO':'Nimodipine 60 mg q4h, no seizure.','GI':'TF 45 mL/hr.'},
+        usage={'input_tokens':180,'output_tokens':70}))
+    button('Refine flagged sections',refine_box).click()
+    expect(refine_box).to_contain_text('Refinement limit reached (1 of 1 pass used)')
+    expect(button('Refine flagged sections',refine_box)).to_have_count(0)
+    expect(cards.locator('.reviewConcerns')).to_be_hidden()
+    expect(cards.locator('.aiMeta')).to_contain_text('Pass 2 of 2')
+    expect(cards.locator('.aiMeta')).to_contain_text('480 in / 190 out tokens')
+    assert sent[-1]['body']['output_config']['format']['schema']['properties']['sections']['items']['properties']['name']['enum']==['NEURO','GI']
+    page.screenshot(path=artifacts / f'folio-ai-guardrails-{width}.png')
+
+    # Redacted structured Run log records telemetry and never leaks note text, patient labels, comments or keys.
+    dialog.locator('.runLog summary').click()
+    log_text = dialog.locator('.runLogBody').inner_text()
+    log_data = json.loads(log_text)
+    assert log_data['redacted'] is True and log_data['summary']['refinements']==1,log_data
+    assert log_data['summary']['inputTokens']==480 and log_data['summary']['outputTokens']==190,log_data
+    for secret in ['Hiddenname','Bed 04','Nimodipine','Private remark','sk-fictional-key','123-45-6789']:
+        assert secret not in log_text,secret
+
+    # Replace note applies refined sections cleanly and undoes in one step.
+    button('Replace note',cards).click()
+    expect(button('Replaced',cards)).to_be_disabled()
+    button('Close',dialog).click()
+    expect(body).to_contain_text('Nimodipine 60 mg q4h, no seizure.')
+    expect(body).to_contain_text('TF 45 mL/hr.')
+    expect(body).to_contain_text('SSN 123-45-6789')
+    body.press('ControlOrMeta+z')
+    expect(body).to_contain_text('Tube feeds 45 mL/hr.')
+    assert not errors,errors
+    page.context.close()
+
+    # Per-request timeout aborts a stalled API call with an actionable error.
+    timeout_errors, timeout_held = [], []
+    tpage = start(browser,width,timeout_errors)
+    tpage.clock.install()
+    tpage.context.route(re.compile('^https?:'),lambda route: timeout_held.append(route))
+    tdialog = tpage.locator('dialog')
+    tpage.get_by_role('button',name='Document options',exact=True).click()
+    tpage.get_by_role('button',name='Condense with AI',exact=True).click()
+    tdialog.get_by_label('Claude API key').fill('sk-timeout-key')
+    tdialog.get_by_role('button',name='Send to Claude',exact=True).click()
+    expect(tdialog.locator('.aiWaiting')).to_have_text('Condensing…')
+    tpage.clock.fast_forward(91000)
+    expect(tdialog.locator('.aiCard').get_by_role('alert')).to_contain_text('took too long to respond')
+    expect(tdialog.locator('.aiCard').get_by_role('button',name='Try again',exact=True)).to_be_visible()
+    while timeout_held:
+        try: timeout_held.pop().abort()
+        except Error: pass
+    assert not timeout_errors,timeout_errors
+    tpage.context.close()
+    print(browser.browser_type.name,'AI guardrails, bounded reflection and redacted run log passed',flush=True)
+
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

@@ -1,6 +1,7 @@
 import { reviewCard } from './ai-review.js'
 import { readSources, readChanges, changeText, sectionKeys, sectionText, intervalKey } from './ai-notes.js'
-import { providers, tasks, condense } from './ai-service.js'
+import { providers, tasks, condense, refine } from './ai-service.js'
+import { DEFAULT_MAX_REQUESTS, REQUEST_LIMITS, estimateTokens, planSummary, privacyKinds, pauseReason, createRunLog } from './ai-agent.js'
 import { element, action, checkbox, group, patientChoice } from './condensed-view.js'
 import { countOf } from './compare-view.js'
 import { local } from './storage.js'
@@ -12,7 +13,8 @@ function readSettings() {
   let saved
   try { saved = JSON.parse(local.get(storageKey)) } catch {}
   const settings = {provider:Object.hasOwn(providers,saved?.provider) ? saved.provider : 'claude',models:{},keys:{},
-    task:Object.hasOwn(tasks,saved?.task) ? saved.task : 'condense',changes:saved?.changes!==false}
+    task:Object.hasOwn(tasks,saved?.task) ? saved.task : 'condense',changes:saved?.changes!==false,
+    maxRequests:REQUEST_LIMITS.includes(saved?.maxRequests) ? saved.maxRequests : DEFAULT_MAX_REQUESTS}
   for (const [id,{models}] of Object.entries(providers)) {
     settings.models[id] = models.some(([model]) => model===saved?.models?.[id]) ? saved.models[id] : models[0][0]
     if (typeof saved?.keys?.[id]==='string') settings.keys[id] = saved.keys[id]
@@ -74,6 +76,9 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   const jobs = Object.entries(tasks).map(([id,{name}]) => ({id,pick:action(name,() => { settings.task = id; save(); update() })}))
   const recent = checkbox('Send recent changes',on => { settings.changes = on; save(); update() }), since = element('small',compared)
   const model = element('select'), key = element('input'), keyName = element('span'), keyField = field('',key)
+  const maxReq = element('select')
+  for (const cap of REQUEST_LIMITS) maxReq.add(new Option(countOf(cap,'note'),String(cap),false,cap===settings.maxRequests))
+  maxReq.onchange = () => { settings.maxRequests = Number(maxReq.value); save(); update() }
   keyField.firstChild.replaceWith(keyName)
   key.type = 'password'
   key.autocomplete = 'off'
@@ -117,12 +122,12 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   const reset = action('Include all',()=>{excluded.clear(); update()})
   scope.append(scopeTitle,element('small','Applies to every selected patient and their recent changes. Check the exact text below for details also mentioned in other sections.'),scopeFields,reset)
   preview.append(scope,exact)
-  const {list,sync} = patientChoice(sources,chosen,update), where = element('small'), submit = action('',send,'primary')
-  controls.append(group('Task',...jobs.map(({pick}) => pick)),recent.label,since,group('Service',...services.map(({pick}) => pick)),field('Model',model),keyField,remember.label,
+  const {list,sync} = patientChoice(sources,chosen,update), where = element('small'), planInfo = element('small','','aiPlan'), submit = action('',send,'primary')
+  controls.append(group('Task',...jobs.map(({pick}) => pick)),recent.label,since,group('Service',...services.map(({pick}) => pick)),field('Model',model),field('Max requests per run',maxReq),keyField,remember.label,
     element('small','A remembered key is stored in this browser without encryption. It is never in a note, backup or export.'),
     forget,storageMessage,list)
   const actions = element('div','','aiSettings sendActions')
-  actions.append(where,submit,problem,offline,
+  actions.append(planInfo,where,submit,problem,offline,
     element('small','Review locally opens the selected notes for editing and comparison without sending anything or using a key.'))
   form.append(controls,preview,actions)
   root.append(form)
@@ -144,11 +149,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   }
   // Local hints only. Never record matches or claim that a note is de-identified.
   function privacyHint(text) {
-    const kinds = []
-    if (/[\w.+-]{1,64}@[\w.-]+\.[a-z]{2,}/i.test(text)) kinds.push('email address')
-    if (/(?:^|\D)(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/.test(text)) kinds.push('phone number')
-    if (/\b(?:mrn|medical record (?:number|no\.?))\s*[:#-]?\s*\d{4,}/i.test(text)) kinds.push('record number')
-    if (/\b(?:dob|date of birth)\s*[:#-]?\s*\d/i.test(text)) kinds.push('birth date')
+    const kinds = privacyKinds(text)
     return kinds.length ? [element('p','Check for possible identifying information before sending ('+kinds.join(', ')+').','privacyHint')] : []
   }
   function update() {
@@ -160,6 +161,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     recent.input.disabled = !changes
     services.forEach(({id,pick}) => pick.ariaPressed = String(id===settings.provider))
     model.replaceChildren(...models.map(([value,label]) => new Option(label,value,false,value===settings.models[settings.provider])))
+    maxReq.value = String(settings.maxRequests)
     keyName.textContent = name+' API key'
     remember.input.checked = settings.provider in settings.keys
     key.value = settings.keys[settings.provider] ?? typed[settings.provider] ?? ''
@@ -177,6 +179,14 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       input.checked = !excluded.has(id)
     }
     reset.disabled = !excluded.size
+    const plan = planSummary(notes,tasks[settings.task].rules)
+    planInfo.hidden = !notes.length
+    const overLimit = notes.length>settings.maxRequests
+    planInfo.classList.toggle('attention',overLimit || !!plan.oversized.length)
+    planInfo.textContent = !notes.length ? '' :
+      'Plan: '+countOf(plan.count,'request')+' · ~'+plan.estTotalTokens.toLocaleString()+' est. input tokens (incl. rules)'+
+      (overLimit ? ' · Exceeds limit of '+settings.maxRequests+'.' :
+        plan.oversized.length ? ' · Large note detected; review sections before sending.' : '')
     where.textContent = 'Goes to '+host+' and is billed to your '+company+' API account. Send de-identified text only.'
     submit.textContent = (notes.length>1 ? 'Send '+countOf(notes.length,'note') : 'Send')+' to '+name
     problem.textContent = ''
@@ -209,17 +219,23 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     }
     if (!notes.length && excluded.size) return problem.textContent = 'Include a written section and any changes needed for this task.'
     if (!notes.length) return problem.textContent = only() ? 'Choose at least one patient with recent changes.' : 'Choose at least one patient with a written note.'
+    if (notes.length>settings.maxRequests) {
+      problem.textContent = 'Selected '+countOf(notes.length,'note')+', above your limit of '+settings.maxRequests+'. Raise Max requests per run or select fewer patients.'
+      return maxReq.focus()
+    }
     problem.textContent = ''
     review(notes,{provider:settings.provider,task:settings.task,key:secret,model:settings.models[settings.provider]})
   }
 
   function review(notes,options) {
     const run = running = new AbortController(), page = element('div','','aiReview')
-    const waiting = notes.map(source => {
+    const runLog = options.manual ? null : createRunLog()
+    let batch = new AbortController(), circuitPaused = null
+    const waiting = notes.map((source,idx) => {
       const card = element('section','','aiCard')
       card.ariaLabel = 'Bed '+source.bed+' · '+source.label
       page.append(card)
-      return {source,card}
+      return {source,card,noteIndex:idx+1,state:options.manual ? 'ready' : 'waiting'}
     })
     const back = action('Back',() => {
       stop()
@@ -231,6 +247,15 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     })
     const nav = element('div','','reviewNav')
     nav.append(back,element('strong',options.manual ? 'Local review · Nothing sent' : providers[options.provider].name+' · '+tasks[options.task].name))
+    const progress = element('small','','reviewProgress')
+    progress.role = 'status'
+    const stopBtn = action('Stop remaining',stopRemaining)
+    const retryBtn = action('Retry failed',retryPending)
+    if (!options.manual) {
+      stopBtn.hidden = true
+      retryBtn.hidden = true
+      nav.append(progress,stopBtn,retryBtn)
+    }
     if (waiting.length>1) {
       const jump = element('select')
       jump.ariaLabel = 'Jump to review'
@@ -247,39 +272,197 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       nav.append(jump)
     }
     page.prepend(nav)
-    form.hidden = true
-    root.append(page)
-    back.focus()
-    async function ask({source,card}) {
+
+    let logSummary, logPre, logCopy
+    if (!options.manual) {
+      const logBox = element('details','','runLog')
+      logSummary = element('summary','Run log · 0 events (redacted)')
+      logPre = element('pre','','runLogBody')
+      logCopy = action('Copy redacted log',()=>{
+        const json = runLog.toJSON()
+        logCopy.textContent = onCopy(logPre,'<pre>'+json.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</pre>',json) ? 'Copied' : 'Press ⌘C or Ctrl+C to copy'
+      })
+      logBox.append(logSummary,
+        element('small','Records only status, timing, token counts and check counts. Note text, patient labels, comments and API keys are never logged.'),
+        logCopy,logPre)
+      page.append(logBox)
+    }
+
+    function syncNav() {
+      if (options.manual) return
+      const ready = waiting.filter(item=>item.state==='ready').length
+      const active = waiting.filter(item=>item.state==='running' || item.state==='waiting').length
+      const pending = waiting.filter(item=>item.state==='error' || item.state==='paused' || item.state==='stopped').length
+      const totals = runLog.totals()
+      const parts = [ready+' of '+waiting.length+' ready']
+      if (active) parts.push(active+' active')
+      if (pending) parts.push(pending+(circuitPaused ? ' paused/failed' : ' failed/stopped'))
+      if (totals.inputTokens || totals.outputTokens)
+        parts.push(totals.inputTokens.toLocaleString()+' in / '+totals.outputTokens.toLocaleString()+' out tokens')
+      progress.textContent = parts.join(' · ')
+      stopBtn.hidden = !active
+      retryBtn.hidden = !!active || !pending
+      retryBtn.textContent = waiting.some(item=>item.state==='paused') ? 'Resume paused' : 'Retry failed'
+      logSummary.textContent = 'Run log · '+countOf(runLog.events.length,'event')+' (redacted)'
+      logPre.textContent = runLog.toJSON()
+      logCopy.textContent = 'Copy redacted log'
+    }
+
+    function chainSignal(extra) {
+      const combined = new AbortController()
+      const cancel = () => combined.abort()
+      for (const sig of [run.signal,extra]) {
+        if (!sig) continue
+        if (sig.aborted) { combined.abort(); break }
+        sig.addEventListener('abort',cancel,{once:true})
+      }
+      return {
+        signal:combined.signal,
+        cleanup() {
+          run.signal.removeEventListener('abort',cancel)
+          extra?.removeEventListener('abort',cancel)
+        },
+      }
+    }
+
+    const queue = []
+    function stopRemaining() {
+      batch.abort()
+      for (const item of queue.splice(0)) {
+        item.state = 'stopped'
+        const top = element('h3',item.card.ariaLabel)
+        item.card.replaceChildren(top,element('p','Stopped before sending.'),action('Try again',() => runSingle(item),'aiAgain'))
+        runLog.record({note:item.noteIndex,phase:'initial',provider:options.provider,model:options.model,task:options.task,status:'stopped'})
+      }
+      syncNav()
+    }
+    function pauseQueue(reason) {
+      if (circuitPaused || !queue.length) return
+      circuitPaused = reason
+      const detail = reason==='auth' ?
+        'Paused after an API key error on another note. Check your key or try again.' :
+        'Paused after a rate limit response on another note. Wait a moment, then resume or try again.'
+      for (const item of queue.splice(0)) {
+        item.state = 'paused'
+        const top = element('h3',item.card.ariaLabel)
+        item.card.replaceChildren(top,element('p',detail),action('Try again',() => runSingle(item),'aiAgain'))
+        runLog.record({note:item.noteIndex,phase:'circuit_break',provider:options.provider,model:options.model,task:options.task,status:'paused',errorCode:reason})
+      }
+      syncNav()
+    }
+
+    async function doRefine({source,keys,text,estTokens,noteIndex}) {
+      const {signal,cleanup} = chainSignal()
+      try {
+        const reply = await refine(options.provider,{key:options.key,model:options.model,text,keys,signal})
+        runLog.record({note:noteIndex,phase:'refine',provider:options.provider,model:options.model,
+          responseModel:reply.responseModel,task:'refine',status:'ok',durationMs:reply.durationMs,
+          estInputTokens:estTokens,inputTokens:reply.usage?.inputTokens,outputTokens:reply.usage?.outputTokens,
+          sectionCount:reply.sections.length,flagCount:reply.flags.length})
+        syncNav()
+        return {...reply,requestedModel:options.model}
+      } catch (error) {
+        if (!run.signal.aborted) {
+          runLog.record({note:noteIndex,phase:'refine',provider:options.provider,model:options.model,
+            task:'refine',status:'error',httpStatus:error.status,errorCode:error.code})
+          syncNav()
+        }
+        throw error
+      } finally { cleanup() }
+    }
+
+    async function ask(item,batchSignal) {
+      const {source,card,noteIndex} = item
       const top = element('h3',card.ariaLabel)
+      const estTokens = estimateTokens(source.outgoing)+estimateTokens(tasks[options.task]?.rules || '')
       try {
         const show = reply=>reviewCard({card,top,source,reply,only:options.task==='interval',manual:options.manual,
-          canReplace,onCopy,cancelCopy,onReplace(...args) {
+          canReplace,onCopy,cancelCopy,noteIndex,onRefine:options.manual ? null : doRefine,onReplace(...args) {
             if (!onReplace(...args)) return false
             // Do not offer to resend an obsolete snapshot after a replacement.
             back.textContent = 'Close review'
             back.onclick = ()=>root.closest('dialog').close()
             return true
+          },onChecked(stats) {
+            if (!runLog || !stats) return
+            const last = runLog.events.findLast(ev=>ev.note===noteIndex && ev.status==='ok')
+            if (last) {
+              last.missingSections = stats.missingSections
+              last.valueIssues = stats.valueIssues
+              syncNav()
+            }
           }})
         if (options.manual) return show({flags:[]})
+        item.state = 'running'
         card.replaceChildren(top,element('p',options.task==='interval' ? 'Updating…' : 'Condensing…','aiWaiting'))
         card.lastChild.role = 'status'
-        const reply = await condense(options.provider,{...options,text:source.outgoing,signal:run.signal})
-        if (!run.signal.aborted) show(reply)
+        syncNav()
+        const {signal,cleanup} = chainSignal(batchSignal)
+        let reply
+        try {
+          reply = await condense(options.provider,{...options,text:source.outgoing,signal})
+        } finally { cleanup() }
+        if (run.signal.aborted) return
+        item.state = 'ready'
+        runLog.record({note:noteIndex,phase:'initial',provider:options.provider,model:options.model,
+          responseModel:reply.responseModel,task:options.task,status:'ok',durationMs:reply.durationMs,
+          estInputTokens:estTokens,inputTokens:reply.usage?.inputTokens,outputTokens:reply.usage?.outputTokens,
+          sectionCount:reply.sections.length,flagCount:reply.flags.length})
+        show({...reply,requestedModel:options.model})
+        syncNav()
       } catch (error) {
         if (run.signal.aborted) return
+        if (batchSignal?.aborted) {
+          item.state = 'stopped'
+          card.replaceChildren(top,element('p','Stopped before finishing.'),action('Try again',() => runSingle(item),'aiAgain'))
+          runLog.record({note:noteIndex,phase:'initial',provider:options.provider,model:options.model,task:options.task,status:'stopped'})
+          syncNav()
+          return
+        }
+        item.state = 'error'
+        runLog.record({note:noteIndex,phase:'initial',provider:options.provider,model:options.model,task:options.task,
+          status:'error',httpStatus:error.status,errorCode:error.code})
         const message = element('p',error.message,'condensedProblem')
         message.role = 'alert'
-        card.replaceChildren(top,message,action('Try again',() => ask({source,card}),'aiAgain'))
+        card.replaceChildren(top,message,action('Try again',() => runSingle(item),'aiAgain'))
+        const reason = pauseReason(error)
+        if (reason && waiting.length>1) pauseQueue(reason)
+        syncNav()
       }
     }
-    // A few at a time, so a long list does not run into a rate limit.
-    waiting.forEach(({source,card}) => card.append(element('h3',card.ariaLabel),element('p','Waiting…','aiWaiting')))
-    const queue = [...waiting]
-    async function work() {
-      while (queue.length && !run.signal.aborted) await ask(queue.shift())
+
+    function runSingle(item) {
+      if (run.signal.aborted) return
+      ask(item,null)
     }
-    for (let i=0;i<3;i++) work()
+
+    function startBatch(items) {
+      if (!items.length || run.signal.aborted) return
+      batch = new AbortController()
+      circuitPaused = null
+      const batchSignal = batch.signal
+      for (const item of items) {
+        item.state = 'waiting'
+        item.card.replaceChildren(element('h3',item.card.ariaLabel),element('p','Waiting…','aiWaiting'))
+        queue.push(item)
+      }
+      syncNav()
+      async function work() {
+        while (queue.length && !run.signal.aborted && !batchSignal.aborted) await ask(queue.shift(),batchSignal)
+      }
+      for (let i=0;i<Math.min(3,items.length);i++) work()
+    }
+
+    function retryPending() {
+      const pending = waiting.filter(item=>item.state==='error' || item.state==='paused' || item.state==='stopped')
+      startBatch(pending)
+    }
+
+    form.hidden = true
+    root.append(page)
+    back.focus()
+    if (options.manual) waiting.forEach(item => ask(item,null))
+    else startBatch(waiting)
   }
 
   function stop() {

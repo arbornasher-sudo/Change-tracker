@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-two scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-three scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -48,9 +48,10 @@ The export command does not run the tests. Run them separately. The standalone f
 | `formatted-files.js` | HTML, RTF, Word and plain text writers. Each reads its own output back |
 | `formatted-view.js` | Formatted export dialog: patient choice, preview, copy and downloads |
 | `ai-notes.js` | Condense with AI: a patient's note as labelled text, its recent changes, the value check, bold text, and the replacement |
-| `ai-service.js` | Tasks and their rules, services and models, requests, reading replies and error messages |
-| `ai-view.js` | AI request scope, provider settings, exact text preview and local review entry points |
-| `ai-review.js` | Section drafts, local checks, final preview, copy and replacement controls |
+| `ai-agent.js` | AI guardrails: offline token/budget estimates, expanded local privacy hints, circuit-breaker rules, bounded refinement payloads and redacted run log |
+| `ai-service.js` | Tasks and their rules, services and models, timeouts, `Retry-After` parsing, usage telemetry, requests, bounded refinement, reading replies and error messages |
+| `ai-view.js` | AI request scope, request budget cap, provider settings, exact text preview, batch stop/resume, redacted run log and local review entry points |
+| `ai-review.js` | Section drafts, local checks, bounded 1-pass reflection, token/pass telemetry, final preview, copy and replacement controls |
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
@@ -90,7 +91,9 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
 - The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout. **Summary and interval history** leaves parts out before the check text is read, says so in the title and file name, and is never the starting choice.
-- Condense with AI sends only after **Send**, only the text shown, and one request for each patient. Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
+- Condense with AI sends only after **Send**, only the text shown, and one request for each patient (capped by the user's **Max requests per run** limit). Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
+- Multi-patient runs enforce a per-request timeout, allow stopping remaining requests without discarding completed cards, and pause unstarted queued notes on `401`/`403` or `429` responses instead of hammering the API. The redacted **Run log** records only primitive status, timing, token and check counts — never note text, patient labels, bed numbers, comments or keys.
+- **Refine flagged sections** is strictly user-initiated, previews the exact payload before sending, sends only flagged or omitted non-locked sections (never clean, excluded or repeated sections), enforces a strict schema restricted to those keys, and caps refinement at 1 pass per patient card.
 - A reply is untrusted. Check its shape, add it as text only, and use nothing from a cut-off or declined one. `complete()` keeps the original text of a section that did not come back. `compareValues()` checks numbers, dose units, comparisons, checkboxes and `***`, not wording, so never describe a note as verified. A value found only in removed text is marked `earlier`, never treated as matching the note.
 - `replaceNote()` replaces only what differs, in one undo step. Keep repeated headings and excluded sections intact. The final preview, value checks, clipboard and replacement share one selection of drafts. Untouched headings keep their times. The `condensed` metadata keeps carried-forward status, since condensing is not a review.
 - Page boxes in `paperSizes` were checked on an iPad for Letter. Safari controls its own margins, so test a real iPad before making them larger.
@@ -122,6 +125,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `condense_ai` | Both services with intercepted replies, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
 | `section_review` | Local and AI review, privacy hints, excluded current and earlier text, swapped values, wording cues, partial edits, clipboard, undo and reload |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |
+| `ai_guardrails` | Request budget cap, token estimates, expanded privacy hints, stop remaining, auth/rate-limit circuit breaker, Retry-After, timeout, bounded 1-pass reflection and redacted run log |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
 | `dashboard` | Rounding dashboard, section folds, task completion and display preferences |
 | `library` | Search, templates, snippets, pins and library backup |

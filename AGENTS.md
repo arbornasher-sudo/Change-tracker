@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs fifteen scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs eighteen scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -39,7 +39,10 @@ The export command does not run the tests. Run them separately. The standalone f
 | `compare.js` | Outline of a note with word positions, line and word comparison, patient pairing (`pairNotes()`), match suggestions for a new list |
 | `compare-view.js` | Read-only view of a comparison: marks on the newer note, match prompts and patients missing from it |
 | `condensed.js` | Condensed pages: clean blocks from the note, column filling, splitting, and the check that no text is missing |
-| `condensed-view.js` | Condensed PDF dialog: settings, patient choice, preview and printing |
+| `condensed-view.js` | Shared controls and the basic picker used by formatted export and AI |
+| `export-view.js` | Condensed PDF and handoff dialogs, selection and overrides, page preview and print lifecycle |
+| `export-options.js` | Validated local layout settings, presets and migration of legacy PDF settings |
+| `handoff.js` | Open items, handoff rows and cards, table pagination and clipboard verification |
 | `formatted.js` | Formatted export: the note as blocks of styled text, the rules for joining lines, and the check against the note |
 | `formatted-files.js` | HTML, RTF, Word and plain text writers. Each reads its own output back |
 | `formatted-view.js` | Formatted export dialog: patient choice, preview, copy and downloads |
@@ -81,6 +84,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
 - `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
 - The comparison is a second, read-only view. The live editor stays in the page, hidden on screen only, so print and download never contain marks or old text. Keep it out of storage. A failed comparison must say so and never read as "No text changes". Avoid "new", "removed" and "discharged" for patients, since the note cannot show that.
+- Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
 - The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout. **Summary and interval history** leaves parts out before the check text is read, says so in the title and file name, and is never the starting choice.
 - Condense with AI sends only after **Send**, only the text shown, and one request for each patient. Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
@@ -109,6 +113,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
 | `handoff` | Sheet contents, copy, print and comment privacy |
 | `condensed` | All text on the pages, continued patients, long lists and tables, each setting, paper sizes, patient choice, remembered and damaged settings, comment privacy, blocked printing when text is missing |
+| `export_options` | Individual PDF sections, landscape, presets, repeated beds, filtered handoff, clipboard formats, continuation rows and cards |
 | `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, summary and interval history alone, Word, RTF, HTML and copied text, symbols, merged cells, comment privacy, refusal when text is missing |
 | `condense_ai` | Both services with intercepted replies, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |

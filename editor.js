@@ -27,7 +27,8 @@ import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
-import { condensedForm } from './condensed-view.js'
+import { exportForm } from './export-view.js'
+import { collectItems } from './handoff.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
 import { readSources, replaceNote } from './ai-notes.js'
@@ -212,7 +213,16 @@ function resizeTitle() {
   title.style.height = 'auto'
   title.style.height = title.scrollHeight + 'px'
 }
-new ResizeObserver(()=>requestAnimationFrame(resizeTitle)).observe($('article').parentElement)
+// Print mode changes the scroll area's height. Resizing its child during the same
+// observer delivery feeds that change back to WebKit. Only reflow for width changes.
+let titleWidth
+new ResizeObserver(([entry]) => {
+  const {width} = entry.contentRect
+  if (width!==titleWidth) {
+    titleWidth = width
+    if (width) requestAnimationFrame(resizeTitle)
+  }
+}).observe($('article').parentElement)
 function updateName() {
   $('#name').textContent = nameOf(current.versions[preview])
   document.title = $('#name').textContent + ' · Folio'
@@ -1037,25 +1047,7 @@ $('#tag').onclick = () => {
   filter.focus()
 }
 // Unchecked tasks, *** placeholders and review flags, in room order.
-function openItems() {
-  const {doc} = editor.state, items = []
-  let flags = false
-  doc.forEach((node,offset) => {
-    if (node.attrs.band || headingRoom(node)) flags = node.attrs.band === 'flags'
-    function visit(node,pos) {
-      if (node.type.name === 'taskItem' && node.attrs.checked) return false
-      if (!node.isTextblock) return
-      const {parent} = doc.resolve(pos)
-      const text = node.textContent.trim()
-      const task = parent.type.name === 'taskItem' && parent.firstChild === node
-      const flagged = flags && node.attrs.band !== 'flags' && !/^(?:none|n\/a|[–—-]+)\.?$/i.test(text)
-      if (text && (task || flagged || text.includes('***'))) items.push({text,from:pos+1,to:pos+1+node.content.size,
-        task:task ? doc.resolve(pos).before() : null,flagged,placeholder:text.includes('***')})
-    }
-    if (visit(node,offset) !== false) node.descendants((child,pos) => visit(child,offset+1+pos))
-  })
-  return items
-}
+function openItems() { return collectItems(editor.state.doc) }
 function tabRow(entries,selected,change) {
   const tabs = element('div','','tabs')
   for (const [key,label] of entries) {
@@ -1554,7 +1546,7 @@ function copyRich(source,html,text) {
   let copied = false
   function put(event) {
     event.clipboardData.setData('text/plain',text)
-    event.clipboardData.setData('text/html',html)
+    if (html!=null) event.clipboardData.setData('text/html',html)
     event.preventDefault()
     event.stopPropagation()
     copied = true
@@ -1565,66 +1557,7 @@ function copyRich(source,html,text) {
   document.execCommand('copy')
   return copied
 }
-// One compact page for handoff. Comments are never included.
-function handoffRows() {
-  const {byPos} = progress()
-  const rows = outline(editor.state.doc).map(({pos,bed,label,parts}) => {
-    // Text before the first patient has no position of its own.
-    const group = byPos.get(pos)
-    return {bed,label,pos,dispo:parts.filter(p => p.band==='dispo').flatMap(p => p.lines),
-      items:group.items.map(item=>item.text),stale:group.waiting.length}
-  })
-  const [general,...rooms] = rows
-  rooms.sort(byRoom)
-  return {general,rooms}
-}
-function handoffSheet() {
-  const {general,rooms} = handoffRows()
-  const heading = nameOf(current.versions[preview])
-  const when = shortTime(Date.now())
-  const stale = n => countOf(n,'section')+' carried forward, not reviewed'
-  const sheet = element('div','','handoff'), table = element('table',''), top = table.createTHead().insertRow()
-  sheet.append(element('h2',heading),element('p','Handoff · '+when))
-  if (general.items.length) sheet.append(element('p','General: '+general.items.join('; ')))
-  for (const name of ['Bed','Patient / primary issue','Dispo','Open items']) top.append(element('th',name))
-  const body = table.createTBody(), text = [heading,'Handoff · '+when]
-  if (general.items.length) text.push('',...general.items.map(item => '- '+item))
-  for (const room of rooms) {
-    const row = body.insertRow(), list = element('ul','')
-    row.append(element('td',room.bed),element('td',room.label),element('td',room.dispo.join('\n') || '—'))
-    list.append(...room.items.map(item => element('li',item)))
-    const last = row.insertCell()
-    last.append(room.items.length ? list : '—')
-    if (room.stale) last.append(element('small',stale(room.stale)))
-    text.push('','Bed '+room.bed+' · '+room.label)
-    if (room.dispo.length) text.push('Dispo: '+room.dispo.join(' / '))
-    text.push(...room.items.map(item => '- '+item))
-    if (room.stale) text.push('('+stale(room.stale)+')')
-  }
-  sheet.append(table)
-  // Borders have to travel inside the copied markup.
-  const rich = sheet.cloneNode(true)
-  rich.querySelector('table').style.borderCollapse = 'collapse'
-  for (const cell of rich.querySelectorAll('th,td')) cell.style.cssText = 'border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:top'
-  const copy = button('Copy',Copy,() => {
-    const copied = copyRich(sheet,rich.outerHTML,text.join('\n'))
-    copy.querySelector('span').textContent = copied ? 'Copied' : 'Press ⌘C or Ctrl+C to copy'
-  })
-  copy.className = 'primary'
-  const actions = element('div','','editActions')
-  actions.append(copy,button('Print',Printer,() => window.print()))
-  // While this dialog is open, printing produces the sheet instead of the full notes.
-  $('#printSheet').replaceChildren(sheet.cloneNode(true))
-  // Keep navigation controls out of the copied and printed sheets.
-  rooms.forEach((room,i)=>{
-    const cell = body.rows[i].cells[1]
-    cell.replaceChildren(button(room.label || 'Open note',ChevronRight,()=>jump(room.pos)))
-    if (room.stale) body.rows[i].className = 'hasReview'
-  })
-  document.body.classList.add('printHandoff')
-  openDialog('Handoff sheet',element('small','Dispo and open items for each patient. Check it against the notes before use.'),sheet,actions)
-  dialog.className = 'wide'
-}
+function handoffSheet() { showExport(true) }
 function exportFormatted() {
   const title = nameOf(current.versions[preview])
   const form = formattedForm({doc:editor.state.doc,title,onCopy:copyRich,
@@ -1677,14 +1610,18 @@ function applyCondensed(i,source,result,only) {
   return true
 }
 let condensing
-function condensedPdf() {
-  const form = condensedForm({doc:editor.state.doc,title:nameOf(current.versions[preview]),date:dateText(current.created),
-    container:$('#condensedPages'),onFull() { dialog.close(); stopCondensing(); window.print() }})
+function condensedPdf() { showExport(false) }
+function showExport(handoff) {
+  const form = exportForm({handoff,doc:editor.state.doc,byPos:progress().byPos,onPatient:jump,title:nameOf(current.versions[preview]),date:dateText(current.created),
+    time:shortTime(Date.now()),container:$(handoff ? '#printSheet' : '#condensedPages'),
+    onCopy:copyRich,cancelCopy() { document.removeEventListener('copy',waitingCopy,{capture:true}) },
+    onFull() { dialog.close(); stopCondensing(); window.print() }})
   condensing = form
-  openDialog('Condensed PDF',form.element)
-  dialog.className = 'wide condensed'
+  openDialog(handoff ? 'Handoff sheet' : 'Condensed PDF',form.element)
+  dialog.className = 'wide exportDialog'
   form.update()
 }
+
 // The close event arrives later, after a print started from the same click.
 function stopCondensing() {
   condensing?.stop()
@@ -1692,8 +1629,6 @@ function stopCondensing() {
 }
 dialog.addEventListener('close',() => {
   document.removeEventListener('copy',waitingCopy,{capture:true})
-  document.body.classList.remove('printHandoff')
-  $('#printSheet').replaceChildren()
   stopCondensing()
   asking?.stop()
   asking = null

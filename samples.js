@@ -7,9 +7,11 @@ export function patientNote(bed, issue, summary='', notes=[], dispo='', flags=''
   return `<h1 data-band="patient">Bed ${bed} <strong>${issue}</strong></h1>` + patientBody(summary,notes,dispo,flags,layout)
 }
 
+export const sectionOrder = sections.map((_,i)=>i)
+
 export function patientBody(summary='', notes=[], dispo='', flags='', layout) {
   return `<p>${summary}</p>` +
-    sections.map((name,i) => layout && !layout.includes(i) ? '' : `<h2 data-band="${i}">${name}</h2><p>${notes[i] || ''}</p>`).join('') +
+    (layout ?? sectionOrder).map(i => `<h2 data-band="${i}">${sections[i]}</h2><p>${notes[i] || ''}</p>`).join('') +
     `<p data-band="dispo"><strong>DISPO</strong> &nbsp; ${dispo}</p>
     <h2 data-band="flags">Review flags</h2><p>${flags}</p>`
 }

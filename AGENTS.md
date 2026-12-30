@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs eighteen scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -33,6 +33,7 @@ The export command does not run the tests. Run them separately. The standalone f
 | File | Start here for |
 | --- | --- |
 | `page.html` | App shell, accessible labels, sidebar, dialogs and form templates |
+| `appearance.js` | Screen preferences, live preview and reset |
 | `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
 | `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
 | `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
@@ -118,6 +119,10 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `condense_ai` | Both services with intercepted replies, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
+| `dashboard` | Rounding dashboard, section folds, task completion and display preferences |
+| `library` | Search, templates, snippets, pins and library backup |
+| `customization` | Appearance reset, print isolation, section order, template editing and fill-in snippets |
+| `task_workflows` | Repeated beds, task insertion, filtering, review and saved section choices |
 
 Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.
 

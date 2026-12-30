@@ -10,7 +10,7 @@ Open `Folio.html` in a current desktop browser. In the source ZIP, extract the `
 
 ## Set up your workspace
 
-- Choose **Appearance** in the sidebar to follow the system theme or choose Light or Dark. Pick Comfortable or Compact spacing. These preferences stay in this browser. **Focus mode** hides the sidebar and formatting bar. Press Escape or use the same button to return.
+- Choose **Appearance** in the sidebar to follow the system theme or choose Light or Dark. Choose an accent, page density and width, note font, text size (14–24 px), and line spacing. Rounds also have section label and color options. Changes apply immediately and stay in this browser. **Reset appearance** restores the defaults. These settings leave printouts, exports and saved text unchanged. **Focus mode** hides the sidebar and formatting bar. Press Escape or use the same button to return.
 - Use **Document options → Pin document** to keep the active document above the folders. Search with **Cmd/Ctrl + K**, then narrow the results by folder and type. Choose a text match to select it in the note. Use the arrows above the page to move through matches.
 - Open **Commands** from Document options or press **Cmd/Ctrl + Shift + P**. Type part of an action, room or patient heading and press Enter for the first result. A browser may reserve this shortcut.
 - **More formatting** contains tables, strikethrough and snippets. On small screens it also contains the controls that no longer fit across the toolbar.
@@ -20,9 +20,23 @@ Open `Folio.html` in a current desktop browser. In the source ZIP, extract the `
 
 Choose **Templates & snippets** in the sidebar. **Writing** templates create a new document with a blank paragraph below each heading you enter. **Rounds** templates let you choose which clinical sections to include. They always include a summary, Dispo and Review flags. They store only the name you give the template and the section choices. Use a generic name. Choose a template to start a document, or use **New document → From template**.
 
-The section choices apply to blank patients added manually or from a roster. Pasted notes with content keep their own sections. Copying rounds for today carries the template forward. Deleting a template leaves existing documents alone.
+Use the up and down arrows to set section order. The section choices and order apply to blank patients added manually or from a roster. Pasted notes with content keep their own sections. Copying rounds for today carries the template forward. Deleting a template leaves existing documents alone.
+
+Search inside a library tab by name, snippet text or section heading. Use the pencil to edit or rename an entry, or the copy icon to make a variation. Edits apply to future uses. Existing documents keep their layout and text.
 
 Choose **Snippets → New snippet** for reusable plain text. Type `/` at the start of a paragraph to find a snippet. Press Enter to insert the first match, select **Insert /** for a literal slash or press Escape to cancel. You can also insert snippets through More formatting. An insertion takes one Undo to reverse. Templates and snippets are stored locally without encryption and are included in backups.
+
+### Fill in a snippet
+
+Use **Add field** to insert a prompt, then type its name over the selected text. For example, save this snippet and select it from the library.
+
+```text
+{{date}} at {{time}}
+Discussed {{Topic}} with the team.
+Next step for {{Topic}} — {{Action}}
+```
+
+Folio asks for Topic and Action once each. Matching fields use the same answer, including when it contains symbols. The lowercase fields `{{date}}` and `{{time}}` use your local clock when you open the form. Preview the text, then choose **Insert snippet**. **Insert as written** keeps the braces and field names. Answers become part of the note and its history. The reusable snippet stays unchanged.
 
 ## Try a rounding list
 
@@ -44,9 +58,11 @@ Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement sta
 
 Use **Patient list** to see progress and filter by **Unseen**, **Open items** or **To review**. Select a count to inspect that patient's outstanding work. The sidebar uses a green ring for seen patients and an amber dot for outstanding items or sections. A seen patient can still have outstanding work.
 
-**Task center** groups tasks, placeholders, review flags and carried sections by patient. Use a checkbox to complete a task or the check button beside a carried section to mark it reviewed. Selecting the text takes you to its source. Navigation never marks a patient seen or a section reviewed.
+**Task center** groups tasks, placeholders, review flags and carried sections by patient. Search by bed, heading, section or item text. Filter by item type to see checklist tasks, placeholders or review flags. Items with several labels appear once. **Clear filters** brings back the current tab’s full list. Bulk review is unavailable during filtering. Use a checkbox to complete a task or the check button beside a carried section to mark it reviewed. Selecting the text takes you to its source. Navigation never marks a patient seen or a section reviewed.
 
-Choose **Sections** to expand or collapse all clinical sections. The chevron on a heading controls just that section. Folding changes only the view. Printing and downloading still include folded content.
+Use **Task center → Add task** or run **Add task** from Commands. Check the patient and section, especially if a bed appears twice. Folio proposes the current patient during rounding and the Review flags section where available. Adding a task appends a checklist item to the selected section, opens that section and takes one Undo to reverse. Like typing, adding a task to a carried section clears its review label. Tasks are note content and may appear in exports.
+
+Choose **Sections** to expand or collapse all clinical sections. The chevron on a heading controls just that section. Use **Choose sections** to save which sections should stay expanded across patients. You can keep sections with open items or pending review visible too. Use **Expand my sections** to reapply the saved choices or **Show pending work** for just the sections that need attention. Both leave summaries and Dispo visible. Folio remembers these choices in this browser and starts each newly opened note expanded. Folding changes only the view. Printing and downloading still include folded content.
 
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
 

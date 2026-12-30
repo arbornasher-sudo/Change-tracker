@@ -1,3 +1,4 @@
+import { setupAppearance } from './appearance.js'
 import { parseRounds, byRoom, headingRoom, recognizeSavedRooms } from './rounds-paste.js'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
@@ -13,7 +14,7 @@ import { TaskList, TaskItem } from '@tiptap/extension-list'
 import {
   createElement, Plus, PanelLeftClose, PanelLeftOpen, Search, FileText, Folder, ChevronDown,
   Trash2, CloudCheck, Clock3, History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck,
-  BookOpen, Settings2, Maximize2, Pin, PinOff, Command, ChevronsDownUp, ChevronsUpDown, SkipForward, ArrowRight, ArrowLeft,
+  BookOpen, Settings2, Maximize2, Pin, PinOff, Command, ChevronsDownUp, ChevronsUpDown, ArrowUp, ArrowDown, SkipForward, ArrowRight, ArrowLeft,
   Undo2, Redo2, Bold, Italic, Underline, Strikethrough, Highlighter, List, ListOrdered,
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
@@ -21,18 +22,18 @@ import {
   ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
-import { makeDoc, patientNote, sections } from './samples.js'
+import { makeDoc, patientNote, sections, sectionOrder } from './samples.js'
 import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './workspace.js'
 import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
-import { compareNotes, suggestMatches, outline } from './compare.js'
+import { compareNotes, suggestMatches, outline, bandName } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
 import { exportForm } from './export-view.js'
 import { collectItems } from './handoff.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
 import { readSources, replaceNote } from './ai-notes.js'
-import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
+import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
@@ -815,7 +816,7 @@ function assignRoom({from,to,ref}=editor.state.selection) {
   function choose() {
     newRoom.hidden = newRoom.disabled = choice.value!=='new'
     const row = rows[choice.value]
-    const names = row ? row.sections.map(s => s.name) : [...sections.filter((_,i)=>!current.layout || current.layout.includes(i)),'Dispo','Review flags']
+    const names = row ? row.sections.map(s => s.name) : [...(current.layout ?? sectionOrder).map(i=>sections[i]),'Dispo','Review flags']
     dest.replaceChildren(new Option('Summary','-1'))
     names.forEach((name,i) => dest.add(new Option(name,String(i))))
     if (names.length) dest.selectedIndex = 1
@@ -1062,66 +1063,174 @@ function tabRow(entries,selected,change) {
 }
 $('#openItems').onclick = () => taskCenter('open')
 $('#carried').onclick = () => taskCenter('review')
-function taskCenter(mode='all',only=null) {
+function newTask(only=null,back) {
+  const {doc,rows} = progress()
+  if (preview || comparing || !rows.length) return
+  const form = element('form','','taskForm')
+  const patient = element('select',''), target = element('select',''), text = element('input','')
+  const hint = element('p','')
+  hint.role = 'status'
+  patient.required = target.required = text.required = true
+  text.maxLength = 500
+  text.autocomplete = 'off'
+  text.spellcheck = false
+  text.placeholder = 'What needs to be done?'
+  patient.add(new Option('Choose a patient',''))
+  rows.forEach((room,i)=>patient.add(new Option((i+1)+'. '+room.name,String(i))))
+  const selected = rows.findIndex(p=>p.pos===(only ?? roundPosition(editor.state)))
+  patient.selectedIndex = selected<0 && rows.length===1 ? 1 : selected+1
+  const parts = statusSections(doc)
+  let options
+  function describe() {
+    const part = options[target.value]
+    hint.textContent = part?.node.attrs.carried ?
+      'Editing this section clears its Carried from label. Check the section before adding a task.' :
+      'Adds an unchecked item at the end of the section. It will be part of the note and its exports.'
+  }
+  patient.onchange = ()=>{
+    const room = rows[patient.value]
+    options = room ? parts.filter(p=>p.bed===room.pos) : []
+    target.replaceChildren()
+    options.forEach((p,i)=>{
+      const title = p.band==='patient' || p.band==='dispo' ? p.name : p.node.textContent.trim() || p.name
+      target.add(new Option(title,String(i)))
+    })
+    target.disabled = !room
+    const flags = options.findIndex(p=>p.band==='flags')
+    if (flags>=0) target.selectedIndex = flags
+    describe()
+  }
+  target.onchange = describe
+  patient.onchange()
+  for (const [label,input] of [['Patient',patient],['Section',target],['Task',text]]) {
+    const field = element('label',label)
+    field.append(input)
+    form.append(field)
+  }
+  form.append(hint,element('button','Add task','primary'))
+  form.onsubmit = e=>{
+    e.preventDefault()
+    const part = options[target.value], value = text.value.trim()
+    if (!value) return text.focus()
+    if (!part || editor.state.doc!==doc || preview || comparing) {
+      hint.textContent = 'The note changed. Reopen Add task to choose a destination.'
+      return
+    }
+    showRoom(part.pos)
+    unfoldAt(editor,part.from)
+    const {tr,schema} = editor.state
+    const paragraph = schema.node('paragraph',null,schema.text(value))
+    const list = schema.node('taskList',null,schema.node('taskItem',{checked:false},paragraph))
+    tr.insert(part.to,list)
+    // Select the end of the new paragraph inside the list item.
+    tr.setSelection(TextSelection.near(tr.doc.resolve(part.to+list.nodeSize),-1))
+    commitReview(tr.scrollIntoView())
+    unfoldAt(editor,part.to)
+    if (narrow.matches) setSidebar(false)
+    editor.view.focus()
+    editor.view.nodeDOM(part.to)?.scrollIntoView({block:'center'})
+  }
+  openDialog('Add task',form)
+  if (back) $('#contents').append(button('Back to Task center',ArrowLeft,back))
+  if (patient.value) text.focus()
+  else patient.focus()
+}
+function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
   const snapshot = progress()
   const groups = only===null ? snapshot.groups : [snapshot.byPos.get(only)].filter(Boolean)
   const {items,waiting} = only===null ? snapshot : groups[0] || {items:[],waiting:[]}
+  const refresh = ()=>taskCenter(mode,only,filter)
   const tabs = tabRow([['all','All'],['open','Open items ('+items.length+')'],['review','To review ('+waiting.length+')']],
-    mode,key=>taskCenter(key,only))
-  const content = [tabs]
-  if (only!==null) content.push(button('Show all patients',ClipboardList,()=>taskCenter(mode)))
-  let total = 0
-  for (const room of groups) {
-    const open = mode==='review' ? [] : room.items
-    const pending = mode==='open' ? [] : room.waiting
-    if (!open.length && !pending.length) continue
-    total += open.length+pending.length
-    const group = element('section','','openGroup')
-    group.append(element('h3',room.name))
-    for (const item of open) {
-      const row = element('div','','taskLine')
-      if (item.task!==null && !preview) {
-        const box = element('input','')
-        box.type = 'checkbox'
-        box.ariaLabel = 'Complete '+item.text
-        box.onchange = () => {
-          showRoom(item.from)
-          unfoldAt(editor,item.from)
-          commitReview(editor.state.tr.setNodeAttribute(item.task,'checked',true))
-          taskCenter(mode,only)
+    mode,key=>taskCenter(key,only,{query:filter.query,kind:''}))
+  const controls = element('div','','taskFilters')
+  const query = element('input',''), kind = element('select','')
+  query.type = 'search'
+  query.placeholder = query.ariaLabel = 'Search tasks, beds or sections'
+  query.autocomplete = 'off'
+  query.value = filter.query
+  kind.ariaLabel = 'Item type'
+  for (const [key,label] of [['','All types'],['task','Checklist tasks'],['placeholder','Placeholders'],['flag','Review flags']])
+    kind.add(new Option(label,key))
+  kind.value = filter.kind
+  kind.hidden = mode==='review'
+  controls.append(query,kind)
+  if (!preview && snapshot.rows.length) controls.append(button('Add task',Plus,()=>newTask(only,refresh)))
+  const results = element('div','','taskResults')
+  const count = element('div','','taskCount')
+  count.role = 'status'
+  const clear = button('Clear filters',X,()=>{
+    query.value = kind.value = ''
+    draw()
+    query.focus()
+  })
+  const summary = element('div','','taskMatches')
+  summary.append(count,clear)
+  if (only!==null) summary.append(button('Show all patients',ClipboardList,()=>taskCenter(mode,null,filter)))
+  function draw() {
+    filter.query = query.value
+    filter.kind = kind.value
+    const term = query.value.trim().toLowerCase()
+    clear.hidden = !term && !kind.value
+    results.replaceChildren()
+    let total = 0
+    for (const room of groups) {
+      const matches = text=>(room.name+' '+text).toLowerCase().includes(term)
+      const open = mode==='review' ? [] : room.items.filter(item=>
+        (!kind.value || item.types.includes(kind.value)) && matches(bandName(item.band)+' '+item.text))
+      const pending = mode==='open' || kind.value ? [] : room.waiting.filter(s=>matches(s.name))
+      if (!open.length && !pending.length) continue
+      total += open.length+pending.length
+      const group = element('section','','openGroup')
+      group.append(element('h3',room.name))
+      for (const item of open) {
+        const row = element('div','','taskLine')
+        if (item.task!==null && !preview) {
+          const box = element('input','')
+          box.type = 'checkbox'
+          box.ariaLabel = 'Complete '+item.text
+          box.onchange = () => {
+            showRoom(item.from)
+            unfoldAt(editor,item.from)
+            commitReview(editor.state.tr.setNodeAttribute(item.task,'checked',true))
+            refresh()
+          }
+          row.append(box)
         }
-        row.append(box)
+        row.append(button(item.text,ChevronRight,()=>reveal(item)))
+        const labels = [item.task!==null && 'Task',item.placeholder && 'Placeholder']
+        const label = element('span',labels.filter(Boolean).join(' · '),'kind')
+        if (item.band!=='text') label.prepend(element('b',bandName(item.band)))
+        row.append(label)
+        group.append(row)
       }
-      row.append(button(item.text,ChevronRight,()=>reveal(item)))
-      const labels = [item.task!==null && 'Task',item.placeholder && 'Placeholder',item.flagged && 'Review flag']
-      row.append(element('span',labels.filter(Boolean).join(' · '),'kind'))
-      group.append(row)
+      for (const s of pending) {
+        const row = element('div','','taskLine')
+        const link = button(s.name,ChevronRight,()=>jump(s.pos))
+        link.append(element('small',carriedLabel(s.node.attrs.carried)))
+        row.append(link)
+        if (!preview) row.append(button('Mark '+s.name+' reviewed',Check,()=>{
+          showRoom(s.pos)
+          markReviewed([s.pos])
+          refresh()
+        },true))
+        group.append(row)
+      }
+      if (pending.length && !preview && clear.hidden) {
+        const all = button('Mark all reviewed',Check,()=>{
+          showRoom(pending[0].pos)
+          markReviewed(pending.map(s=>s.pos))
+        })
+        all.ariaLabel = 'Mark all reviewed for '+room.name
+        all.className = 'reviewAll'
+        group.append(all)
+      }
+      results.append(group)
     }
-    for (const s of pending) {
-      const row = element('div','','taskLine')
-      const link = button(s.name,ChevronRight,()=>jump(s.pos))
-      link.append(element('small',carriedLabel(s.node.attrs.carried)))
-      row.append(link)
-      if (!preview) row.append(button('Mark '+s.name+' reviewed',Check,()=>{
-        showRoom(s.pos)
-        markReviewed([s.pos])
-        taskCenter(mode,only)
-      },true))
-      group.append(row)
-    }
-    if (pending.length && !preview) {
-      const all = button('Mark all reviewed',Check,()=>{
-        showRoom(pending[0].pos)
-        markReviewed(pending.map(s=>s.pos))
-      })
-      all.ariaLabel = 'Mark all reviewed for '+room.name
-      all.className = 'reviewAll'
-      group.append(all)
-    }
-    content.push(group)
+    count.textContent = total ? countOf(total,'item') : clear.hidden ? 'No outstanding items in this view.' : 'No matching items.'
   }
-  if (!total) content.push(element('p','No outstanding items in this view.'))
-  openDialog('Task center',...content)
+  query.oninput = kind.onchange = draw
+  draw()
+  openDialog('Task center',tabs,controls,summary,results)
   dialog.className = 'overview'
 }
 function addPatient() {
@@ -1803,10 +1912,62 @@ $('#trash').onclick = () => {
   })
   openDialog('Trash',...items.length ? items : [element('p','Trash is empty')])
 }
+// A saved view is applied on request. Persist only built-in band IDs and the
+// choice to show outstanding work, never headings, room positions or text.
+const viewKey = 'folio.sections.1'
+const viewBands = [...sectionOrder.map(String),'flags']
+function readSectionView() {
+  try {
+    const view = JSON.parse(localStorage.getItem(viewKey))
+    if (Array.isArray(view?.bands) && view.bands.every(id=>viewBands.includes(id)) && typeof view.pending==='boolean')
+      return view
+  } catch {}
+  return {bands:['0','1','flags'],pending:true}
+}
+let sectionView = readSectionView()
+function applySectionView({bands,pending}) {
+  const keep = new Set(bands)
+  const busy = new Set()
+  if (pending) {
+    const {doc,items} = progress()
+    for (const part of statusSections(doc)) {
+      if (part.node.attrs.carried || items.some(item=>item.from>=part.pos && item.from<part.to)) busy.add(part.pos)
+    }
+  }
+  foldAll(editor,true,(band,pos)=>viewBands.includes(band) && !keep.has(band) && !busy.has(pos))
+}
+function chooseSections() {
+  const form = element('form','','sectionView')
+  const group = element('div','')
+  function check(parent,label,checked) {
+    const wrap = element('label',''), box = element('input','')
+    box.type = 'checkbox'
+    box.checked = checked
+    wrap.append(box,label)
+    parent.append(wrap)
+    return box
+  }
+  const choices = viewBands.map(id=>check(group,bandName(id),sectionView.bands.includes(id)))
+  form.append(element('p','Choose which sections to expand for every patient. Summaries and Dispo stay visible. Printing includes all sections.'),group)
+  const pending = check(form,'Also expand sections with open items or pending review',sectionView.pending)
+  form.append(element('button','Save and apply','primary'))
+  form.onsubmit = e=>{
+    e.preventDefault()
+    sectionView = {bands:viewBands.filter((id,i)=>choices[i].checked),pending:pending.checked}
+    dialog.close()
+    applySectionView(sectionView)
+    try { localStorage.setItem(viewKey,JSON.stringify(sectionView)) }
+    catch { notify('Section choices changed for this session only') }
+  }
+  openDialog('Choose sections',form)
+}
 function sectionMenu(anchor) {
   menu(anchor,[
     option('Expand all',ChevronsUpDown,()=>foldAll(editor,false)),
     option('Collapse all',ChevronsDownUp,()=>foldAll(editor,true)),
+    option('Expand my sections',BookOpen,()=>applySectionView(sectionView)),
+    option('Show pending work',ListTodo,()=>applySectionView({bands:[],pending:true})),
+    option('Choose sections',Settings2,chooseSections),
   ])
 }
 $('#exports').onclick = e=>menu(e.currentTarget,exportActions())
@@ -1876,8 +2037,43 @@ function insertSnippet(text) {
   commitReview(tr.replaceSelection(new Slice(Fragment.fromArray(nodes),0,0)).scrollIntoView())
   editor.view.focus()
 }
+// Resolve a repeated field once, at insertion time. Never write values back to the library.
+function fillSnippet({text,name}) {
+  const token = /\{\{([^{}\n]{1,60})\}\}/g
+  const keys = new Set([...text.matchAll(token)].map(m=>m[1].trim()).filter(Boolean))
+  if (!keys.size) return insertSnippet(text)
+  const form = element('form','','libraryForm'), fields = new Map(), now = new Date()
+  const automatic = new Map([['date',dateText(now)],['time',now.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})]])
+  const sample = element('div','','snippetSample')
+  function render() {
+    sample.textContent = text.replace(token,(original,key)=>{
+      const field = key.trim()
+      return automatic.get(field) ?? (fields.get(field)?.value.trim() || original)
+    })
+  }
+  form.append(element('p',name,'snippetName'))
+  for (const key of keys) {
+    if (automatic.has(key)) continue
+    const label = element('label',key), input = element('input','')
+    input.required = true
+    input.maxLength = 300
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.pattern = '.*\\S.*'
+    input.oninput = render
+    fields.set(key,input)
+    label.append(input)
+    form.append(label)
+  }
+  render()
+  form.append(sample,element('small','Check the text before inserting. Your answers are saved only in the note.'),
+    element('button','Insert snippet','primary'))
+  form.onsubmit = e=>{ e.preventDefault(); insertSnippet(sample.textContent) }
+  openDialog('Fill in snippet',form,button('Insert as written',null,()=>insertSnippet(text)))
+  form.querySelector('input,button').focus()
+}
 function useEntry(entry) {
-  if (entry.kind==='snippet') return insertSnippet(entry.text)
+  if (entry.kind==='snippet') return fillSnippet(entry)
   dialog.close()
   if (entry.kind==='rounds') {
     const doc = makeDoc('NICU',roundsName(),'<p></p>',true)
@@ -1904,21 +2100,27 @@ function libraryView(kind='writing',slash=false) {
   searchBox.oninput = ()=>{
     list.replaceChildren()
     const query = searchBox.value.trim().toLowerCase()
-    for (const entry of entries.filter(e=>e.kind===kind && e.name.toLowerCase().includes(query))) {
+    for (const entry of entries) {
+      if (entry.kind!==kind) continue
+      const description = entry.text ?? entry.layout.map(i=>sections[i]).join(', ')
+      if (![entry.name,description].some(t=>t.toLowerCase().includes(query))) continue
       const row = element('div','','libraryRow')
       const use = button(entry.name,kind==='snippet'?Plus:FilePlus2,()=>useEntry(entry))
       use.disabled = kind==='snippet' && (!!preview || !!comparing)
-      use.append(element('small',entry.layout ? entry.layout.map(i=>sections[i]).join(', ') : entry.text))
-      row.append(use,button('Delete '+entry.name,Trash2,()=>{
-        if (!confirm('Delete this library entry? Existing notes stay unchanged.')) return
-        try {
-          const updated = libraryEntries()
-          const index = updated.findIndex(e=>JSON.stringify(e)===JSON.stringify(entry))
-          if (index>=0) updated.splice(index,1)
-          writeLibrary(updated)
-          libraryView(kind)
-        } catch { notify('Could not update the library') }
-      },true))
+      use.append(element('small',description))
+      row.append(use,
+        button('Edit '+entry.name,Pencil,()=>entryForm(kind,entry),true),
+        button('Duplicate '+entry.name,Copy,()=>entryForm(kind,entry,true),true),
+        button('Delete '+entry.name,Trash2,()=>{
+          if (!confirm('Delete this library entry? Existing notes stay unchanged.')) return
+          try {
+            const updated = libraryEntries()
+            const index = updated.findIndex(e=>JSON.stringify(e)===JSON.stringify(entry))
+            if (index>=0) updated.splice(index,1)
+            writeLibrary(updated)
+            libraryView(kind)
+          } catch { notify('Could not update the library') }
+        },true))
       list.append(row)
     }
     if (!list.childElementCount) list.append(element('p',query?'No matches.':'Create a '+(kind==='snippet'?'snippet':'template')+' to reuse it here.'))
@@ -1932,29 +2134,70 @@ function libraryView(kind='writing',slash=false) {
   if (slash) $('#contents').append(button('Insert /',null,()=>insertSnippet('/')))
   searchBox.focus()
 }
-function entryForm(kind) {
+function sectionPicker(form,layout) {
+  const list = element('div','','sectionOrder')
+  function update() {
+    for (const row of list.children) {
+      row.querySelector('button:first-of-type').disabled = !row.previousElementSibling
+      row.querySelector('button:last-of-type').disabled = !row.nextElementSibling
+    }
+  }
+  for (const i of new Set([...layout,...sectionOrder])) {
+    const row = element('div',''), label = element('label',''), box = element('input','')
+    box.type = 'checkbox'
+    box.checked = layout.includes(i)
+    box.value = i
+    label.append(box,sections[i])
+    row.append(label)
+    for (const up of [true,false]) {
+      const move = button('Move '+sections[i]+(up?' up':' down'),up?ArrowUp:ArrowDown,()=>{
+        if (up) row.previousElementSibling.before(row)
+        else row.nextElementSibling.after(row)
+        update()
+        const next = move.disabled ? row.querySelector('button:enabled') : move
+        next.focus()
+      },true)
+      move.type = 'button'
+      row.append(move)
+    }
+    list.append(row)
+  }
+  update()
+  form.append(list)
+}
+function entryForm(kind,source,duplicate=false) {
   const form = element('form','','libraryForm'), name = element('input','')
   name.ariaLabel = name.placeholder = 'Name'
   name.required = true
   name.maxLength = 80
+  if (source) name.value = duplicate ? source.name.slice(0,73)+' (copy)' : source.name
   form.append(name)
   const text = element('textarea','')
   if (kind==='rounds') {
-    form.append(element('p','Choose sections for each blank patient. Summary, Dispo and Review flags are always included.'))
-    sections.forEach((label,i)=>{
-      const option = element('label',''), box = element('input','')
-      box.type = 'checkbox'
-      box.checked = current.layout ? current.layout.includes(i) : true
-      box.value = i
-      option.append(box,label)
-      form.append(option)
-    })
+    form.append(element('p','Choose and order sections for blank patients. Summary, Dispo and Review flags are always included.'))
+    sectionPicker(form,source?.layout ?? current.layout ?? sectionOrder)
   } else {
     text.ariaLabel = text.placeholder = kind==='snippet'?'Snippet text':'Section headings, one per line'
     text.maxLength = 8000
     text.rows = 6
     text.required = true
+    text.value = source?.text ?? ''
     form.append(element('p',text.placeholder),text)
+    if (kind==='snippet') {
+      const actions = element('div','','snippetActions')
+      for (const [label,key] of [['Add field','Field name'],['Date','date'],['Time','time']]) {
+        const add = button(label,Plus,()=>{
+          if (text.value.length+key.length+4>text.maxLength) return
+          const at = text.selectionStart
+          text.setRangeText('{{'+key+'}}',at,text.selectionEnd,'end')
+          text.focus()
+          if (label==='Add field') text.setSelectionRange(at+2,at+2+key.length)
+        })
+        add.type = 'button'
+        actions.append(add)
+      }
+      form.append(actions,element('p','Use {{Topic}} to ask for a value when inserting. Repeat a field to reuse the answer. {{date}} and {{time}} use the local clock.'))
+    }
   }
   const error = element('p','')
   error.role = 'alert'
@@ -1973,15 +2216,23 @@ function entryForm(kind) {
     }
     try {
       const entries = libraryEntries()
-      if (entries.some(e=>e.kind===kind && e.name.toLowerCase()===entry.name.toLowerCase())) {
+      const editing = source && !duplicate
+      const index = editing ? entries.findIndex(e=>JSON.stringify(e)===JSON.stringify(source)) : entries.length
+      if (index<0) {
+        error.textContent = 'This entry changed elsewhere. Reopen the library before editing.'
+        return
+      }
+      if (entries.some((e,i)=>i!==index && e.kind===kind && e.name.toLowerCase()===entry.name.toLowerCase())) {
         error.textContent = 'Choose a different name.'
         return
       }
-      writeLibrary([...entries,entry])
+      entries[index] = entry
+      writeLibrary(entries)
       libraryView(kind)
     } catch { error.textContent = 'Could not save in this browser. Check available storage.' }
   }
-  openDialog(kind==='snippet'?'New snippet':'New template',form)
+  const action = duplicate ? 'Duplicate' : source ? 'Edit' : 'New'
+  openDialog(action+(kind==='snippet'?' snippet':' template'),form,button('Back to library',ArrowLeft,()=>libraryView(kind)))
   name.focus()
 }
 $('#library').onclick = ()=>libraryView(rounds?'rounds':'writing')
@@ -2000,8 +2251,11 @@ function commandPalette() {
   if (rounds && !comparing) {
     actions.push(['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
       ['Expand all',()=>foldAll(editor,false)],['Collapse all',()=>foldAll(editor,true)],
+      ['Expand my sections',()=>applySectionView(sectionView)],['Choose sections',chooseSections],
+      ['Show pending work',()=>applySectionView({bands:[],pending:true})],
       ['Handoff sheet',handoffSheet],['Condensed PDF',condensedPdf],['Export formatted text',exportFormatted])
     if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',addPatient])
+    if (!preview && progress().rows.length) actions.push(['Add task',()=>newTask()])
     for (const room of progress().rows) actions.push([room.name,()=>jump(room.pos)])
   }
   input.oninput = ()=>{
@@ -2019,29 +2273,7 @@ function commandPalette() {
   openDialog('Commands',input,list)
   input.focus()
 }
-const systemTheme = matchMedia('(prefers-color-scheme: dark)')
-function preference(key,fallback) {
-  try { return localStorage.getItem('folio.'+key) || fallback } catch { return fallback }
-}
-let theme = preference('theme','system'), density = preference('density','comfortable')
-function applyAppearance() {
-  document.documentElement.classList.toggle('dark',theme==='dark' || (theme==='system' && systemTheme.matches))
-  document.body.classList.toggle('compact',density==='compact')
-  resizeTitle()
-}
-systemTheme.onchange = applyAppearance
-applyAppearance()
-function appearance() {
-  function choose(key,value) {
-    if (key==='theme') theme=value
-    else density=value
-    applyAppearance()
-    try { localStorage.setItem('folio.'+key,value) } catch { notify('Appearance changed for this session only') }
-  }
-  openDialog('Appearance',element('h3','Color theme'),
-    tabRow([['system','System'],['light','Light'],['dark','Dark']],theme,v=>choose('theme',v)),
-    element('h3','Page density'),tabRow([['comfortable','Comfortable'],['compact','Compact']],density,v=>choose('density',v)))
-}
+const appearance = setupAppearance({element,button,tabRow,openDialog,resizeTitle,resetIcon:RotateCcw})
 $('#appearance').onclick = appearance
 $('#focusMode').onclick = () => {
   const on = document.body.classList.toggle('focused')

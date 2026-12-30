@@ -217,10 +217,10 @@ function foldState(doc,closed) {
   })
   return {closed,hidden,marks:DecorationSet.create(doc,marks)}
 }
-export function foldAll(editor,collapse) {
+export function foldAll(editor,collapse,include=()=>true) {
   const closed = new Set()
   if (collapse) editor.state.doc.forEach((node,pos)=>{
-    if (node.type.name==='heading' && node.attrs.level===2 && node.attrs.band) closed.add(pos)
+    if (node.type.name==='heading' && node.attrs.level===2 && node.attrs.band && include(node.attrs.band,pos)) closed.add(pos)
   })
   editor.view.dispatch(editor.state.tr.setMeta(folds,closed))
 }

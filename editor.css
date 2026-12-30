@@ -580,7 +580,7 @@ dialog.overview{width:min(660px,96vw)}
 #contents td:nth-child(2) .patientStats button{width:auto;min-height:28px;border-radius:6px;padding:2px 9px;font-size:12px;font-weight:550;background:var(--mint)}
 #contents .patientStats button:disabled{background:transparent;color:var(--muted);opacity:1}
 .taskLine{border-top:1px solid var(--line);padding:4px 0}
-#contents .taskLine input,.libraryForm label input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);flex:none;margin:2px 5px}
+#contents .taskLine input,#contents .libraryForm label input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);flex:none;margin:2px 5px}
 .taskLine button:first-of-type{flex:1;min-width:0;gap:5px;flex-wrap:wrap}
 .taskLine button span{flex:1;overflow-wrap:anywhere}
 .taskLine .kind{font-size:12px;max-width:28%;color:var(--muted)}
@@ -839,3 +839,102 @@ dialog.exportDialog{width:min(1320px,97vw);max-width:97vw;max-height:96dvh;paddi
   .dark .exportControls .timeChoice button[aria-pressed=false]:hover{background:var(--hover)}
   .dark .exportNotice,.dark .omittedList,.dark #contents .exportCanvas .condensedProblem:not([hidden]){background:#483a21;color:#ffe2ae}
 }
+
+/* Screen preferences are scoped to the workspace. Never scale export previews. */
+@media screen {
+  [data-swatch=forest]{--accent:#126452}
+  :root[data-accent=ocean],[data-swatch=ocean]{--accent:#205c98;--soft:#a4ceff;--patient:#213e5b}
+  :root[data-accent=plum],[data-swatch=plum]{--accent:#764792;--soft:#e6baff;--patient:#483251}
+  :root[data-accent=clay],[data-swatch=clay]{--accent:#994528;--soft:#ffbea7;--patient:#583629}
+  :root[data-accent]:not([data-accent=forest]){
+    --green:var(--accent);--mint:color-mix(in srgb,var(--accent) 12%,white);
+    --hover:color-mix(in srgb,var(--accent) 7%,white)
+  }
+  :root.dark[data-accent]:not([data-accent=forest]){
+    --green:var(--soft);--mint:color-mix(in srgb,var(--accent) 48%,#182120);
+    --hover:color-mix(in srgb,var(--accent) 30%,#182120)
+  }
+  :root[data-accent]:not([data-accent=forest]) :is(button.primary,#exports,.metadata #round,#commentsToggle b){
+    background:var(--accent);color:white
+  }
+  :root[data-accent]:not([data-accent=forest]) :is(button.primary,#exports,.metadata #round):hover{background:color-mix(in srgb,var(--accent) 85%,black)}
+  [data-width=narrow] article{max-width:730px}
+  [data-width=wide] article{max-width:1180px}
+  [data-width=full] article{max-width:none}
+  [data-face=serif]{--note-face:Georgia,"Times New Roman",serif}
+  [data-face=mono]{--note-face:ui-monospace,Consolas,"Liberation Mono",monospace}
+  [data-leading=tight]{--leading:1.28}
+  [data-leading=relaxed]{--leading:1.8}
+  [data-leading=double]{--leading:2}
+  .compact{--default-leading:1.36}
+  .compact .rounds,.compact .noteSample{--default-size:15px}
+  #editor .tiptap,.noteSample p{
+    font-family:var(--note-face,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+    font-size:var(--note-size,var(--default-size,16px));line-height:var(--leading,var(--default-leading,1.65))
+  }
+  .rounds #editor .tiptap{line-height:var(--leading,var(--default-leading,1.52))}
+  #editor .tiptap p{line-height:inherit}
+  .rounds #editor .tiptap :is(h1,h1+p){background:var(--patient,#233e3b)}
+  .rounds #editor .tiptap h1 strong{color:var(--soft,#c8f1e0)}
+  [data-labels=normal] .rounds #editor h2[data-band],
+  [data-labels=large] .rounds #editor h2[data-band]{text-transform:none;font-size:15px;letter-spacing:0}
+  [data-labels=large] .rounds #editor h2[data-band]{font-size:max(18px,1em)}
+  [data-bands=accent] .rounds #editor h2[data-band]{--band:var(--green)}
+  [data-bands=plain] .rounds #editor h2[data-band]{background:transparent;color:var(--ink);border-left-color:var(--line)}
+}
+dialog:has(.appearancePanel){width:min(560px,96vw)}
+.appearancePanel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px;margin-bottom:12px}
+.appearanceField{font-size:13px;font-weight:600}
+.appearanceField .tabs{margin:6px 0 0}
+.appearanceField .tabs button{flex:1;padding:0 8px}
+.appearanceField.accent,.noteSample{grid-column:1/-1}
+[data-swatch]:before{content:"";width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px #ffffff80}
+#contents :is(.appearanceField,.taskFilters,.taskForm) select{display:block;background:white;border:1px solid var(--line);border-radius:7px;color:inherit;font:400 15px system-ui;min-width:0;width:100%;padding:8px;margin-top:6px;min-height:40px}
+.dark #contents :is(.appearanceField,.taskFilters,.taskForm) select{background:#17221f}
+.noteSample{background:var(--hover);padding:14px 16px;border-radius:9px;border-left:4px solid var(--green)}
+.noteSample strong{color:var(--green);font-size:13px}
+.noteSample p{margin:6px 0 0}
+#contents .appearancePanel+small{margin:0;line-height:1.5}
+@media(max-width:550px){
+  .appearanceField:is(.theme,.density){grid-column:1/-1}
+  .appearanceField.accent button{flex-basis:42%}
+}
+
+.sectionOrder>div,.snippetActions{display:flex;align-items:center;gap:5px}
+.sectionOrder>div{border-bottom:1px solid var(--line);padding-block:2px}
+.sectionOrder label{flex:1;min-width:0;overflow-wrap:anywhere}
+#contents .sectionOrder button{width:44px}
+#contents .snippetActions button{width:auto;color:var(--green);padding:0 6px;font-weight:550}
+.snippetActions{flex-wrap:wrap;margin-top:6px}
+.snippetSample{white-space:pre-wrap;background:var(--hover);border-radius:8px;padding:14px;line-height:1.55;max-height:32dvh;overflow:auto}
+.snippetName,.snippetSample,.libraryForm label{overflow-wrap:anywhere}
+.libraryForm p{line-height:1.45;margin:4px 0 10px}
+.libraryForm label:has(input:not([type=checkbox])){display:block;font-weight:550}
+.libraryForm label input{font-weight:400}
+.libraryForm [role=alert]{color:#a63c26}
+.libraryRow{gap:2px}
+.libraryRow button:first-child{grid-template-columns:auto minmax(0,1fr)}
+@media(max-width:460px){.libraryRow button:first-child{padding-inline:2px;display:block}.libraryRow button:first-child svg{display:none}}
+
+.taskFilters,.taskMatches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#contents .taskFilters input{flex:1 1 210px;margin:0;min-height:41px}
+#contents .taskFilters select{width:auto;flex:1 1 145px;margin:0;min-height:41px}
+.taskFilters button,.taskMatches button{font-weight:550;color:var(--green)}
+.taskFilters button{background:var(--mint);min-height:41px}
+.taskMatches{margin:8px 0;font-size:13px;color:var(--muted);min-height:32px}
+.taskCount{margin-right:auto}
+.taskLine .kind{overflow-wrap:anywhere;line-height:1.45;text-align:right}
+.taskLine .kind b{display:block;color:var(--ink);font-weight:550}
+.taskForm label{display:block;font-weight:550;margin-top:14px}
+#contents .taskForm input{margin-bottom:0;font-weight:400}
+.taskForm p{line-height:1.5;color:var(--muted)}
+.taskResults .openGroup h3{overflow-wrap:anywhere;color:var(--green);background:var(--hover);padding:10px;border-radius:7px}
+@media(max-width:540px){
+  #contents .taskFilters input{flex-basis:100%}
+  .taskResults .taskLine button small{white-space:normal}
+}
+.sectionView p{line-height:1.5}
+.sectionView>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:2px 10px}
+.sectionView label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;line-height:1.4}
+#contents .sectionView input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--green)}
+.sectionView>label{border-top:1px solid var(--line);padding-top:14px;margin:8px 0 20px}

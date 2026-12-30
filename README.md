@@ -56,7 +56,7 @@ Neuro: Example two
 
 Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement stays with Example ten. Use **Patient list** to search for a room and jump to a section. Review detected boundaries and repeated rooms before relying on the result. The parser uses text patterns and can misclassify ambiguous lines.
 
-Use **Patient list** to see progress and filter by **Unseen**, **Open items** or **To review**. Select a count to inspect that patient's outstanding work. The sidebar uses a green ring for seen patients and an amber dot for outstanding items or sections. A seen patient can still have outstanding work.
+The sidebar uses a green ring for seen patients and an amber dot for outstanding items or sections. A seen patient can still have outstanding work.
 
 **Task center** groups tasks, placeholders, review flags and carried sections by patient. Search by bed, heading, section or item text. Filter by item type to see checklist tasks, placeholders or review flags. Items with several labels appear once. **Clear filters** brings back the current tab’s full list. Bulk review is unavailable during filtering. Use a checkbox to complete a task or the check button beside a carried section to mark it reviewed. Selecting the text takes you to its source. Navigation never marks a patient seen or a section reviewed.
 
@@ -65,6 +65,13 @@ Use **Task center → Add task** or run **Add task** from Commands. Check the pa
 Choose **Sections** to expand or collapse all clinical sections. The chevron on a heading controls just that section. Use **Choose sections** to save which sections should stay expanded across patients. You can keep sections with open items or pending review visible too. Use **Expand my sections** to reapply the saved choices or **Show pending work** for just the sections that need attention. Both leave summaries and Dispo visible. Folio remembers these choices in this browser and starts each newly opened note expanded. Folding changes only the view. Printing and downloading still include folded content.
 
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
+
+## Find a patient or task
+
+- While you edit, the header shows the patient at the visible cursor. When you scroll past a patient heading, it follows the note at the top of the page if the cursor is off screen. Choose the name in the header to open that patient's sections. The sidebar highlights the same patient. An amber number counts open items.
+- In **Patient list**, choose **Unseen**, **Open items**, **To review** or **Repeated beds**. Each count is a number of patients. A repeated bed can have more than one note. Check the heading before editing or removing one.
+- Search within the filtered list by room or patient. Press **Enter** to open a single match. With several matches, press the down arrow to focus the first, use the arrow keys to move, then press **Enter**. **Clear filters** brings back everyone when there are no matches.
+- Choose a patient's section count to open the section links. Choose an open item or review count to see that patient's work in **Task center**. Following a link takes you to the original text. It leaves the item open and the review status unchanged.
 
 ## Round through the day
 

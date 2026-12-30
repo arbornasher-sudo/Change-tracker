@@ -49,7 +49,10 @@ export function createStore({documents,onStatus,onRemote}) {
   const known = new Map(), stored = new Map(), orders = new Map(), dirty = new Map(), conflicts = new Set(), uncounted = new Set(), drafted = new Set()
   let connection, storeId, limited = false, legacyText = null, backup = {}, moved = null
   let edits = 0, quiet, latest, retry, running, failed = false, release, refreshing, again = false
-  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('folio') : null
+  let channel
+  try {
+    if ('BroadcastChannel' in window) channel = new BroadcastChannel('folio')
+  } catch { /* Some browsers block messaging in local files. */ }
 
   // WebKit can share file-based IndexedDB while isolating BroadcastChannel.
   // This signal only asks another tab to check committed revisions.
@@ -57,8 +60,11 @@ export function createStore({documents,onStatus,onRemote}) {
   const signalLocally = location.protocol==='file:' || !channel
   let lastSignal = local.get(signalKey)
   function announceSave() {
-    channel?.postMessage('saved')
-    if (signalLocally) local.set(signalKey,lastSignal=crypto.randomUUID())
+    try { channel?.postMessage('saved') } catch { /* A notification failure does not undo a commit. */ }
+    if (signalLocally) {
+      const marker = crypto.randomUUID()
+      if (local.set(signalKey,marker)) lastSignal = marker
+    }
   }
   if (signalLocally) {
     function checkSignal() {

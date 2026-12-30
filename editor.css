@@ -135,7 +135,7 @@ dialog::backdrop{background:#1628224d}
 #contents>button{color:var(--green);font-weight:600;margin-top:14px}
 #contents td{padding:4px 8px;border-width:0 0 1px}
 #contents td:last-child:not(:nth-child(2)){width:46px}
-#contents td:nth-child(2) button{flex-direction:row-reverse;color:var(--green);justify-content:space-between;width:100%;padding:0}
+#contents td:nth-child(2) :is(.patientJump,.linkedPassage){flex-direction:row-reverse;color:var(--green);justify-content:space-between;width:100%;padding:0}
 #contents input{width:100%;border:1px solid #cad2cc;border-radius:6px;margin:6px 0 14px;padding:9px;font-size:16px}
 #contents small{display:block;color:var(--muted);margin-bottom:18px}
 #contents form button{width:100%}
@@ -234,9 +234,6 @@ textarea.patientPaste:focus{outline:2px solid var(--green)}
 #contents>:first-child textarea.patientPaste{margin-top:0}
 textarea.patientPaste::placeholder{color:#65716b;opacity:1}
 .rounds .tiptap h1:not(:has(+p)){padding-bottom:14px;border-radius:5px}
-#contents td:nth-child(2) .sectionToggle{color:var(--muted);font-size:12px;justify-content:flex-end;gap:4px;min-height:29px;margin:-4px 0 4px}
-.sectionToggle svg{width:13px}
-.sectionToggle[aria-expanded=true] svg{transform:rotate(180deg)}
 .sectionLinks:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 12px}
 #contents td:nth-child(2) .sectionLinks button{width:auto;background:var(--hover);padding:3px 8px;font-size:12px;min-height:30px}
 #contents td:nth-child(2) .sectionLinks button:hover{background:var(--mint)}
@@ -275,7 +272,7 @@ dialog:has(#roomChoice) blockquote{background:#eff7f3;border-color:#66a593;color
 .reviewForm .timeChoice{margin:4px 0 14px}
 .reviewForm small{line-height:1.5;font-size:13px}
 .reviewForm .delete{color:#9e341d;max-width:90px}
-#contents td:nth-child(2) .linkedPassage{flex-direction:row;justify-content:flex-start;gap:6px;padding:6px;margin:3px 0 6px;background:#eff7f3;font-size:12px;line-height:1.35}
+#contents td:nth-child(2) button.linkedPassage{flex-direction:row;justify-content:flex-start;gap:6px;padding:6px;margin:3px 0 6px;background:#eff7f3;font-size:12px;line-height:1.35}
 .linkedPassage svg{width:15px}
 @media screen{
   .tiptap [data-comment]{cursor:pointer;box-shadow:inset 0 -2px #d09824;background:#f7c94138}
@@ -579,10 +576,6 @@ nav mark{color:#583e00;background:#ffebad;border-radius:3px}
 dialog.overview{width:min(660px,96vw)}
 .progressLabel{font-size:14px;color:var(--green)}
 .overview table th{font-size:12px;color:var(--green)}
-#contents .patientStats{flex-wrap:wrap;gap:5px;margin-bottom:6px}
-#contents .patientStats small{margin:0 8px 0 0;font-size:12px}
-#contents td:nth-child(2) .patientStats button{width:auto;min-height:28px;border-radius:6px;padding:2px 9px;font-size:12px;font-weight:550;background:var(--mint)}
-#contents .patientStats button:disabled{background:transparent;color:var(--muted);opacity:1}
 .taskLine{border-top:1px solid var(--line);padding:4px 0}
 #contents .taskLine input,#contents .libraryForm label input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);flex:none;margin:2px 5px}
 .taskLine button:first-of-type{flex:1;min-width:0;gap:5px;flex-wrap:wrap}
@@ -1008,4 +1001,92 @@ dialog:has(.appearancePanel){width:min(560px,96vw)}
   .reviewNav{gap:6px}
   .reviewNav select{width:100%}
   .aiCard{scroll-margin-top:116px}
+}
+
+/* The reading position stays outside the editable and printable note. */
+.documentContext{min-width:0;flex:1}
+.documentContext:has(#currentPatient:not([hidden])) .crumb{font-size:12px;color:var(--muted);gap:6px}
+.documentContext:has(#currentPatient:not([hidden])) .crumb :is(#folder,.slash){display:none}
+.documentContext:has(#currentPatient:not([hidden])) strong{font-weight:400}
+#currentPatient{min-width:0;max-width:100%;flex-shrink:1;margin:1px 0 0 -5px;padding:0 5px;min-height:29px;font-weight:650;color:var(--green);gap:6px}
+#currentPatient span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#currentPatient svg:last-child{width:15px}
+.beds button{gap:7px;min-height:36px}
+.beds button span{flex:1;white-space:normal;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.4;padding-block:1px}
+.beds button[aria-current]{background:var(--mint)}
+.beds button[aria-current] b{color:var(--hover);background:var(--green);border-color:var(--green)}
+.beds b{flex:none}
+.beds button small{min-width:18px;background:#fff1ce;color:#815004;font-size:11px;font-weight:650;border-radius:6px;padding:3px 4px;text-align:center}
+.beds button svg{color:var(--green)}
+:root:not(.dark) #banner.sample{background:#eef6f1;color:#375649;border-color:#d5e7db;font-size:13px}
+:root:not(.dark) #banner.sample button{color:var(--green);border-color:#cadfd1}
+:root:not(.dark) #banner.sample button:first-of-type{background:transparent;border-color:transparent}
+:root:not(.dark) #banner.sample button:first-of-type:hover{background:var(--mint)}
+@media(max-width:760px){
+  #currentPatient svg:first-child{display:none}
+  header:has(#currentPatient:not([hidden])){height:auto;min-height:58px;flex-wrap:wrap}
+  .documentContext:has(#currentPatient:not([hidden])){order:1;flex-basis:100%;padding-left:10px}
+}
+@media(max-width:480px){
+  #currentPatient{font-size:13px;gap:2px}
+  #history,#timed,#commentsToggle{padding:0 7px}
+  .documentContext:has(#currentPatient:not([hidden])) .crumb{display:none}
+  #currentPatient{min-height:42px}
+  #currentPatient span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+}
+
+/* Patient list */
+dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dvh,80px) auto auto}
+.patientSearch{display:flex;align-items:center;gap:9px;padding:0 12px;border:1px solid #cad2cc;border-radius:8px;color:var(--muted)}
+.patientSearch:focus-within{outline:2px solid var(--green);outline-offset:1px}
+#contents .patientSearch input{color:var(--ink);margin:0;padding:11px 0;border:0;outline:none}
+.patientFilters,.patientActions,.patientStats,.patientStats small{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.patientFilters{margin:12px 0}
+.patientFilters button{gap:7px;padding:0 11px;font-size:13px;background:var(--hover);font-weight:550}
+.patientFilters b{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.patientFilters button[aria-pressed=true]{background:var(--mint)}
+.patientFilters [aria-pressed=true] b{color:var(--green)}
+.patientRows .patientJump:focus-visible{background:var(--mint)}
+.patientResult{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.patientRows{overflow:auto;max-height:min(48dvh,510px);overscroll-behavior:contain;scroll-padding-top:36px;scrollbar-width:thin}
+.patientRows table{table-layout:fixed}
+.patientRows th{position:sticky;top:0;z-index:1;border:none;background:var(--hover);color:var(--muted);font-size:12px;font-weight:600;text-align:left;padding:7px 10px}
+.patientRows th:first-child{width:98px}
+.patientRows th:nth-child(3){width:54px}
+#contents .patientRows td{padding:8px 10px;vertical-align:top}
+#contents .patientRows td:first-child{font-size:15px;padding-top:15px;font-weight:650;font-variant-numeric:tabular-nums}
+.patientRows [aria-current]{background:var(--mint)}
+#contents .patientRows td:nth-child(2) .patientJump{font-size:15px;font-weight:600;min-height:36px;padding:2px 4px}
+.patientRows button span{min-width:0;overflow-wrap:anywhere}
+.patientRows td:last-child:not(:nth-child(2)) button{color:var(--muted)}
+.patientRows td:last-child:not(:nth-child(2)) button:hover{background:#fdf0ec;color:#9e341d}
+#contents .patientStats small{margin:0;font-size:12px}
+#contents .patientStats button{width:auto;flex-direction:row;gap:4px;font-size:12px;background:var(--hover);color:var(--ink);min-height:31px;padding:3px 8px}
+#contents .patientStats button:disabled{background:transparent;color:var(--muted);opacity:1}
+#contents .patientStats .patientTasksToggle:enabled{background:#fff3d6;color:#805004}
+#contents .patientStats .patientReviewToggle:enabled{color:#795724;background:#faf1e9}
+#contents .patientStats button:is(:hover,[aria-expanded=true]){background:var(--mint);color:var(--green)}
+.patientStats svg{width:14px;height:14px}
+.sectionLinksToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.patientPanel .progressLabel{margin:0 0 12px}
+.patientActions{justify-content:flex-end;gap:12px}
+.patientActions .primary{padding:0 16px}
+.noPatients{display:flex;align-items:center;justify-content:center;gap:12px;padding:22px 0;color:var(--muted)}
+.noPatients button{font-weight:600;color:var(--green)}
+@media(max-width:1020px){
+  .patientFilters button,#contents .patientStats button,#contents td:nth-child(2) .sectionLinks button,.patientRows td button{min-height:40px}
+}
+@media(max-width:600px){
+  dialog.patientDialog{padding:14px}
+  .patientFilters{gap:5px}
+  .patientFilters button{font-size:12px;gap:4px;padding-inline:7px}
+  #contents .patientRows td{padding-inline:3px}
+  .patientRows th{padding-inline:4px}
+  .patientRows th:first-child{width:19%}
+  .patientRows th:nth-child(3){width:40px}
+  #contents .patientRows td:last-child:not(:nth-child(2)){width:40px}
+  #contents small.duplicate{white-space:normal;font-size:11px}
+  .patientActions{flex-wrap:wrap;gap:5px;justify-content:space-between;font-size:13px}
+  .patientActions .primary{padding:0 9px}
+  .patientActions button{gap:5px;padding:0 4px}
 }

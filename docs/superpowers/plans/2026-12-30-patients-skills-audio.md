@@ -1,6 +1,6 @@
 # Smarter patient entry, custom skills and audio notes
 
-Date: 2026-12-30. Status: **part 1 built**. Parts 2 to 4 are proposed.
+Date: 2026-12-30. Status: **parts 1 and 2 built**. Parts 3 and 4 are proposed.
 
 **Goal:** Add patients from whatever text is at hand and get a properly formatted note, run your own AI instructions as well as Condense, and record a note for each patient on rounds, by dictation or at the bedside.
 
@@ -118,13 +118,21 @@ The **Condense with AI** dialog becomes **AI skills**. Its Task buttons become a
 - For new text, a summary leaves values out on purpose. The check marks only values that are not in the note, and says that is all it checked.
 - Skills are stored under a new key, `folio.skills.1`, and a new `skills` field in backups. Putting them in the existing library would make older copies of Folio reject the library and the whole backup, since `readLibrary()` refuses unknown kinds.
 
+**Built 2026-12-30.** Changes from the plan:
+
+- Instructions can be 40,000 characters. A rounds skill already in use has about 22,000.
+- **Refine flagged sections** is not offered for a saved skill, since it applies the rules of Condense. A section that a skill does not return keeps its original text and is not reported as missing.
+- Inserting a result keeps a section's **Carried from** label, since adding AI text is not a review.
+- Restoring a backup adds skills and never replaces one. A different skill with a name already in use arrives with a number after its name.
+- The form and the list are in their own file, `skills-view.js`.
+
 **Tasks**
 
-- [ ] **2.1 Storage.** New `skills.js`: `readSkills()`, `writeSkills()`, `parseSkillFile(text) → {name, instructions, warnings}`. A skill is `{id, name, instructions, result:'sections'|'text', updated}`, instructions up to 20,000 characters. Extend `readBackup()` and restore. A damaged skill must not block restoring notes.
-- [ ] **2.2 Requests.** `ai-service.js`: `skillTask(skill) → {name, rules, keys, result}` and a second reply shape `{text, flags}`. Same handling of refused, cut-off and malformed replies.
-- [ ] **2.3 Editor.** Skills tab, form, import, and a Commands entry for each skill.
-- [ ] **2.4 Running and review.** `ai-view.js` takes tasks from the built-in and saved lists. A deleted skill falls back to Condense. New `ai-text-review.js` for text results, with insert through one undo step.
-- [ ] **2.5 Scenario `custom_skills`:** both result kinds, import with front matter, exact text equals what is sent, instructions inside a note are not followed as rules, backup round trip, an old backup, repeated beds, undo.
+- [x] **2.1 Storage.** New `skills.js`: `readSkills()`, `loadSkills()`, `saveSkills()`, `mergeSkills()`, `parseSkillFile(text) → {name, instructions, warnings}`. A skill is `{id, name, instructions, result:'sections'|'text', updated}`, instructions up to 40,000 characters. Extend `readBackup()` and restore. A damaged skill must not block restoring notes.
+- [x] **2.2 Requests.** `ai-service.js`: `skillTask(skill) → {name, rules, keys, result}` and a second reply shape `{text, flags}`. Same handling of refused, cut-off and malformed replies.
+- [x] **2.3 Editor.** Skills tab, form, import, and a Commands entry for each skill.
+- [x] **2.4 Running and review.** `ai-view.js` takes tasks from the built-in and saved lists. A deleted skill falls back to Condense. New `ai-text-review.js` for text results, with insert through one undo step.
+- [x] **2.5 Scenario `custom_skills`:** both result kinds, import with front matter, exact text equals what is sent, instructions inside a note are not followed as rules, backup round trip, an old backup, repeated beds, undo.
 
 ## Part 3. AI sorting for messy text
 

@@ -1,4 +1,5 @@
 import { sections } from './samples.js'
+import { readSkills } from './skills.js'
 // Versions mostly repeat each other. Older ones are kept as lists of indexes into
 // doc.pool, a set of unique HTML blocks. The current version always keeps its full HTML.
 const blockStart = /(?=<(?:h[1-3]|p|ul|ol|table|blockquote|pre)[ >])/
@@ -27,7 +28,7 @@ const isTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15
 export function readBackup(text) {
   const data = JSON.parse(text)
   check(data?.folio === 1 && Array.isArray(data.docs))
-  return {docs:data.docs.map(readDoc),library:readLibrary(data.library)}
+  return {docs:data.docs.map(readDoc),library:readLibrary(data.library),skills:readSkills(data.skills)}
 }
 function readLayout(layout) {
   check(Array.isArray(layout) && layout.length && layout.every(i=>Number.isInteger(i) && i>=0 && i<sections.length))

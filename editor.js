@@ -33,7 +33,9 @@ import { exportForm } from './export-view.js'
 import { collectItems } from './handoff.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
-import { replaceNote, replaceBlocks } from './ai-notes.js'
+import { replaceNote, replaceBlocks, blocksFrom } from './ai-notes.js'
+import { loadSkills, saveSkills, mergeSkills } from './skills.js'
+import { setupSkills } from './skills-view.js'
 import { patientList, trackPatient } from './patient-list.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
@@ -1111,8 +1113,7 @@ function newTask(only=null,back) {
     options = room ? parts.filter(p=>p.bed===room.pos) : []
     target.replaceChildren()
     options.forEach((p,i)=>{
-      const title = p.band==='patient' || p.band==='dispo' ? p.name : p.node.textContent.trim() || p.name
-      target.add(new Option(title,String(i)))
+      target.add(new Option(sectionTitle(p),String(i)))
     })
     target.disabled = !room
     const flags = options.findIndex(p=>p.band==='flags')
@@ -1715,31 +1716,56 @@ function noteADayAgo() {
     name:(found.doc===current ? '' : nameOf(found.version)+' · ')+shortTime(found.version.at)}
 }
 let asking
-function condenseWithAi(localOnly=false) {
+function condenseWithAi(localOnly=false,task) {
   const {doc,selection} = editor.state, rows = roomRanges(doc), visible = roundPosition(editor.state)
   asking = aiForm({doc,earlier:localOnly ? null : noteADayAgo(),canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+    onInsert:insertResult,sectionsOf:(i,source) => unchangedNote(i,source) ? sectionsIn(i).map(sectionTitle) : [],task,
     cancelCopy:()=>document.removeEventListener('copy',waitingCopy,{capture:true}),localOnly,
     start:rows.findIndex(r => visible===null ? selection.head>=r.pos && selection.head<r.to : r.pos===visible)})
-  openDialog(localOnly ? 'Review locally' : 'Condense with AI',asking.element)
+  openDialog(localOnly ? 'Review locally' : 'AI skills',asking.element)
   dialog.className = 'wide condensed'
 }
 // Beds can repeat, so the patient is found by position. The text must be what was sent.
-function applyCondensed(i,source,result,only,manual) {
-  const {doc,tr} = editor.state, row = roomRanges(doc)[i]
+function unchangedNote(i,source) {
+  const {doc} = editor.state, row = roomRanges(doc)[i]
   // Index alone can match a different patient, and plain text misses edits to
   // annotations and formatting. Earlier replacements can shift the whole range.
   const blocks = source.physical.flatMap(part=>part.nodes)
   const from = row && row.pos+doc.nodeAt(row.pos).nodeSize
   if (preview || !row || doc.nodeAt(row.pos)!==source.heading ||
-      !doc.content.cut(from,row.to).eq(Fragment.fromArray(blocks))) return false
-  const edit = replaceNote(tr,{from,to:row.to},source,result)
+      !doc.content.cut(from,row.to).eq(Fragment.fromArray(blocks))) return
+  return {...row,from}
+}
+function applyCondensed(i,source,result,only,manual,skill) {
+  const {doc,tr} = editor.state, row = unchangedNote(i,source)
+  if (!row) return false
+  const edit = replaceNote(tr,row,source,result)
   if (!edit.docChanged) return false
   editingSince = 0
   editor.view.dispatch(separateUndo(edit.setMeta('condensed',true).setMeta('wholeRooms',true)))
   editor.view.dispatch(separateUndo(editor.state.tr))
   if (editor.state.doc===doc) return false
   editingSince = 0
-  latest(current).label = (manual ? 'Reviewed draft' : only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
+  latest(current).label = (skill ? 'AI skill: '+skill : manual ? 'Reviewed draft' : only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
+  save()
+  return true
+}
+const sectionTitle = part => part.band==='patient' || part.band==='dispo' ? part.name : part.node.textContent.trim() || part.name
+function sectionsIn(i) {
+  const {doc} = editor.state
+  return statusSections(doc).filter(part => part.bed===roomRanges(doc)[i].pos)
+}
+// New text goes below what a section holds. Nothing is replaced, and one Undo takes it out.
+function insertResult(i,source,section,text,name) {
+  const row = unchangedNote(i,source), part = row && sectionsIn(i)[section]
+  if (!part || !text) return false
+  const {doc,tr,schema} = editor.state
+  editingSince = 0
+  editor.view.dispatch(separateUndo(tr.insert(part.to,blocksFrom(schema,text)).setMeta('condensed',true).setMeta('wholeRooms',true)))
+  editor.view.dispatch(separateUndo(editor.state.tr))
+  if (editor.state.doc===doc) return false
+  editingSince = 0
+  latest(current).label = 'AI skill: '+name+' · Bed '+row.bed
   save()
   return true
 }
@@ -1837,11 +1863,12 @@ function saveFile(content,type,name) {
   setTimeout(() => URL.revokeObjectURL(a.href),1000)
 }
 async function restoreBackup(file) {
-  let added, incoming
+  let added, incoming, skills
   try {
     const backup = readBackup(await file.text())
     added = mergeDocs(workspace.docs,backup.docs)
     incoming = backup.library
+    skills = backup.skills
   } catch {
     $('#backupNote').textContent = 'That file could not be read as a Folio backup. Nothing was changed.'
     return
@@ -1859,8 +1886,15 @@ async function restoreBackup(file) {
     }
     renderNav()
   }
-  if (incoming.length) {
+  const extras = []
+  if (incoming.length || skills.skills.length) {
     try {
+      const mine = loadSkills(), merged = mergeSkills(mine.skills,skills.skills)
+      if (merged.length>mine.skills.length) {
+        if (mine.failed) throw new Error('Skills could not be read')
+        saveSkills(merged)
+        extras.push(countOf(merged.length-mine.skills.length,'skill'))
+      }
       const entries = libraryEntries(), count = entries.length
       const existing = new Set(entries.map(e=>JSON.stringify(e)))
       for (const entry of incoming) {
@@ -1870,17 +1904,17 @@ async function restoreBackup(file) {
       }
       if (entries.length>count) {
         writeLibrary(entries)
-        dialog.close()
-        notify('Restored '+countOf(added.length,'document')+' and '+(entries.length-count===1?'1 library entry':(entries.length-count)+' library entries'))
-        return
+        extras.unshift(entries.length-count===1?'1 library entry':(entries.length-count)+' library entries')
       }
     } catch {
-      $('#backupNote').textContent = 'Documents processed. Templates and snippets could not be saved. Keep your backup.'
+      $('#backupNote').textContent = 'Documents processed. Templates, snippets or skills could not be saved. Keep your backup.'
       return
     }
   }
   dialog.close()
-  notify(added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')
+  const damaged = skills.damaged ? '. '+(skills.damaged===1 ? '1 skill' : skills.damaged+' skills')+' could not be read' : ''
+  if (extras.length) return notify('Restored '+new Intl.ListFormat('en').format([countOf(added.length,'document'),...extras])+damaged)
+  notify((added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')+damaged)
 }
 function downloadBackup() {
   // Later typing must not overwrite the version this file contains.
@@ -1889,8 +1923,9 @@ function downloadBackup() {
   const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
   let library
   try { library = libraryEntries() } catch { /* Keep document backup available. */ }
-  saveFile(JSON.stringify({folio:1,docs:workspace.docs,library}),'application/json','Folio backup '+day+'.json')
-  if (!library) return notify('Notes downloaded. Could not read templates or snippets.')
+  const {skills,failed} = loadSkills()
+  saveFile(JSON.stringify({folio:1,docs:workspace.docs,library,skills:failed ? undefined : skills}),'application/json','Folio backup '+day+'.json')
+  if (!library || failed) return notify('Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.'))
   notify('Backup downloaded')
   store.backedUp().then(() => {
     renderBanner()
@@ -1924,7 +1959,7 @@ $('#backup').onclick = () => {
   note.id = 'backupNote'
   note.role = 'status'
   openDialog('Backup',
-    element('p','A backup file holds every document, comment and saved version, including Trash, plus templates and snippets. It is not encrypted, so store it as carefully as the notes themselves.'),
+    element('p','A backup file holds every document, comment and saved version, including Trash, plus templates, snippets and skills. It is not encrypted, so store it as carefully as the notes themselves.'),
     button('Download backup',Download,downloadBackup),
     button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy())
 }
@@ -2035,7 +2070,7 @@ $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
   actions.push(option('Show what changed',GitCompare,showChanges))
-  if (rounds) actions.push(option('Condense with AI',Sparkles,condenseWithAi),
+  if (rounds) actions.push(option('AI skills',Sparkles,()=>condenseWithAi()),
     option('Review locally',Pencil,()=>condenseWithAi(true)))
   if (rounds && !preview && !comparing) actions.push(option('Tidy formatting',ListChecks,tidyFormatting))
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
@@ -2132,8 +2167,14 @@ function useEntry(entry) {
     newDoc('Personal',makeDoc('Personal',entry.name,html))
   }
 }
-const libraryTypes = [['writing','Writing'],['rounds','Rounds'],['snippet','Snippets']]
+const libraryTypes = [['writing','Writing'],['rounds','Rounds'],['snippet','Snippets'],['skill','Skills']]
+const skillsView = setupSkills({button,openDialog,tabs:kind=>tabRow(libraryTypes,kind,key=>libraryView(key))})
 function libraryView(kind='writing',slash=false) {
+  if (kind==='skill') return skillsView(rounds && !comparing ? task=>{
+    dialog.close()
+    if (narrow.matches) setSidebar(false)
+    condenseWithAi(false,task)
+  } : null)
   let entries
   try { entries=libraryEntries() } catch {
     if (slash) insertSnippet('/')
@@ -2296,7 +2337,8 @@ function commandPalette() {
   if (!preview && !comparing) actions.push(['Snippets',()=>libraryView('snippet')],
     [current.pinned?'Unpin document':'Pin document',togglePin],['Save version',checkpoint])
   if (rounds && !comparing) {
-    actions.push(['Condense with AI',condenseWithAi],['Review locally',()=>condenseWithAi(true)],['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
+    actions.push(['Condense with AI',()=>condenseWithAi(false,'condense')],['AI skills',()=>condenseWithAi()],
+      ...loadSkills().skills.map(({id,name})=>['Skill: '+name,()=>condenseWithAi(false,'skill:'+id)]),['Review locally',()=>condenseWithAi(true)],['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
       ['Expand all',()=>foldAll(editor,false)],['Collapse all',()=>foldAll(editor,true)],
       ['Expand my sections',()=>applySectionView(sectionView)],['Choose sections',chooseSections],
       ['Show pending work',()=>applySectionView({bands:[],pending:true})],

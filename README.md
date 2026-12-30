@@ -1,6 +1,6 @@
 # Folio
 
-Folio is an offline rich text editor for personal writing and Neuro ICU rounding notes on desktops and tablets. It runs as a single HTML file with fictional examples. It has no account, server, or sync service. One optional feature, **Condense with AI**, uses the internet and your own API key.
+Folio is an offline rich text editor for personal writing and Neuro ICU rounding notes on desktops and tablets. It runs as a single HTML file with fictional examples. It has no account, server, or sync service. One optional feature, **AI skills**, uses the internet and your own API key. It includes **Condense note** and instructions you save yourself.
 
 ## Open the app
 
@@ -90,7 +90,7 @@ Typed `•` bullets, `[ ]` and `[x]` boxes become real lists, and `# Problem` li
 - **Handoff sheet** (Document options) opens a table of beds, primary issues, dispo, open items and review warnings. Switch to **Cards** for individual reports. Choose the fields, their order and the types of open items to include. Copy with formatting, copy plain text or print. Choose a patient heading in the preview to return to that note.
 - **Condensed PDF** (Document options) fits multiple patients on each page. Start with every section or choose what to include for the whole list and for individual patients. Adjust the layout in the live preview, then use **Print / Save as PDF**.
 - **Export formatted text** (Document options) copies the rounds, or downloads them as Word, rich text (RTF) or a web page. Section titles are in bold, underlined capitals. Your lines and bullets are joined into paragraphs, in your own words, except in Neuro, which stays as you wrote it. For a short list, choose **Summary and interval history** to export only each patient's room and name, summary and interval history. Choose which patients to include and check the preview before use, since joining adds periods and semicolons. Comments and edit times are left out. If any words would be lost, Folio copies and downloads nothing.
-- **Condense with AI** (Document options) shortens a patient's note, or updates its Interval History, with Claude or OpenAI. See below.
+- **AI skills** (Document options) shortens a patient's note, updates its Interval History or runs instructions you saved, with Claude or OpenAI. See below.
 
 ## Customize rounds exports
 
@@ -108,19 +108,36 @@ Under **Contents**, choose **Selected sections** for the whole list or **Individ
 
 ## Review a draft offline
 
-In a rounds document, put the cursor in a patient’s note and choose **Document options → Review locally**. Select a section, edit the draft and compare it with the original. This works offline without an API key. To review several patients, open **Condense with AI**, choose the patients and select **Review locally**. This opens their full notes, regardless of which sections you selected for sending.
+In a rounds document, put the cursor in a patient’s note and choose **Document options → Review locally**. Select a section, edit the draft and compare it with the original. This works offline without an API key. To review several patients, open **AI skills**, choose the patients and select **Review locally**. This opens their full notes, regardless of which sections you selected for sending.
 
 Use **Keep original** to set an edit aside, **Use draft** to bring it back or **Reset edit** to undo your changes to a draft. The final preview and **Copy** reflect your choices. **Apply edits** updates that patient in one undo step. Closing the review or going back discards unapplied drafts.
 
-## Condense with AI
+## AI skills
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/) or on the [OpenAI platform](https://platform.openai.com/api-keys). Requests are billed to that account by use. A Claude or ChatGPT subscription is separate.
-2. Choose **Document options → Condense with AI**. **Condense note** shortens the selected sections and can update Interval History. **Update Interval History** uses the selected sections as context and changes only Interval History. Pick the service, paste the key and choose patients. Folio starts with the patient at the cursor.
+2. Choose **Document options → AI skills** and pick one under **Skill**. **Condense note** shortens the selected sections and can update Interval History. **Update Interval History** uses the selected sections as context and changes only Interval History. Your own skills follow (see below). Pick the service, paste the key and choose patients. Folio starts with the patient at the cursor.
 3. Open **Sections to send** to leave out any section and its recent changes for every selected patient. Check **Exact text to be sent** for details repeated elsewhere. Folio leaves out patient headings and private comments. Local checks flag some possible email addresses, phone numbers, SSNs, medical record or account numbers, birth dates and web links. They can miss identifiers, including names. **Send de-identified text only.** Folio shows the planned request count and estimated input tokens before sending, and enforces your **Max requests per run** limit. Choose **Send** to start the requests. Pressing Enter in the key field does nothing.
 4. While a batch runs, you can choose **Stop remaining** to cancel unfinished requests without losing completed cards. If an API key or rate-limit error occurs during a batch, Folio pauses unstarted notes so you can fix the issue and choose **Resume paused** or **Try again**. Open **Run log** to inspect or copy redacted request status, timing, token usage and check counts (no note text, patient labels, comments or keys are ever logged).
 5. Use **Jump to review** to switch between patients. Choose any section to edit the suggestion, keep the original or omit a proposed new section. **Keep all originals** lets you start with the original and opt into individual changes. **Reset edit** restores the initial suggestion. If automated checks flag discrepancies or an omitted section, you can preview the exact section-only prompt and run one optional **Refine flagged sections** pass (capped at 1 pass per note).
 6. Read the final text before copying or replacing. Folio checks numbers, dose units, checkboxes and `***` within sections and across the note. It flags changes in the counts of some English words indicating negation, uncertainty or treatment status. Check values marked as appearing only in removed text to make sure they read as past. **These checks can miss changes in meaning, values and events.**
 7. Choose **Copy**, **Replace note** or **Replace Interval History**. The full-note preview and copy include the originals of excluded sections. Interval History alone copies just that section. Undo reverses one patient’s replacement, and the original stays in History.
+
+### Your own skills
+
+A skill is a set of instructions you write once and run on any patient's note. Choose **Templates & snippets → Skills → New skill**, write what you want and pick a result:
+
+| Result | Good for | Then |
+| --- | --- | --- |
+| Writes new text | A handoff blurb, family update or to-do list | Edit it, copy it, or insert it into a section you choose |
+| Updates sections | Rewriting a note in your style | Compare each section with the original, then replace |
+
+- **Import a skill file** reads a `SKILL.md` or text file, such as one you use in Claude. Folio uses only the written instructions. It does not run scripts or open linked files, and tells you if the file mentions them. Read an imported skill before you save it.
+- Run a skill from the Skills tab, from **AI skills**, or by name in **Commands**. Everything above still applies: nothing goes before **Send**, each patient is a separate request, and **Rules sent with each note** shows Folio's rules followed by your instructions.
+- For new text, Folio points out numbers and doses that are not in the text it sent. It does not check the wording, or what was left out. Insert adds the text below what the section holds, replaces nothing and takes one Undo to reverse. A **Carried from** label stays until you review the section.
+- With several patients, **Copy all** joins the results in list order, each under its bed and heading. Folio adds those headings on your device, so the copied text identifies patients even though the request did not.
+- Keep patient information out of the instructions. Skills are stored in this browser without encryption and included in backups. Restoring adds missing skills and never replaces one. An older copy of Folio ignores them.
+
+### Good to know
 
 **Formatting and repeated headings.** Local and AI review use plain text drafts. Rewriting a section can remove colors, tables, comments and room links in that section. Kept sections retain their formatting in the editor. Repeated headings appear together in the preview and stay in their original positions in the editor. Edit those sections directly in the note. Copied text makes section names and `# Problem` lines bold and underlines the names of the body systems, Interval History, L/D/A and Dispo.
 
@@ -140,7 +157,7 @@ The key is forgotten when the page closes or reloads, unless you tick **Remember
 
 ## Back up your notes
 
-Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, pins, templates and snippets, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and library entries and leaves existing ones alone. Older backups without a library still work. If a document has changed separately in both places, the backup arrives as a second copy.
+Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, pins, templates, snippets and skills, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and library entries and leaves existing ones alone. Older backups without a library still work. If a document has changed separately in both places, the backup arrives as a second copy.
 
 Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The sidebar shows when you last made one.
 

@@ -263,7 +263,7 @@ export function noteHtml(sections) {
 }
 
 // Plain lines as paragraphs, bullets and checkboxes. Text is never read as markup.
-function blocksFrom(schema,text) {
+export function blocksFrom(schema,text) {
   const {paragraph,bulletList,listItem,taskList,taskItem} = schema.nodes, blocks = []
   const p = (text,bold) => paragraph.create(null,text ? schema.text(text,bold ? [schema.marks.bold.create()] : []) : null)
   for (const line of text.split('\n')) {

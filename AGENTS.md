@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-one scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -49,7 +49,8 @@ The export command does not run the tests. Run them separately. The standalone f
 | `formatted-view.js` | Formatted export dialog: patient choice, preview, copy and downloads |
 | `ai-notes.js` | Condense with AI: a patient's note as labelled text, its recent changes, the value check, bold text, and the replacement |
 | `ai-service.js` | Tasks and their rules, services and models, requests, reading replies and error messages |
-| `ai-view.js` | Condense with AI dialog: task, key, patient choice, text to be sent and side-by-side review |
+| `ai-view.js` | AI request scope, provider settings, exact text preview and local review entry points |
+| `ai-review.js` | Section drafts, local checks, final preview, copy and replacement controls |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `storage.js` | IndexedDB saving, drafts, the move from localStorage, tab conflicts and backup reminders |
@@ -88,9 +89,9 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
 - The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout. **Summary and interval history** leaves parts out before the check text is read, says so in the title and file name, and is never the starting choice.
-- Condense with AI sends only after **Send**, only the text shown, and one request for each patient. Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
+- Condense with AI sends only after **Send**, only the text shown, and one request for each patient. Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
 - A reply is untrusted. Check its shape, add it as text only, and use nothing from a cut-off or declined one. `complete()` keeps the original text of a section that did not come back. `compareValues()` checks numbers, dose units, comparisons, checkboxes and `***`, not wording, so never describe a note as verified. A value found only in removed text is marked `earlier`, never treated as matching the note.
-- `replaceNote()` replaces only what differs, in one undo step. Untouched headings keep their times. The `condensed` metadata keeps carried-forward status, since condensing is not a review.
+- `replaceNote()` replaces only what differs, in one undo step. Keep repeated headings and excluded sections intact. The final preview, value checks, clipboard and replacement share one selection of drafts. Untouched headings keep their times. The `condensed` metadata keeps carried-forward status, since condensing is not a review.
 - Page boxes in `paperSizes` were checked on an iPad for Letter. Safari controls its own margins, so test a real iPad before making them larger.
 
 **Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
@@ -117,6 +118,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `export_options` | Individual PDF sections, landscape, presets, repeated beds, filtered handoff, clipboard formats, continuation rows and cards |
 | `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, summary and interval history alone, Word, RTF, HTML and copied text, symbols, merged cells, comment privacy, refusal when text is missing |
 | `condense_ai` | Both services with intercepted replies, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
+| `section_review` | Local and AI review, privacy hints, excluded current and earlier text, swapped values, wording cues, partial edits, clipboard, undo and reload |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
 | `dashboard` | Rounding dashboard, section folds, task completion and display preferences |

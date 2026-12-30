@@ -91,19 +91,28 @@ Under **Contents**, choose **Selected sections** for the whole list or **Individ
 
 **Printing.** Comments and private editing attributes stay out of these outputs. Visible content can still identify patients. A failed layout check clears the export and offers **Print full notes**, which includes every patient and section. With no valid export, the browser’s own print command also prints the full notes. Confirm the paper size and orientation in the system print dialog. Browser margins can vary, especially in Safari on iPad. Check the system preview before saving or printing.
 
+## Review a draft offline
+
+In a rounds document, put the cursor in a patient’s note and choose **Document options → Review locally**. Select a section, edit the draft and compare it with the original. This works offline without an API key. To review several patients, open **Condense with AI**, choose the patients and select **Review locally**. This opens their full notes, regardless of which sections you selected for sending.
+
+Use **Keep original** to set an edit aside, **Use draft** to bring it back or **Reset edit** to undo your changes to a draft. The final preview and **Copy** reflect your choices. **Apply edits** updates that patient in one undo step. Closing the review or going back discards unapplied drafts.
+
 ## Condense with AI
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/) or on the [OpenAI platform](https://platform.openai.com/api-keys). Requests are billed to that account by use. A Claude or ChatGPT subscription is separate.
-2. Open a rounds document and choose **Document options → Condense with AI**. Pick a task: **Condense note** shortens every section and updates Interval History, and **Update Interval History** changes that section only. Then pick the service, paste the key and choose patients. The patient at the cursor is chosen for you.
-3. Read **Exact text to be sent**, then choose **Send**. Nothing leaves Folio before that. Bed numbers, patient headings and comments are not sent. Names inside the text are, so check it.
-4. Compare the two versions side by side. Numbers, dose units and `***` that differ are marked. A value found only in removed text has its own mark, so you can check that it reads as past. **Wording and missed events are not checked, so read each note before you use it.**
-5. Choose **Copy** or **Replace note**. One Undo reverses a replacement, and the original stays in History. Colors, tables, comments and room links in the replaced text are removed. Section names and `# Problem` lines are bold in the result and in copied text. Copied text also underlines the names of the body systems, Interval History, L/D/A and Dispo.
+2. Choose **Document options → Condense with AI**. **Condense note** shortens the selected sections and can update Interval History. **Update Interval History** uses the selected sections as context and changes only Interval History. Pick the service, paste the key and choose patients. Folio starts with the patient at the cursor.
+3. Open **Sections to send** to leave out any section and its recent changes for every selected patient. Check **Exact text to be sent** for details repeated elsewhere. Folio leaves out patient headings and private comments. Local checks flag some possible email addresses, phone numbers, medical record numbers and birth dates. They can miss identifiers, including names. **Send de-identified text only.** Choose **Send** to start the requests. Pressing Enter in the key field does nothing.
+4. Use **Jump to review** to switch between patients. Choose any section to edit the suggestion, keep the original or omit a proposed new section. **Keep all originals** lets you start with the original and opt into individual changes. **Reset edit** restores the initial suggestion.
+5. Read the final text before copying or replacing. Folio checks numbers, dose units, checkboxes and `***` within sections and across the note. It flags changes in the counts of some English words indicating negation, uncertainty or treatment status. Check values marked as appearing only in removed text to make sure they read as past. **These checks can miss changes in meaning, values and events.**
+6. Choose **Copy**, **Replace note** or **Replace Interval History**. The full-note preview and copy include the originals of excluded sections. Interval History alone copies just that section. Undo reverses one patient’s replacement, and the original stays in History.
+
+**Formatting and repeated headings.** Local and AI review use plain text drafts. Rewriting a section can remove colors, tables, comments and room links in that section. Kept sections retain their formatting in the editor. Repeated headings appear together in the preview and stay in their original positions in the editor. Edit those sections directly in the note. Copied text makes section names and `# Problem` lines bold and underlines the names of the body systems, Interval History, L/D/A and Dispo.
 
 **Recent changes.** So that the AI can pick out new events, Folio compares each note with how it was about 24 hours ago and adds the lines that were removed or added. The dialog shows which version it used. After **Copy rounds for today** that is the earlier document. If nothing is that old, it is the oldest version. A patient without a clear match gets no changes. Removed lines can include a name you took out, so check them before sending. Clear **Send recent changes** to condense the current note alone.
 
 **Send de-identified text only.** The service receives the text and handles it under your API account's terms. Both services can keep requests, usually for about 30 days and longer if a safety system flags them. Folio also asks OpenAI not to save the response for later use. If Claude's safety check declines a note, Claude tries once more with another Claude model.
 
-The key is forgotten when the page closes or reloads, unless you tick **Remember on this device**. A remembered key is stored in this browser without encryption. Clear the tick to remove it. Do not remember a key on a shared computer.
+The key is forgotten when the page closes or reloads, unless you tick **Remember on this device**. A remembered key is stored in this browser without encryption. Clear the tick to remove the saved key for that service. **Clear API keys** removes both services’ keys from this tab and browser storage. Close any other Folio tabs that might still hold a key. Do not remember a key on a shared computer.
 
 ## Edit and review
 

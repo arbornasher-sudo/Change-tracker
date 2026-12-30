@@ -2534,6 +2534,142 @@ def formatted(browser,width):
     page.context.close()
     print(browser.browser_type.name,'formatted passed',flush=True)
 
+def section_review(browser,width):
+    errors, requests, replies = [], [], []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    dialog = page.locator('dialog')
+    body = page.locator('#editor .tiptap')
+    def answer(route):
+        requests.append(route.request.post_data_json)
+        if not replies: return route.abort()
+        route.fulfill(headers={'access-control-allow-origin':'*'},json={'stop_reason':'end_turn',
+            'content':[{'type':'text','text':json.dumps({'sections':replies.pop(0),'flags':[]})}]})
+    page.context.route(re.compile('^https?:'),answer)
+    def button(name,where=dialog):
+        return where.get_by_role('button',name=name,exact=True)
+    def show(name):
+        button('Document options',page).click()
+        button(name,page).click()
+    def field(name):
+        return dialog.get_by_label(name,exact=True)
+    def send(sections):
+        replies.append([{'name':key,'text':value} for key,value in sections])
+        button('Send to Claude').click()
+        expect(dialog.locator('.aiWaiting')).to_have_count(0)
+    def note(email):
+        return ('<h1 data-band="patient" data-patient-id="a">Bed 12 <strong>Sample</strong></h1>'
+            '<p>Contact '+email+'</p><h2 data-band="1" data-carried="5000">Neuro</h2>'
+            '<p><span data-comment="test" data-message="Private remark" data-created="2026-01-01T00:00:00Z" data-resolved="false">No change. Dose 5 mg held.</span></p>'
+            '<h2 data-band="3">Resp</h2><p>Dose 10 mg ordered, unverified.</p>'
+            '<h2 data-band="4">Renal/GU</h2><p><strong>Unchanged text.</strong></p>')
+    # Local review works across selected notes even without a key. Back discards drafts.
+    show('Condense with AI')
+    dialog.locator('.condensedSettings summary').click()
+    button('Select all').click()
+    button('Review locally').click()
+    cards = dialog.locator('.aiCard')
+    expect(cards).to_have_count(3)
+    field('Jump to review').select_option('1')
+    expect(cards.nth(1)).to_be_focused()
+    cards.nth(1).get_by_role('textbox').fill('Unused local draft')
+    button('Back').click()
+    button('Close').click()
+    expect(body).not_to_contain_text('Unused local draft')
+    assert not requests
+    now = page.evaluate('Date.now()')
+    seed(page,json.dumps({'docs':[{'id':'review','folder':'NICU','created':now-100000000,'rounds':True,'roomsScanned':True,
+        'versions':[{'title':'Review','at':now,'html':note('new@example.org')},
+                    {'title':'Review','at':now-90000000,'html':note('old@example.org')}]}]}))
+    show('Condense with AI')
+    key = field('Claude API key')
+    key.fill('sk-fake')
+    key.press('Enter')
+    expect(dialog.locator('.aiOutgoing')).to_contain_text('old@example.org')
+    expect(dialog.locator('.privacyHint')).to_contain_text('email address')
+    assert not requests
+    dialog.locator('.sendScope summary').click()
+    field('ONE-LINER').uncheck()
+    expect(dialog.locator('.privacyHint')).to_have_count(0)
+    outgoing = dialog.locator('.aiOutgoing').text_content()
+    assert 'example.org' not in outgoing and 'CHANGES' not in outgoing
+    page.screenshot(path=artifacts/f'send-scope-{width}.png')
+    send([('ONE-LINER','Do not use this'),('NEURO','Dose 10 mg.'),('RESP','Dose 5 mg given.'),
+          ('RENAL/GU','Unchanged text.'),('HEME','Extra heading.')])
+    assert len(requests)==1 and requests[0]['messages'][0]['content']==outgoing
+    assert 'Private remark' not in outgoing
+    expect(button('Review Summary')).to_contain_text('Protected')
+    expect(dialog.locator('.aiResult')).not_to_contain_text('Do not use this')
+    expect(dialog.locator('.aiResult')).to_contain_text('new@example.org')
+    # The same values occur in the full note, but have switched sections.
+    warnings = dialog.locator('.reviewConcerns')
+    expect(warnings).to_contain_text('Original only: 5 mg')
+    expect(warnings).to_contain_text('Original only: 10 mg')
+    for cue in ['negation','hold','order','administration','uncertainty']:
+        expect(warnings).to_contain_text(cue)
+    expect(dialog.locator('.aiResult mark')).to_have_count(0)
+    button('Keep all originals').click()
+    expect(button('Replace note')).to_be_disabled()
+    expect(dialog.locator('.aiResult')).not_to_contain_text('Extra heading.')
+    button('Use all drafts').click()
+    button('Review HEME').click()
+    button('Omit section').click()
+    button('Review NEURO').click()
+    button('Keep original').click()
+    expect(dialog).not_to_contain_text('Replacing removes')
+    button('Review RESP').click()
+    draft = field('Draft for RESP')
+    draft.fill('Alternative 22 mg')
+    expect(warnings).to_contain_text('22 mg')
+    button('Reset edit').click()
+    expect(draft).to_have_value('Dose 5 mg given.')
+    draft.fill('Ordered 10 mg, unverified. <sample>')
+    expect(warnings).to_be_hidden()
+    page.screenshot(path=artifacts/f'section-review-{width}.png')
+    page.evaluate("""() => {const put=DataTransfer.prototype.setData;window.copied={};
+        DataTransfer.prototype.setData=function(type,value){window.copied[type]=value;return put.call(this,type,value)}}""")
+    button('Copy').click()
+    copied = page.evaluate('window.copied')
+    assert copied['text/plain']==dialog.locator('.aiResult').inner_text()
+    assert 'Private remark' not in copied['text/html'] and '<sample>' not in copied['text/html']
+    button('Replace note').click()
+    expect(button('Replaced')).to_be_disabled()
+    button('Close').click()
+    expect(body.locator('[data-comment]')).to_have_text('No change. Dose 5 mg held.')
+    expect(body.locator('h2').first).to_have_attribute('data-carried','5000')
+    expect(body.locator('h2[data-band="4"]+p strong')).to_have_text('Unchanged text.')
+    expect(body.locator('h2[data-band="3"]+p')).to_have_text('Ordered 10 mg, unverified. <sample>')
+    expect(body.locator('sample')).to_have_count(0)
+    expect(body.locator('h2')).to_have_count(3)
+    assert 'Do not use this' not in json.dumps(saved_notes(page))
+    button('Undo',page).click()
+    expect(body).to_contain_text('Dose 10 mg ordered, unverified.')
+    button('Redo',page).click()
+    expect(body).to_contain_text('Ordered 10 mg, unverified.')
+    show('Condense with AI')
+    field('Remember on this device').check()
+    button('Clear API keys').click()
+    expect(key).to_have_value('')
+    assert 'sk-fake' not in page.evaluate("localStorage.getItem('folio.ai')")
+    key.fill('sk-fake')
+    send([('NEURO','One'),('NEURO','Two')])
+    expect(dialog.get_by_role('alert')).to_contain_text('could not be read')
+    button('Close').click()
+    assert len(requests)==2
+    show('Review locally')
+    expect(dialog.locator('.aiSettings')).to_have_count(0)
+    field('Draft for Summary').fill('Independent review')
+    expect(body).not_to_contain_text('Independent review')
+    button('Apply edits').click()
+    button('Close').click()
+    expect(body).to_contain_text('Independent review')
+    assert saved_notes(page)['docs'][0]['versions'][0]['label']=='Reviewed draft · Bed 12'
+    page.reload()
+    expect(body).to_contain_text('Independent review')
+    assert len(requests)==2 and not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'section review, local edits and request scope passed',flush=True)
+
 def condense_ai(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -2625,7 +2761,7 @@ def condense_ai(browser,width):
     expect(cards).to_contain_text('Check the EEG date.')
     assert marked('gone')==['5000 units'],marked('gone')
     assert marked('added')==[],marked('added')
-    expect(cards.locator('.aiCheck')).to_contain_text('5000 units')
+    expect(cards.locator('.reviewConcerns')).to_contain_text('5000 units')
     expect(cards).to_contain_text('Replacing removes the comments and room links in this note')
     page.screenshot(path=artifacts / f'folio-ai-review-{width}.png')
     page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.copied = {}
@@ -2648,7 +2784,7 @@ def condense_ai(browser,width):
     expect(body.locator('h2').first).to_have_attribute('data-carried','1000')
     expect(body.locator('ul:not([data-type]) li')).to_have_text(['Nimodipine 60 mg q4h','SBP <160','RASS -2, SpO2 98%','EEG ***','Scan q w neighbor'])
     expect(body.locator('ul[data-type=taskList] li p')).to_have_text('Call family')
-    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Neuro ICU')
+    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO Neuro ICU')
     # Headings that did not change are not marked as added now.
     expect(body.locator('h2 time')).to_have_text(['Resp'])
     expect(body).to_contain_text('Day 2 after surgery. Potassium 4.1.')
@@ -2662,7 +2798,7 @@ def condense_ai(browser,width):
     expect(body.locator('h2').first).to_have_attribute('data-carried','1000')
     assert body.inner_html().replace(' style=""','')==before
     body.press('Control+Shift+z')
-    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Neuro ICU')
+    expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO Neuro ICU')
     # The page forgets a key that was not remembered.
     assert page.evaluate("Object.values(localStorage).concat(Object.values(sessionStorage)).join().includes('sk-fictional')") is False
     page.reload()
@@ -2717,7 +2853,7 @@ def condense_ai(browser,width):
         assert request['body']['store'] is False and request['body']['model']=='gpt-6.3-astra'
         assert 'sk-fictional' not in json.dumps(request['headers'])
     assert ('Potassium' in sent[-2]['text']) != ('Potassium' in sent[-1]['text'])
-    expect(cards.nth(1).locator('.aiCheck')).to_have_text('Every number, dose unit and *** matches the original. Wording is not checked.')
+    expect(cards.nth(1).locator('.aiCheck')).to_have_text('Automated checks can miss changes in meaning, values and events.')
     button('Replace note',cards.nth(1)).click()
     button('Replace note',cards.nth(0)).click()
     expect(button('Replaced',cards)).to_have_count(2)
@@ -2743,11 +2879,12 @@ def condense_ai(browser,width):
     assert first_text==('[INTERVAL HISTORY]\nFever 38.5 °C.\nTylenol 650 mg × 1.\n\n[NEURO]\nNeurology exam 12/2\n- GCS 14\n  - E3 V5 M6\n- MAP ≥65\n'
         'Drain\nDay | mL\n12/1 | 120\nNSGY exam: 4/5.\n\n[CV]\n~~NE 5 mcg/min~~ off\n\n[REVIEW FLAGS]\n[x] *** done'),first_text
     send(echo)
-    expect(cards.locator('.aiCheck')).to_have_text('Every number, dose unit and *** matches the original. Wording is not checked.')
-    expect(cards).to_contain_text('Replacing removes the colors, highlights and tables in this note.')
-    button('Replace note',cards).click()
+    expect(cards).to_contain_text('Repeated headings stay in their original positions')
+    expect(cards).not_to_contain_text('Replacing removes')
+    expect(button('Replace note',cards)).to_be_disabled()
     button('Close',dialog).click()
-    expect(body.locator('h2')).to_have_text(['Overnight events','Neuro','CV','Review flags'])
+    expect(body.locator('h2')).to_have_text(['Overnight events','Neurology exam 12/2','CV: NE 5 mcg/min off','Neuro','Review flags'])
+    expect(body.locator('table')).to_have_count(1)
     expect(body.locator('ul[data-type=taskList] input')).to_be_checked()
     expect(body).to_contain_text('Day 2 after surgery. Potassium 4.1.')
     # A system the note did not have yet gets its own heading in the usual place.
@@ -2755,18 +2892,23 @@ def condense_ai(browser,width):
     send(claude({'ONE-LINER':'62F.','HEME':'Hgb 9.','NEURO':'GCS 14','DISPO':'Floor'}))
     button('Replace note',cards).click()
     button('Close',dialog).click()
-    expect(body.locator('h2')).to_have_text(['Overnight events','Neuro','CV','Heme','Review flags'])
+    expect(body.locator('h2')).to_have_text(['Overnight events','Neurology exam 12/2','CV: NE 5 mcg/min off','Neuro','Heme','Review flags'])
+    expect(body.locator('table')).to_have_count(1)
+    expect(body).to_contain_text('NSGY exam: 4/5.')
     expect(body.locator('p[data-band=dispo]')).to_have_text('DISPO: Floor')
     whole = body.text_content()
     places = [whole.index(text) for text in ['62F.','Overnight','GCS 14','Hgb 9.','DISPO','Review flags','Secondname']]
     assert places==sorted(places),whole
     # Closing stops a request that is still waiting.
     replies.append('never')
-    open_form()
+    page.keyboard.press('Control+Shift+p')
+    page.get_by_label('Find a command or patient').fill('Condense with AI')
+    page.keyboard.press('Enter')
     with page.expect_event('requestfailed'):
         button('Send to Claude',dialog).click()
         expect(dialog.locator('.aiWaiting')).to_have_text('Condensing…')
         button('Close',dialog).click()
+    expect(dialog.locator('.aiSettings')).to_have_count(0)
     try:
         held.pop().abort()
     except Error:
@@ -2916,7 +3058,7 @@ def ai_changes(browser,width):
     assert marked('gone')==['38.5','5000 units'],marked('gone')
     assert marked('fewer')==[],marked('fewer')
     expect(cards.locator('.aiCheck')).to_contain_text('Only in removed text: 10 and 128. Check that this reads as past, not current.')
-    expect(cards.locator('.aiCheck')).to_contain_text('Wording and missed events are not checked.')
+    expect(cards.locator('.aiCheck')).to_contain_text('Automated checks can miss changes in meaning, values and events.')
     expect(cards.locator('.aiSource')).to_contain_text('removed: Na 128.')
     expect(cards.locator('.aiResult b')).to_have_text(['INTERVAL HISTORY','NEURO','# SAH','RESP','RENAL/GU','L/D/A','Dispo'])
     page.screenshot(path=artifacts / f'folio-ai-changes-review-{width}.png')
@@ -3393,7 +3535,7 @@ def task_workflows(browser,width):
     page.context.close()
     print(browser.browser_type.name,'task creation, filters and section views passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,export_options,formatted,condense_ai,ai_changes,dashboard,library,customization,task_workflows)
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

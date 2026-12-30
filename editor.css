@@ -496,6 +496,11 @@ dialog.condensed{width:min(1100px,95vw)}
 .aiField span{display:block;font-weight:550;margin-bottom:4px}
 #contents .aiField :is(select,input){width:100%;min-height:41px;font:inherit;font-size:16px;color:var(--ink);background:white;border:1px solid #c6cfc9;border-radius:7px;padding:8px;margin:0}
 #contents :is(.aiSettings,.aiPreview,.aiCard) small{margin:0;line-height:1.45}
+.sendActions{display:flex;flex-direction:column;gap:12px}
+@media(min-width:761px){
+  .aiForm{display:grid;grid-template-columns:clamp(220px,24vw,250px) minmax(0,1fr);grid-template-rows:auto 1fr;row-gap:12px}
+  .aiPreview{grid-area:1/2/3/3}
+}
 .aiSettings .primary{justify-content:center;min-height:41px}
 .aiPreview{background:white;border:1px solid var(--line)}
 #contents .aiPreview .aiName{margin:12px 0 0;font-weight:600;color:var(--ink)}
@@ -504,7 +509,6 @@ dialog.condensed{width:min(1100px,95vw)}
 .aiPreview details{margin-top:14px;border-top:1px solid var(--line)}
 .aiPreview summary{cursor:pointer;font-weight:550;padding:10px 0}
 .aiReview{display:flex;flex-direction:column;gap:16px}
-.aiReview>button{align-self:flex-start;color:var(--green);font-weight:600}
 .aiCard{border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px}
 #contents .aiCard :is(h3,p){margin:0;line-height:1.5}
 .aiCard h3{font-size:16px}
@@ -938,3 +942,70 @@ dialog:has(.appearancePanel){width:min(560px,96vw)}
 .sectionView label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;line-height:1.4}
 #contents .sectionView input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--green)}
 .sectionView>label{border-top:1px solid var(--line);padding-top:14px;margin:8px 0 20px}
+
+/* Request scope and per-patient draft review. */
+.aiPreview .sendScope{margin:0 0 15px;padding:0 12px;background:var(--hover);border:1px solid var(--line);border-radius:8px}
+.aiPreview .sendScope summary{color:var(--green)}
+.scopeFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));margin-top:8px;font-weight:550;font-size:13px}
+.aiSettings .clearKeys,.sendScope button{align-self:flex-start;color:var(--green);font-size:13px;min-height:30px}
+.sendScope button{margin:4px 0 8px}
+.aiSettings .clearKeys{margin-top:-8px;padding:0}
+.aiSettings .outlined{justify-content:center;min-height:41px}
+.aiCard{gap:11px;overflow-wrap:anywhere;min-width:0}
+.aiCard h3{color:var(--green);padding-bottom:10px;border-bottom:1px solid var(--line)}
+.reviewSummary{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.reviewSummary strong{margin-right:auto}
+.reviewSummary button,.reviewConcerns button{font-size:13px;font-weight:550;color:var(--green);min-height:32px}
+.reviewSummary button{border:1px solid var(--line)}
+.reviewChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:6px}
+.reviewChoices button{align-items:flex-start;flex-direction:column;gap:3px;border:1px solid var(--line);min-height:57px;padding:8px 12px}
+.reviewChoices button[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.reviewChoices strong{font-size:13px}
+.reviewChoices span{font-size:12px;color:var(--muted)}
+.reviewChoices .hasConcern span{font-weight:600;color:#884400}
+.sectionPanel{padding:14px;background:var(--hover);border-radius:9px}
+.sectionSplit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+.sectionPanel pre,.sectionSplit textarea{font:14px/1.5 Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;max-height:34dvh;overflow:auto;margin:7px 0 0}
+.sectionSplit textarea{display:block;width:100%;color:var(--ink);border-radius:7px;border:1px solid var(--line);background:white;padding:9px;resize:vertical;font-size:16px}
+#contents .sectionPanel .reviewSummary+small{margin-top:8px}
+.reviewConcerns{border-left:3px solid #c47b21;padding:10px 14px;background:#fff6e2;color:#703b0b;font-size:13px;line-height:1.5;border-radius:5px}
+.reviewConcerns>div{display:flex;align-items:baseline;gap:10px}
+.reviewConcerns button{padding:0;min-width:110px;justify-content:start;color:inherit;text-decoration:underline;text-underline-offset:3px}
+.aiCheck{font-size:13px}
+.aiCard .condensedProblem:empty{display:none}
+.aiCard .editActions{padding-top:10px;border-top:1px solid var(--line)}
+.aiCard .editActions button:not(.primary){color:var(--green)}
+@media screen {
+  .dark .reviewChoices .hasConcern span,.dark .reviewConcerns,.dark .aiCard .aiFlags{color:#ffe2ae}
+  .dark .reviewConcerns,.dark .aiCard .aiFlags{background:#483a21}
+  .dark #contents :is(.aiCard .condensedProblem,.aiPreview .attention,.aiCheck.attention,.sendActions .condensedProblem){color:#ffba97}
+}
+@media(max-width:760px){
+  .aiCard{padding:12px}
+  .sectionSplit{grid-template-columns:1fr}
+  .reviewConcerns>div{display:block}
+  .reviewConcerns button{display:inline-flex;min-width:0;margin-right:8px}
+  .reviewChoices{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
+  .reviewSummary{gap:4px}
+  .aiCard>.reviewSummary strong{flex-basis:100%;margin-bottom:4px}
+  .aiCard>.reviewSummary button{flex:1;justify-content:center}
+  .reviewSummary button{padding:0 6px}
+  .aiCard .editActions{flex-wrap:wrap}
+  .aiCard .editActions button{flex-basis:100px}
+}
+.reviewNav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:1;background:white;padding:6px 0;border-bottom:1px solid var(--line)}
+.reviewNav button{color:var(--green);font-weight:600;border:1px solid var(--line)}
+.reviewNav strong{font-size:13px;color:var(--muted)}
+.reviewNav select{margin-left:auto;min-width:0;max-width:min(340px,100%);font:inherit;color:var(--ink);background:white;border:1px solid var(--line);padding:8px;border-radius:7px}
+.aiCard{scroll-margin-top:70px}
+.privacyHint{background:#fff4d8;color:#793d08;line-height:1.5;padding:9px 12px;border-radius:7px;margin:7px 0}
+@media screen{
+  .dark .aiSettings .timeChoice button[aria-pressed=true]{background:#125241;color:white}
+  .dark .reviewNav{background:#1c2825}
+  .dark .privacyHint{background:#483a21;color:#ffe2ae}
+}
+@media(max-width:760px){
+  .reviewNav{gap:6px}
+  .reviewNav select{width:100%}
+  .aiCard{scroll-margin-top:116px}
+}

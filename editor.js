@@ -32,7 +32,7 @@ import { exportForm } from './export-view.js'
 import { collectItems } from './handoff.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
-import { readSources, replaceNote } from './ai-notes.js'
+import { replaceNote } from './ai-notes.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
 const $ = selector => document.querySelector(selector)
@@ -1695,26 +1695,31 @@ function noteADayAgo() {
     name:(found.doc===current ? '' : nameOf(found.version)+' · ')+shortTime(found.version.at)}
 }
 let asking
-function condenseWithAi() {
+function condenseWithAi(localOnly=false) {
   const {doc,selection} = editor.state, rows = roomRanges(doc), visible = roundPosition(editor.state)
-  asking = aiForm({doc,earlier:noteADayAgo(),canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+  asking = aiForm({doc,earlier:localOnly ? null : noteADayAgo(),canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+    cancelCopy:()=>document.removeEventListener('copy',waitingCopy,{capture:true}),localOnly,
     start:rows.findIndex(r => visible===null ? selection.head>=r.pos && selection.head<r.to : r.pos===visible)})
-  openDialog('Condense with AI',asking.element)
+  openDialog(localOnly ? 'Review locally' : 'Condense with AI',asking.element)
   dialog.className = 'wide condensed'
 }
 // Beds can repeat, so the patient is found by position. The text must be what was sent.
-function applyCondensed(i,source,result,only) {
+function applyCondensed(i,source,result,only,manual) {
   const {doc,tr} = editor.state, row = roomRanges(doc)[i]
-  if (preview || readSources(doc)[i]?.text!==source.text) {
-    notify('This note changed after it was sent. Nothing was replaced.')
-    return false
-  }
+  // Index alone can match a different patient, and plain text misses edits to
+  // annotations and formatting. Earlier replacements can shift the whole range.
+  const blocks = source.physical.flatMap(part=>part.nodes)
+  const from = row && row.pos+doc.nodeAt(row.pos).nodeSize
+  if (preview || !row || doc.nodeAt(row.pos)!==source.heading ||
+      !doc.content.cut(from,row.to).eq(Fragment.fromArray(blocks))) return false
+  const edit = replaceNote(tr,{from,to:row.to},source,result)
+  if (!edit.docChanged) return false
   editingSince = 0
-  editor.view.dispatch(separateUndo(replaceNote(tr,{from:row.pos+doc.nodeAt(row.pos).nodeSize,to:row.to},source,result)
-    .setMeta('condensed',true).setMeta('wholeRooms',true)))
+  editor.view.dispatch(separateUndo(edit.setMeta('condensed',true).setMeta('wholeRooms',true)))
   editor.view.dispatch(separateUndo(editor.state.tr))
+  if (editor.state.doc===doc) return false
   editingSince = 0
-  latest(current).label = (only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
+  latest(current).label = (manual ? 'Reviewed draft' : only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
   save()
   return true
 }
@@ -1739,8 +1744,12 @@ function stopCondensing() {
 dialog.addEventListener('close',() => {
   document.removeEventListener('copy',waitingCopy,{capture:true})
   stopCondensing()
-  asking?.stop()
-  asking = null
+  // Commands can reopen the dialog before the previous close event arrives.
+  if (asking && !(dialog.open && dialog.contains(asking.element))) {
+    asking.stop()
+    asking.element.remove()
+    asking = null
+  }
 })
 
 function menu(anchor,items,className='') {
@@ -1990,7 +1999,8 @@ $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
   actions.push(option('Show what changed',GitCompare,showChanges))
-  if (rounds) actions.push(option('Condense with AI',Sparkles,condenseWithAi))
+  if (rounds) actions.push(option('Condense with AI',Sparkles,condenseWithAi),
+    option('Review locally',Pencil,()=>condenseWithAi(true)))
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))
@@ -2249,7 +2259,7 @@ function commandPalette() {
   if (!preview && !comparing) actions.push(['Snippets',()=>libraryView('snippet')],
     [current.pinned?'Unpin document':'Pin document',togglePin],['Save version',checkpoint])
   if (rounds && !comparing) {
-    actions.push(['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
+    actions.push(['Condense with AI',condenseWithAi],['Review locally',()=>condenseWithAi(true)],['Patient list',()=>$('#tag').click()],['Task center',()=>taskCenter()],
       ['Expand all',()=>foldAll(editor,false)],['Collapse all',()=>foldAll(editor,true)],
       ['Expand my sections',()=>applySectionView(sectionView)],['Choose sections',chooseSections],
       ['Show pending work',()=>applySectionView({bands:[],pending:true})],

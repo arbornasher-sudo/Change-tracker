@@ -73,15 +73,24 @@ const styled = node => {
 export function readSources(doc) {
   return noteParts(doc).groups.slice(1).map(group => {
     const parts = readParts(group)
+    // The request combines repeated labels. Retain the physical blocks as well so
+    // keeping a section can never move a repeated heading past another system.
+    const physical = [], seen = new Set(), repeated = new Set()
+    for (const {band,name,nodes} of group.parts) {
+      const key = keyOf(band) ?? physical.at(-1)?.key
+      if (seen.has(key)) repeated.add(key)
+      seen.add(key)
+      physical.push({key,nodes:name ? [name,...nodes] : nodes})
+    }
     const sections = parts.filter(part => part.lines.length).map(({key,lines}) => ({key,text:lines.join('\n')}))
-    return {bed:group.room.bed,label:group.room.issue || 'Untitled patient',parts,sections,
-      text:sectionText(sections)}
+    return {bed:group.room.bed,label:group.room.issue || 'Untitled patient',parts,sections,physical,repeated,
+      heading:group.node,text:sectionText(sections)}
   })
 }
-const sectionText = sections => sections.map(({key,text}) => '['+key+']\n'+text).join('\n\n')
+export const sectionText = sections => sections.map(({key,text}) => '['+key+']\n'+text).join('\n\n')
 // What a replacement takes out of the note besides text.
-export function losses({parts},only) {
-  const body = parts.filter(({key}) => !only || key===intervalKey).flatMap(part => [...part.head ? [part.head] : [],...part.nodes])
+export function losses({parts},accepted) {
+  const body = parts.filter(({key}) => accepted.has(key)).flatMap(part => [...part.head ? [part.head] : [],...part.nodes])
   return [...body.some(annotated) ? ['comments and room links'] : [],...body.some(styled) ? ['colors, highlights and tables'] : []]
 }
 
@@ -92,17 +101,23 @@ function changedLines(before,after) {
   return sectionKeys.flatMap(key => {
     const lines = lineRuns(was.get(key) || [],is.get(key) || []).filter(({type}) => type!=='same')
       .flatMap(({type,items}) => items.map(line => (type==='del' ? 'removed: ' : 'added: ')+line))
-    return lines.length ? [key,...lines] : []
-  }).join('\n')
+    return lines.length ? [{key,lines}] : []
+  })
 }
-// Changes for each patient, in the order of readSources(). Empty text means no change.
+// Filter structured changes before rendering. Removed text may itself look
+// like a heading, so never infer section boundaries from a rendered request.
+export function changeText(groups=[],excluded) {
+  const lines = groups.filter(({key})=>!excluded.has(key)).flatMap(({key,lines})=>[key,...lines])
+  return lines.length ? '['+changesTitle+']\n'+lines.join('\n') : ''
+}
+// Changes for each patient, in the order of readSources(). An empty array means no change.
 // Undefined means that the earlier note has no clear match for this patient.
 export function readChanges(earlier,doc) {
   const before = readSources(earlier), pairs = pairNotes(outline(earlier),outline(doc))
   return readSources(doc).map((source,i) => {
     // The first group of an outline is text before any patient.
-    const old = before[pairs.get(i+1)-1], lines = old && changedLines(old,source)
-    return lines && '['+changesTitle+']\n'+lines
+    const old = before[pairs.get(i+1)-1]
+    return old && changedLines(old,source)
   })
 }
 
@@ -110,21 +125,30 @@ const plain = [[/[→⟶➔]/g,'->'],[/≥/g,'>='],[/≤/g,'<='],[/[×✕]/g,'x'
   [/[“”]/g,'"'],[/±/g,'+/-'],[/[µμ]/g,'u'],[/…/g,'...'],[/[\u00a0\u2009\u202f]/g,' '],[/\r\n?/g,'\n']]
 export const toPlain = text => plain.reduce((done,[from,to]) => done.replace(from,to),text)
 
-// Put a reply in the note's order. A section that did not come back keeps its original text.
+// Share insertion order between preview and editor. A template may have
+// empty headings in a different order from the standard system list.
+function orderedParts(parts,texts) {
+  const order = [...parts], rank = key => sectionKeys.indexOf(key)
+  for (const key of sectionKeys) {
+    if (texts.has(key) && !order.some(part => part.key===key))
+      order.splice(order.findLastIndex(other => rank(other.key)<rank(key))+1,0,{key})
+  }
+  return order
+}
+// A section that did not come back keeps its original text.
 export function complete(source,reply) {
-  const texts = new Map()
+  const texts = new Map(), kept = []
   for (const {key,text} of reply) {
     const clean = toPlain(text).split('\n').map(line => line.trimEnd()).filter(line => line.trim()).join('\n')
-    if (clean) texts.set(key,texts.has(key) ? texts.get(key)+'\n'+clean : clean)
+    if (clean) texts.set(key,clean)
   }
-  const kept = source.sections.filter(({key}) => !texts.has(key)), order = source.sections.map(({key}) => key)
-  const rank = key => sectionKeys.indexOf(key)
-  for (const key of sectionKeys) {
-    if (!texts.has(key) || order.includes(key)) continue
-    order.splice(order.findLastIndex(other => rank(other)<rank(key))+1,0,key)
+  for (const {key,text} of source.sections) {
+    if (texts.has(key)) continue
+    texts.set(key,text)
+    kept.push(key)
   }
-  return {kept:kept.map(({key}) => key),
-    sections:order.map(key => ({key,text:texts.get(key) ?? kept.find(part => part.key===key).text}))}
+  const keys = new Set(orderedParts(source.physical ?? source.sections,texts).map(p=>p.key))
+  return {kept,sections:[...keys].filter(key=>texts.has(key)).map(key=>({key,text:texts.get(key)}))}
 }
 
 // Numbers inside these names are not values.
@@ -167,7 +191,7 @@ export function readValues(text) {
 const count = text => readValues(text).reduce((all,{key}) => all.set(key,(all.get(key) || 0)+1),new Map())
 // Marks for both texts. A value on one side only is gone or added. One repeated a different number of times is fewer.
 // `known` is all current text a value can come from. A value found only in `changes` is earlier: its text was removed.
-function compareValues(source,result,{known=source,changes='',repeats=(key,was,is) => was!==is}={}) {
+export function compareValues(source,result,{known=source,changes='',repeats=(key,was,is) => was!==is}={}) {
   const [was,is,there,past] = [source,result,known,changes].map(count)
   const mark = (text,other,missing) => readValues(text).flatMap(({key,from,to}) => {
     const kind = !other.has(key) ? missing(key) : was.has(key) && repeats(key,was.get(key),is.get(key)) && 'fewer'
@@ -258,14 +282,12 @@ function blocksFrom(schema,text) {
 // The nodes of one patient's note after a replacement. Section headings and kept sections are the same nodes as before.
 function replacement(schema,source,{sections,kept}) {
   const {heading,paragraph} = schema.nodes, bold = [schema.marks.bold.create()]
-  const old = new Map(source.parts.map(part => [part.key,part])), order = source.parts.map(part => part.key)
-  const rank = key => sectionKeys.indexOf(key), texts = new Map(sections.map(({key,text}) => [key,text]))
-  for (const key of sectionKeys) {
-    if (texts.has(key) && !order.includes(key)) order.splice(order.findLastIndex(other => rank(other)<rank(key))+1,0,key)
-  }
-  const nodes = order.flatMap(key => {
+  const old = new Map(source.parts.map(part => [part.key,part]))
+  const texts = new Map(sections.map(({key,text}) => [key,text]))
+  const order = orderedParts(source.physical,texts)
+  const nodes = order.flatMap(({key,nodes}) => {
     const part = old.get(key), band = bands.get(key)
-    if (part && (!texts.has(key) || kept.includes(key))) return [...part.head ? [part.head] : [],...part.nodes]
+    if (!texts.has(key) || kept.includes(key) || source.repeated.has(key)) return nodes
     const text = texts.get(key)
     if (key==='DISPO') {
       const [first,...rest] = text.split('\n')

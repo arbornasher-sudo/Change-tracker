@@ -66,6 +66,14 @@ Choose **Sections** to expand or collapse all clinical sections. The chevron on 
 
 Choose **Open items** above the note to see unchecked tasks, `***` placeholders and review flags for every patient in room order. Choose an item to go to it.
 
+### Add patients from any text
+
+Paste or type into **Paste patient list**, then choose **Add from text** for typed text. The room can come first (`H22-3 67M aSAH`), last (`Example 1234`) or in parentheses (`Example (H22-3)`). Several labels on one line, Markdown headings and bold, and names such as FEN/GI, Pulmonary/Vent and Infectious are read as sections. A label Folio does not know, such as MSK/Skin, stays where it was typed.
+
+If a line may or may not start a patient, **Check patients** opens before anything is added. For each marked line choose **A new patient** or keep it in the note above, and correct the bed or heading. A repeated bed is pointed out and never merged. **Update from a new list** asks the same questions.
+
+Typed `•` bullets, `[ ]` and `[x]` boxes become real lists, and `# Problem` lines become bold. A typed dash stays as it is, since `- fever` can mean "no fever". **Document options → Tidy formatting** does the same for notes you already have. It changes one patient while rounding and every patient otherwise. Typed section names become headings only in a note that has none. Words, comments, room links and times stay, and one Undo reverses it.
+
 ## Find a patient or task
 
 - While you edit, the header shows the patient at the visible cursor. When you scroll past a patient heading, it follows the note at the top of the page if the cursor is off screen. Choose the name in the header to open that patient's sections. The sidebar highlights the same patient. An amber number counts open items.

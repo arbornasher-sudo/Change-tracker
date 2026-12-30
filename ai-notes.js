@@ -308,10 +308,16 @@ function replacement(schema,source,{sections,kept}) {
 }
 // Replace only what differs, so untouched headings and sections keep their edit times.
 export function replaceNote(tr,{from,to},source,result) {
-  const old = [], edits = []
+  const old = []
   tr.doc.nodesBetween(from,to,node => { old.push(node); return false })
+  replaceBlocks(tr,from,old,replacement(tr.doc.type.schema,source,result))
+  return tr
+}
+// Put `next` in place of the blocks `old`, which start at `from`. Returns false if they are the same nodes.
+export function replaceBlocks(tr,from,old,next) {
+  const edits = []
   let i = 0, at = from, fresh = []
-  for (const node of [...replacement(tr.doc.type.schema,source,result),null]) {
+  for (const node of [...next,null]) {
     const same = node ? old.indexOf(node,i) : old.length
     if (same<0) {
       fresh.push(node)
@@ -325,5 +331,5 @@ export function replaceNote(tr,{from,to},source,result) {
   }
   // The last edit comes first, so earlier positions stay right.
   for (const [start,end,nodes] of edits.reverse()) tr.replaceWith(start,end,nodes)
-  return tr
+  return edits.length>0
 }

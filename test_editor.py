@@ -3840,7 +3840,228 @@ def ai_guardrails(browser,width):
     tpage.context.close()
     print(browser.browser_type.name,'AI guardrails, bounded reflection and redacted run log passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,dashboard,library,customization,task_workflows)
+def smart_add(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def new_doc(kind):
+        if dialog.is_visible(): button('Close',dialog).click()
+        if button('Open sidebar').is_visible(): button('Open sidebar').click()
+        button('New document').click()
+        button(kind).click()
+    def paste(on,text='',html=''):
+        on.evaluate("""(el,[text,html]) => {
+            const data = new DataTransfer()
+            if (text) data.setData('text/plain',text)
+            if (html) data.setData('text/html',html)
+            el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})) }""",[text,html])
+    def fresh(text):
+        """Paste into the patient field of an empty rounds document."""
+        new_doc('New rounds')
+        paste(page.locator('.patientPaste'),text)
+    def lines():
+        """Every written block with its section, so a line in the wrong note or section shows up."""
+        return body.evaluate("""b => [...b.children].map(e => (e.dataset.band ? '<'+e.dataset.band+'>' : '')+
+                (e.querySelector('time') ? [...e.childNodes].filter(n => n.nodeName!=='BUTTON').map(n => n.textContent).join('') : e.textContent).trim())
+            .filter(t => t && !/^<\\d>$/.test(t))""")
+    def checking():
+        expect(page.locator('#dialogTitle')).to_have_text('Check patients')
+    def added():
+        expect(dialog).to_be_hidden()
+    def choice(line):
+        return dialog.get_by_label('What is “'+line+'”?',exact=True)
+
+    # A line that looks like the next patient is a question. It used to join the note above without a word.
+    swallowed = 'NICU-12 Example\nNeuro: Stable exam\nICU 14 Sample\nNeuro: Weaker on left'
+    fresh(swallowed)
+    checking()
+    expect(dialog.locator('.unsure')).to_have_count(1)
+    assert body.inner_text().strip()==''
+    page.screenshot(path=artifacts / f'folio-check-patients-{width}.png')
+    button('Add 2 patients',dialog).click()
+    added()
+    assert lines()==['<patient>Bed ICU-14 Sample','<1>Neuro','Weaker on left','<patient>Bed NICU-12 Example','<1>Neuro','Stable exam'],lines()
+    button('Undo').click()
+    expect(body.locator('h1')).to_have_count(0)
+    fresh(swallowed)
+    choice('ICU 14 Sample').select_option(label='Keep in the note for Bed NICU-12')
+    button('Add 1 patient',dialog).click()
+    added()
+    assert lines()==['<patient>Bed NICU-12 Example','<1>Neuro','Stable exam','ICU 14 Sample','<1>Neuro','Weaker on left'],lines()
+
+    # Rooms written after the name, inside a sentence or not at all.
+    for text,wanted in [
+        ('Example (H22-3) 67M SAH\nNeuro: One\nSample (H22-4) 50F ICH\nNeuro: Two',
+            ['<patient>Bed H22-3 Example 67M SAH','<1>Neuro','One','<patient>Bed H22-4 Sample 50F ICH','<1>Neuro','Two']),
+        ('Example 1234\nNeuro: One\nSample 1240\nNeuro: Two',
+            ['<patient>Bed 1234 Example','<1>Neuro','One','<patient>Bed 1240 Sample','<1>Neuro','Two']),
+        ('Example (H22-3). Neuro: One. CV: Two.',['<patient>Bed H22-3 Example','<1>Neuro','One.','<2>Cardio/Vasc','Two.']),
+        ('1234 Example\nNeuro: One\n12 Sample 50F ICH\nNeuro: Two',
+            ['<patient>Bed 12 Sample 50F ICH','<1>Neuro','Two','<patient>Bed 1234 Example','<1>Neuro','One']),
+    ]:
+        fresh(text)
+        checking()
+        dialog.locator('form button.primary').click()
+        added()
+        assert lines()==wanted,(text,lines())
+    fresh('67 year old man in H22-3 with subarachnoid hemorrhage')
+    checking()
+    expect(dialog.get_by_label('Bed',exact=True)).to_have_value('H22-3')
+    expect(dialog.get_by_label('Patient / primary issue',exact=True)).to_have_value('67 year old man with subarachnoid hemorrhage')
+    button('Close',dialog).click()
+    fresh('1234 Example\nNeuro: One\nSample 50F ICH\nNeuro: Two')
+    checking()
+    beds = dialog.get_by_label('Bed',exact=True)
+    expect(beds.last).to_have_value('')
+    button('Add 2 patients',dialog).click()
+    checking()
+    beds.last.fill('1234')
+    expect(dialog).to_contain_text('Bed 1234 is listed more than once')
+    beds.last.fill('1236')
+    expect(dialog).not_to_contain_text('listed more than once')
+    dialog.get_by_label('Patient / primary issue',exact=True).last.fill('Sample <b>ICH</b>')
+    button('Add 2 patients',dialog).click()
+    added()
+    assert lines()[3:]==['<patient>Bed 1236 Sample <b>ICH</b>','<1>Neuro','Two'],lines()
+
+    # Clear text needs no questions, however it was written.
+    for text,wanted in [
+        ('## H22-3 Example\n**Neuro:** One\n**CV:** SBP <160 ***\n- **Resp:** RA',
+            ['<patient>Bed H22-3 Example','<1>Neuro','One','<2>Cardio/Vasc','SBP <160 ***','<3>Resp','RA']),
+        ('1234 Example\nOvernight: Febrile\nNeuro- One\nCV- Two\nPulmonary/Vent: PS\nFEN/GI: TF\nInfectious: Vanc\nMSK/Skin: Intact',
+            ['<patient>Bed 1234 Example','<0>Interval history','Febrile','<1>Neuro','One','<2>Cardio/Vasc','Two','<3>Resp','PS',
+             '<5>GI','TF','<8>ID/Infect','Vanc','MSK/Skin: Intact']),
+        ('1234 Example. Neuro: EO, FC. CV: SBP <160. Resp: RA. ID: Afebrile',
+            ['<patient>Bed 1234 Example','<1>Neuro','EO, FC.','<2>Cardio/Vasc','SBP <160.','<3>Resp','RA.','<8>ID/Infect','Afebrile']),
+        # A label inside a table cell must not break its row.
+        ('Bed\tPatient\tNeuro\tCV\nA-03\tExample 67M\tAwake. CV: fine\tok\nA-04\tSample 50F\tAlert\tok',
+            ['<patient>Bed A-03 Example 67M','<1>Neuro','Awake. CV: fine','<2>Cardio/Vasc','ok',
+             '<patient>Bed A-04 Sample 50F','<1>Neuro','Alert','<2>Cardio/Vasc','ok']),
+        # Times of day, with a distance or a follow-up after them, are not rooms.
+        ('1234 Example\nNeuro: One\n1400 5 m walk\n0900 2 f/u calls',
+            ['<patient>Bed 1234 Example','<1>Neuro','One','1400 5 m walk','0900 2 f/u calls']),
+        ('1234 Example\nNeuro: One\n1240 67M aSAH\nNeuro: Two',
+            ['<patient>Bed 1234 Example','<1>Neuro','One','<patient>Bed 1240 67M aSAH','<1>Neuro','Two']),
+        # Doses, results, dates, counts, ages and remarks inside a section stay there.
+        ('1234 Example\n67 yo man seen in 2019\nNeuro: Exam\nNeuro exam: EO\nOvernight: No seizure\nKeppra 1500 mg\nHeparin 5000 units BID\nConsults: NSGY. ID: following\n- fever\nCV: BP\nCK 5200\nEcho (2024) EF 60%\nHeme: Low\n2 Units PRBC\nGI: TF',
+            ['<patient>Bed 1234 Example','67 yo man seen in 2019','<1>Neuro','Exam','Neuro exam: EO','Overnight: No seizure','Keppra 1500 mg',
+             'Heparin 5000 units BID','Consults: NSGY. ID: following','- fever','<2>Cardio/Vasc','BP','CK 5200','Echo (2024) EF 60%',
+             '<7>Heme','Low','2 Units PRBC','<5>GI','TF']),
+    ]:
+        fresh(text)
+        added()
+        assert lines()==wanted,(text,lines())
+
+    # Typing works like pasting. Text that cannot be read stays in the box.
+    new_doc('New rounds')
+    box = page.get_by_label('Paste patient list')
+    box.fill('nothing useful here')
+    button('Add from text',dialog).click()
+    expect(page.locator('#pasteHint')).to_contain_text('Try one room and surname per line')
+    expect(box).to_have_value('nothing useful here')
+    box.fill('H22-3 67M aSAH')
+    button('Add from text',dialog).click()
+    added()
+    expect(body.locator('h1')).to_have_text('Bed H22-3 67M aSAH')
+
+    # Straight into the note. Ordinary documents never see these questions.
+    new_doc('New rounds')
+    button('Close',dialog).click()
+    body.click()
+    paste(body,'Example 1234\nNeuro: One\nSample 1240\nNeuro: Two')
+    checking()
+    button('Paste as text',dialog).click()
+    added()
+    expect(body.locator('h1')).to_have_count(0)
+    expect(body).to_contain_text('Sample 1240')
+    new_doc('Blank document')
+    body.click()
+    paste(body,'Example 1234\nSample 5678\nTest Person 67F')
+    expect(dialog).to_be_hidden()
+    expect(body.locator('h1')).to_have_count(0)
+
+    # Updating a census asks the same questions first.
+    fresh('1234 Example\nNeuro: One')
+    page.locator('#tag').click()
+    button('Update from a new list',dialog).click()
+    page.get_by_label('New patient list').fill('1234 Example\nICU 14 Sample')
+    button('Review changes',dialog).click()
+    checking()
+    button('Continue',dialog).click()
+    expect(page.locator('#dialogTitle')).to_have_text('Review list changes')
+    button('Update list',dialog).click()
+    added()
+    expect(body.locator('h1')).to_have_text(['Bed 1234 Example','Bed ICU-14 Sample'])
+
+    # Typed bullets, checkboxes and problem lines become real ones. A dash can mean "no", so it stays.
+    fresh('1234 Example\nNeuro:\n# SAH, day 4\n• Exam stable\n• EVD open\n[ ] Call family\n- [x] Repeat CT\n- fever\n*** verify')
+    added()
+    expect(body.locator('strong').filter(has_text='# SAH, day 4')).to_have_count(1)
+    expect(body.locator('ul:not([data-type]) li')).to_have_text(['Exam stable','EVD open'])
+    expect(body.locator('ul[data-type="taskList"] li p')).to_have_text(['Call family','Repeat CT'])
+    expect(body.locator('ul[data-type="taskList"] input').last).to_be_checked()
+    expect(body).to_contain_text('- fever')
+    new_doc('New rounds')
+    paste(page.locator('.patientPaste'),html='<h2>1234 Example</h2><p><b>Neuro</b></p><ul><li>First</li><li><i>Second</i></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol><p><b>GI:</b> TF</p>')
+    added()
+    expect(body.locator('ul li')).to_have_text(['First','Second'])
+    expect(body.locator('ul li em')).to_have_text('Second')
+    expect(body.locator('ol')).to_have_attribute('start','3')
+    expect(body.locator('ol li')).to_have_text(['Third','Fourth'])
+    expect(body.locator('[data-band="5"] + p')).to_have_text('TF')
+
+    # Tidying a note keeps every word, comment, link and time, and takes one undo.
+    stamp = '2026-12-01T10:00:00.000Z'
+    note = f'''<p>Shift list</p><h1 data-band="patient" data-patient-id="p1">Bed 1234 <strong>Example</strong></h1>
+        <p>62F with SAH.<br>Neuro: <time datetime="{stamp}">Stable</time> exam</p>
+        <p># <span data-comment="c1" data-message="Private" data-created="{stamp}" data-resolved="false">Vasospasm</span></p>
+        <p>• <span data-room-link="p2">TCD daily</span></p><p>[ ] Call family</p><p>- fever</p><p>Dispo: ICU</p>
+        <h1 data-band="patient" data-patient-id="p2">Bed 1240 <strong>Sample</strong></h1><p>Summary</p>
+        <h2 data-band="1" data-carried="1000">Neuro</h2><p>• Awake</p><p>CV: said by family</p>'''
+    seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+        'versions':[{'title':'Test','at':1,'html':note}]}]}))
+    before = body.inner_html()
+    def words():
+        return re.findall(r'\w+',body.evaluate("""b => [...b.children].flatMap(e => [...e.querySelectorAll('p')].length ? [...e.querySelectorAll('p')] : [e])
+            .map(e => { const c = e.cloneNode(true); c.querySelectorAll('button,.carriedBadge').forEach(x => x.remove()); c.querySelectorAll('br').forEach(x => x.replaceWith(' ')); return c.textContent }).join(' ')"""))
+    text = words()
+    def tidy():
+        button('Document options').click()
+        button('Tidy formatting').click()
+    # While rounding, only the patient on screen changes.
+    button('Start rounding').click()
+    button('Next patient').click()
+    tidy()
+    expect(page.locator('#toast')).to_have_text('Tidied 1 patient')
+    expect(body.locator('ul li')).to_have_text(['Awake'])
+    button('End rounding').click()
+    tidy()
+    expect(body.locator('ul:not([data-type]) li')).to_have_text([re.compile('^TCD daily'),'Awake'])
+    expect(body.locator('ul[data-type="taskList"] li p')).to_have_text('Call family')
+    expect(body.locator('h2[data-band="1"]').first).to_contain_text('Neuro')
+    expect(body.locator('h2[data-band="1"] + p').first).to_have_text('Stable exam')
+    expect(body.locator('p[data-band="dispo"]')).to_have_text('Dispo: ICU')
+    expect(body.locator('strong [data-comment="c1"], [data-comment="c1"] strong')).to_have_count(1)
+    expect(body.locator('[data-room-link="p2"]')).to_contain_text('TCD daily')
+    expect(body.locator('time')).to_have_count(1)
+    expect(body.locator('time')).to_have_attribute('datetime',stamp)
+    expect(body.locator('[data-carried="1000"]')).to_have_count(1)
+    # A note with sections already keeps a typed label where it is.
+    expect(body.locator('h2[data-band="2"]')).to_have_count(0)
+    expect(body).to_contain_text('- fever')
+    assert words()==text,(words(),text)
+    tidy()
+    expect(page.locator('#toast')).to_have_text('Nothing to tidy')
+    button('Undo').click()
+    button('Undo').click()
+    assert body.inner_html()==before
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'smarter patient entry and tidy formatting passed',flush=True)
+
+scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

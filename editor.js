@@ -1,5 +1,6 @@
 import { setupAppearance } from './appearance.js'
-import { parseRounds, byRoom, headingRoom, recognizeSavedRooms } from './rounds-paste.js'
+import { parseRounds, settleRounds, buildRounds, tidyNote, byRoom, headingRoom, recognizeSavedRooms } from './rounds-paste.js'
+import { checkPatients } from './add-patients.js'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { Editor, Extension, createNodeFromContent, getHTMLFromFragment } from '@tiptap/core'
@@ -32,7 +33,7 @@ import { exportForm } from './export-view.js'
 import { collectItems } from './handoff.js'
 import { formattedForm } from './formatted-view.js'
 import { aiForm } from './ai-view.js'
-import { replaceNote } from './ai-notes.js'
+import { replaceNote, replaceBlocks } from './ai-notes.js'
 import { patientList, trackPatient } from './patient-list.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
 
@@ -577,8 +578,33 @@ function pasteRounds(view,event,slice,plain) {
   const replace = editor.isEmpty || (!outside && selection.from <= 1 && selection.to >= doc.content.size-1)
   if (!rounds && !replace && outside) return false
   const parsed = parseRounds(schema,event.clipboardData,slice,plain,rounds,event.target.matches('.patientPaste'),current.layout)
-  if (!parsed || (outside && !parsed.count)) return false
-  const {content,count,subsectionCount,template,firstBed} = parsed
+  if (!parsed || (outside && !parsed.count && !parsed.check)) return false
+  if (parsed.check) {
+    // Only a paste into the note can fall back to plain text.
+    settle(parsed.check,{add:settled => addRounds(settled,replace),asText:!outside && !parsed.count && slice ? () => {
+      dialog.close()
+      editingSince = 0
+      editor.view.dispatch(separateUndo(editor.state.tr).replaceSelection(slice).setMeta('paste',true).setMeta('uiEvent','paste').scrollIntoView())
+      editor.view.focus()
+    } : null})
+    return true
+  }
+  return addRounds(parsed,replace)
+}
+// Ask about lines that may start a patient. Nothing changes until the answers are in.
+function settle(check,{add,asText,submitText}) {
+  const {doc,schema} = editor.state
+  openDialog('Check patients',checkPatients({check,submitText,asText,listed:editor.isEmpty ? [] : patients().map(p => p.bed),onAdd(answers) {
+    if (editor.state.doc!==doc) {
+      dialog.close()
+      return notify('The note changed, so nothing was added. Paste again.')
+    }
+    add(buildRounds(schema,settleRounds(check,answers),current.layout))
+  }}))
+  dialog.className = 'wide'
+}
+function addRounds({content,count,subsectionCount,template,firstBed},replace) {
+  const {view} = editor, {doc} = view.state
   const tr = separateUndo(view.state.tr).setMeta('patientTemplate',template)
   const pos = replace ? 0 : doc.content.size
   // A new patient must never split another bed's note at the caret.
@@ -608,21 +634,31 @@ title.onpaste = pasteOutsideEditor
 dialog.onpaste = event => {
   if (!dialog.querySelector('.patientPaste') || event.target.type==='search') return
   pasteOutsideEditor(event)
-  if (!event.defaultPrevented && event.target.matches('.patientPaste')) {
-    $('#pasteHint').textContent = 'Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
-  }
+  if (!event.defaultPrevented && event.target.matches('.patientPaste')) unreadable()
+}
+function unreadable() {
+  $('#pasteHint').textContent = 'Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
 }
 function pasteField() {
   const box = element('div','')
   const paste = element('textarea','','patientPaste')
   paste.rows = 2
-  paste.placeholder = 'Paste a patient list or full rounding notes here'
+  paste.placeholder = 'Paste or type a patient, a list or full rounding notes'
   paste.ariaLabel = 'Paste patient list'
   paste.spellcheck = false
   const hint = element('small','Use de-identified information only.')
   hint.id = 'pasteHint'
   hint.role = 'status'
-  box.append(paste,hint)
+  // Typed text takes the same path as a paste.
+  const add = button('Add from text',Plus,() => {
+    if (!paste.value.trim()) return paste.focus()
+    const clipboardData = {getData:type => type==='text/plain' ? paste.value : ''}
+    if (pasteRounds(editor.view,{clipboardData,target:paste})) return
+    unreadable()
+    paste.focus()
+  })
+  add.className = 'outlined'
+  box.append(paste,hint,add)
   return box
 }
 const patients = (doc=editor.state.doc) => roomRanges(doc).sort(byRoom)
@@ -1517,6 +1553,7 @@ function updateList() {
     event.preventDefault()
     const data = {getData:type => type==='text/plain' ? paste.value : ''}
     const parsed = parseRounds(editor.schema,data,null,true,true,true,current.layout)
+    if (parsed?.check) return settle(parsed.check,{add:reviewList,submitText:'Continue'})
     if (!parsed?.count) {
       hint.textContent = 'No patients found. Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
       return paste.focus()
@@ -1705,6 +1742,22 @@ function applyCondensed(i,source,result,only,manual) {
   latest(current).label = (manual ? 'Reviewed draft' : only ? 'Interval History updated with AI' : 'Condensed with AI')+' · Bed '+row.bed
   save()
   return true
+}
+// Apply typed formatting to the patient on screen while rounding, or to every patient.
+function tidyFormatting() {
+  const {tr,doc,schema} = editor.state, only = roundPosition(editor.state)
+  let count = 0
+  for (const {pos,to} of roomRanges(doc).reverse()) {
+    if (only!==null && pos!==only) continue
+    const from = pos+doc.nodeAt(pos).nodeSize, old = doc.content.cut(from,to).content
+    const fresh = tidyNote(schema,old)
+    if (!replaceBlocks(tr,from,old,fresh)) continue
+    count++
+  }
+  if (!count) return notify('Nothing to tidy')
+  // Not new text or a review, so insertion times and carried-forward labels stay.
+  commitReview(tr.setMeta('organizeRooms',true))
+  notify('Tidied '+countOf(count,'patient'))
 }
 let condensing
 function condensedPdf() { showExport(false) }
@@ -1984,6 +2037,7 @@ $('#more').onclick = e => {
   actions.push(option('Show what changed',GitCompare,showChanges))
   if (rounds) actions.push(option('Condense with AI',Sparkles,condenseWithAi),
     option('Review locally',Pencil,()=>condenseWithAi(true)))
+  if (rounds && !preview && !comparing) actions.push(option('Tidy formatting',ListChecks,tidyFormatting))
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))
@@ -2247,7 +2301,7 @@ function commandPalette() {
       ['Expand my sections',()=>applySectionView(sectionView)],['Choose sections',chooseSections],
       ['Show pending work',()=>applySectionView({bands:[],pending:true})],
       ['Handoff sheet',handoffSheet],['Condensed PDF',condensedPdf],['Export formatted text',exportFormatted])
-    if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',addPatient])
+    if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',addPatient],['Tidy formatting',tidyFormatting])
     if (!preview && progress().rows.length) actions.push(['Add task',()=>newTask()])
     for (const room of progress().rows) actions.push([room.name,()=>jump(room.pos)])
   }

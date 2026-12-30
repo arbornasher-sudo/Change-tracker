@@ -392,6 +392,13 @@ dialog.wide{width:min(820px,95vw)}
 .listRow.unsure{background:#fff8e1;margin:0 -10px;padding:8px 10px}
 #contents .listRow small{margin:0;grid-column:1/-1;line-height:1.4}
 #contents .updateForm small.attention{color:#7d3b00}
+.addRow{border-top:1px solid var(--line);padding:10px 0}
+.addRow.unsure{background:#fff8e1;margin:0 -10px;padding:10px}
+#contents .addRow small{margin:4px 0 0;line-height:1.4}
+#contents .addRow label{margin-bottom:6px}
+.addRow select{display:block;width:100%;margin:6px 0 4px}
+.checkForm .editActions{margin-top:16px}
+.addFields{display:grid;grid-template-columns:8em 1fr;gap:0 12px}
 .goneRow{display:flex;align-items:center;gap:10px;min-height:41px;flex-wrap:wrap}
 #contents .goneRow input{width:19px;height:19px;margin:0;accent-color:var(--green)}
 #contents .goneRow small{margin:0}
@@ -690,7 +697,7 @@ dialog.overview{width:min(660px,96vw)}
   .dark :is(header,#tools,#sidebar,article,#popup,dialog,#roundBar,#compareBar,#versions,#comments,.outlined,.search,.aiPreview,.aiNote,.commentCard,.version){background:#1c2825;color:var(--ink);border-color:var(--line)}
   .dark :is(#tools button,.folder button,#carried,.version small,.rounds .tiptap p[data-band=dispo],.rounds .tiptap [data-band=flags]+p){color:var(--ink)}
   .dark :is(button.primary,#exports,.metadata #round,#commentsToggle b){background:#196b55;color:white}
-  .dark :is(.beds b,#banner,#banner button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
+  .dark :is(.beds b,#banner,#banner button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.addRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
   .dark #contents :is(input,textarea,select,.linkedPassage){background:#17221f;color:var(--ink);border-color:var(--line)}
   .dark #contents :is(.attention,small.duplicate),.dark #status.warning,.dark #contents [role=alert]{color:#ffba97}
   .dark .rounds .tiptap h2[data-band]{color:var(--ink);background:color-mix(in srgb,var(--band) 22%,#314039);border-left-color:color-mix(in srgb,var(--band) 60%,white)}

@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-three scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-four scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -37,6 +37,8 @@ The export command does not run the tests. Run them separately. The standalone f
 | `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
 | `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
 | `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
+| `tidy.js` | Typed bullets, checkboxes and problem lines as real formatting. A dash stays text |
+| `add-patients.js` | **Check patients** form for lines that may start a patient |
 | `compare.js` | Outline of a note with word positions, line and word comparison, patient pairing (`pairNotes()`), match suggestions for a new list |
 | `compare-view.js` | Read-only view of a comparison: marks on the newer note, match prompts and patients missing from it |
 | `condensed.js` | Condensed pages: clean blocks from the note, column filling, splitting, and the check that no text is missing |
@@ -81,6 +83,8 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 **Patient boundaries.** `pasteRounds()` calls `parseRounds()`. A recognized list appends outside the current note unless replacing the whole editor. Section-only pastes can insert at the caret in rounds. Unrecognized content falls through to normal editing. `recognizeSavedRooms()` handles the one-time upgrade guarded by `roomsScanned`.
 
 - Four-digit rooms and H22/G20 codes followed by a surname are important inputs. Cover tabs, single spaces, split lines, lists, tables, measurements and ordinary prose. Never infer that a repeated room number identifies the same person.
+- A line that may start a patient is a question, never a silent choice. `likelyPatient()` only adds to `check` in the result of `parseRounds()`, and `settleRounds()` applies the answers. Section names in `pasted` apply to pasted lists only, since `section()` also reads saved headings, AI text and exports.
+- Tidy formatting must keep every word, comment, room link, insertion time and carried-forward label. It never moves text to another section of a note that has headings.
 - The patient heading is an H1 with `data-band="patient"`. Numeric H2 bands map to the ordered `sections` array. Dispo and review flags use special bands. Keep prior band meanings stable when extending this list.
 - `patients()` sorts the physical ranges from `roomRanges()` in `rounding.js` for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
 
@@ -110,6 +114,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | --- | --- |
 | `review` | Assign, relink, move, comment lifecycle, room changes, filtering, undo, reload and export boundaries |
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
+| `smart_add` | Possible patients, rooms after names, ages, doses and results that are not rooms, more section names, one-line notes, typed lists, tidying without losing words, comments, links or times |
 | `timed_edits` | Time cutoffs, styling, timestamps, undo, history, hover and touch hints |
 | `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups, two-tab updates and Keep both |
 | `saving` | Moving old notes, drafts after a closed tab, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |

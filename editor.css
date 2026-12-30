@@ -399,35 +399,18 @@ dialog.wide{width:min(820px,95vw)}
 #contents .goneRow input{width:19px;height:19px;margin:0;accent-color:var(--green)}
 #contents .goneRow small{margin:0}
 #contents small[role=alert]{color:#a12217;margin:10px 0}
-.handoff{overflow-x:auto}
-.handoff h2{font-size:18px;margin:0}
-.handoff p{margin:4px 0 12px;color:var(--muted)}
-.handoff td{vertical-align:top;white-space:pre-line}
-#contents .handoff td{border-width:1px;padding:8px 10px;width:auto!important}
-.handoff :is(td,th):first-child{white-space:nowrap}
-.handoff ul{margin:0;padding-left:16px;white-space:normal}
-#contents .handoff small{margin:4px 0 0;color:#7d5a00}
-.handoff+.editActions{margin-top:16px}
 @media(max-width:1020px){#carried,#round{min-height:41px}}
 @media(max-width:760px){
   .listRow{grid-template-columns:1fr}
   #contents .listRow select{grid-column:1;grid-row:auto}
   .roundMain{flex-wrap:wrap;justify-content:space-between}
   .roundMain .roundName{order:-1;flex-basis:100%}
-  .handoff table{min-width:560px}
   #compare{margin:0}
 }
 @media print{
   .carriedBadge{display:none}
   .printHandoff main{display:none!important}
   .printHandoff #printSheet{display:block}
-  #printSheet h2{font:700 14pt Arial}
-  #printSheet p{margin:2pt 0 8pt}
-  #printSheet :is(td,th){font:9.5pt/1.3 Arial;padding:4pt 6pt}
-  #printSheet th{background:#2e3a4e;color:white}
-  #printSheet :is(td,th):first-child{width:11%;font-weight:bold}
-  #printSheet tr{break-inside:avoid}
-  #printSheet small{display:block;margin-top:3pt}
 }
 
 /* Condensed PDF. The same page boxes are measured off screen, copied into the preview and printed. */
@@ -441,24 +424,24 @@ dialog.wide{width:min(820px,95vw)}
 .sheetPage:last-child{break-after:auto}
 .sheetTitle{flex:none;padding-bottom:3pt;margin-bottom:4pt;border-bottom:1pt solid #ffd966}
 .sheetTitle strong{font-size:1.3em}
-.sheetColumns{display:flex;gap:10pt;flex:1;min-height:0}
+.sheetColumns{display:flex;gap:var(--gutter,10pt);flex:1;min-height:0}
 .sheetColumn{flex:1;min-width:0;height:100%}
 .sheetFooter{flex:none;display:flex;justify-content:space-between;gap:10pt;height:12pt;padding-top:3pt;font-size:7pt;line-height:9pt;color:#515f57;white-space:nowrap;overflow:hidden}
 .sheetFooter span:first-child{overflow:hidden;text-overflow:ellipsis}
 .sheetColumn>*{margin:0;padding:0 2pt}
 .sheetColumn>.sectionStart{padding-top:var(--gap)}
-.sheetColumn>.patientName{background:#2e3a4e;color:white;font-size:1.15em;font-weight:700;padding:1.5pt 4pt}
-.sheetColumn>*+.patientName:not(.continued){margin-top:calc(var(--gap) + 3pt)}
+.sheetColumn>.patientName{background:#2e3a4e;color:white;font-size:var(--heading-size,115%);font-weight:var(--patient-weight,700);padding:1.5pt 4pt}
+.sheetColumn>*+.patientName:not(.continued){margin-top:var(--patient-gap,calc(var(--gap) + 3pt))}
 .patientName strong{color:#ffd966}
 .patientName span[style*="color"] strong{color:inherit}
 .color-full :is(.patientName,.summary,.sectionName) .timed{background:white;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .sheetColumn>.patientName.continued{font-size:1em;font-weight:600}
 .sheetColumn>.summary{background:#2e3a4e;color:#e0e8f4;font-style:italic;padding:0 4pt 1.5pt}
-.sectionName{display:inline-block;padding:0 3pt;background:var(--band);color:white;font-size:.88em;font-weight:700;text-transform:uppercase;line-height:1.1}
+.sectionName{display:inline-block;padding:0 3pt;background:var(--band);color:white;font-size:var(--label-size,88%);font-weight:var(--section-weight,700);text-transform:uppercase;line-height:1.1}
 .sheetColumn>.dispo{background:#ebf3fb}
 .sheetColumn>.flags{background:#fff8e1}
 .sheetColumn>.nothing{color:#515f57;font-style:italic}
-.sheetPage :is(h1,h2,h3){font:700 1em/var(--lead) Arial,sans-serif;margin:0}
+.sheetPage :is(h1,h2,h3){font-size:1em;font-family:inherit;font-weight:700;line-height:var(--lead);margin:0}
 .sheetPage :is(p,ul,ol,blockquote,pre){margin:0}
 .sheetPage :is(ul,ol){padding-left:1.7em}
 .sheetPage :is(td,th) :is(ul,ol){padding-left:1.1em}
@@ -471,17 +454,17 @@ dialog.wide{width:min(820px,95vw)}
 .sheetPage blockquote{border-left:1.5pt solid #75a48c;padding-left:4pt}
 .sheetPage table{table-layout:fixed;font-size:1em;line-height:inherit;margin:1pt 0}
 /* Dialog table rules must not change the preview. */
-.sheetPage :is(td,th){border:.5pt solid #9aa59f!important;padding:0 2pt!important;width:auto!important;vertical-align:top}
+.sheetPage:not(.handTable) :is(td,th){border:.5pt solid #9aa59f!important;padding:0 2pt!important;width:auto!important;vertical-align:top}
 .sheetPage .spanned{border-top-color:transparent!important}
 .sheetPage th{background:#eef2ef}
 .spacing-normal{--gap:3pt;--lead:1.3}
 .spacing-open{--gap:6pt;--lead:1.55}
 /* Without bars, colors chosen for a dark background would not show. */
-.sheetPage:not(.color-full) :is(.patientName,.summary,.sectionName,.dispo,.flags){background:none!important}
-.sheetPage:not(.color-full) :is(.patientName,.summary){color:#1f2d3d}
-.sheetPage:not(.color-full) :is(.patientName,.summary,.sectionName) *{color:inherit!important}
-.sheetPage:not(.color-full) .patientName{border-top:1pt solid #2e3a4e;padding-top:1pt}
-.sheetPage:not(.color-full) .sectionName{color:var(--band);padding:0}
+.sheetPage:is(.color-light,.color-mono) :is(.patientName,.summary,.sectionName,.dispo,.flags){background:none!important}
+.sheetPage:is(.color-light,.color-mono) :is(.patientName,.summary){color:#1f2d3d}
+.sheetPage:is(.color-light,.color-mono) :is(.patientName,.summary,.sectionName) *{color:inherit!important}
+.sheetPage:is(.color-light,.color-mono) .patientName{border-top:1pt solid #2e3a4e;padding-top:1pt}
+.sheetPage:is(.color-light,.color-mono) .sectionName{color:var(--band);padding:0}
 .color-mono,.color-mono *{color:black!important;background:none!important;border-color:black!important}
 .color-mono mark{text-decoration:underline}
 .color-mono .spanned{border-top-color:transparent!important}
@@ -561,3 +544,115 @@ dialog.condensed{width:min(1100px,95vw)}
 #oldCopy{border-top:1px solid var(--line);margin-top:16px}
 #oldCopy:empty{display:none}
 @media(max-width:1020px){#banner{padding:8px 16px}#banner button{min-height:41px}}
+
+/* Preview and print use identical measured boxes. */
+@media screen{
+  .printHandoff #printSheet,.measureLayouts{display:block;position:fixed;left:-30000px;top:0;visibility:hidden}
+}
+.sheetPage .sheetFooter span:last-child{flex:none}
+.sheetPage .sheetColumn>.summary{font-weight:var(--summary-weight)}
+.sheetPage .sheetColumn>.dispo{font-weight:var(--dispo-weight)}
+.sheetPage .sheetColumn>.flags{font-weight:var(--flags-weight)}
+.sheetPage .patientName strong{font-weight:inherit}
+.sheetPage .emphasized{text-decoration:underline;text-decoration-thickness:1pt;text-underline-offset:1pt}
+.sheetPage.noInk [style*="color"]{color:inherit!important}
+.sheetPage.noHighlights mark{background:transparent!important;color:inherit}
+.sheetPage.label-Compact .sectionName{font-size:.8em;padding:0 1pt;background:none;color:var(--band);text-transform:none}
+.sheetPage.label-Separate .sectionName{display:table}
+.sheetPage.color-custom :is(.patientName,.handoff th){background:var(--patient-bg);color:var(--patient-ink)}
+.sheetPage.color-custom .summary{background:var(--summary-bg);color:var(--summary-ink)}
+.sheetPage.color-custom .sectionName{background:var(--section-bg);color:var(--section-ink)}
+.sheetPage.color-custom .dispo{background:var(--dispo-bg);color:var(--dispo-ink)}
+.sheetPage.color-custom .flags{background:var(--flags-bg);color:var(--flags-ink)}
+.sheetPage.color-custom :is(.patientName,.summary,.sectionName,.dispo,.flags) :is(strong,span:not(.sectionName)){color:inherit!important}
+.sheetPage:is(.heading-Outline,.heading-Minimal) :is(.patientName,.summary){background:none;color:#1f2d3d}
+.sheetPage:is(.heading-Outline,.heading-Minimal) :is(.patientName,.summary) *{color:inherit!important}
+.sheetPage.heading-Outline .patientName{border:1pt solid currentColor}
+.sheetPage.heading-Minimal .patientName{padding-left:0;border:0}
+.sheetPage.separator-Thin .patientName{border-top:.6pt solid #71837b}
+.sheetPage.separator-Strong .patientName{border-top:2pt solid #334b41}
+.sheetPage .handoff{padding:0}
+.sheetPage .handoff p{margin-bottom:6pt}
+.sheetPage .handoff table{margin:0}
+.sheetPage .handoff :is(td,th){border:.5pt solid #9aa59f!important;vertical-align:top;padding:var(--pad)!important;text-align:var(--align)}
+.sheetPage .handoff th{background:#2e3a4e;color:white}
+#contents .sheetPage .handoff td{width:auto!important}
+.sheetPage .handoff td:first-child{font-weight:bold}
+.sheetPage .handoff.borderless :is(td,th){border:0!important}
+.sheetPage .handoff.striped tr:nth-child(even){background:#eff3f1}
+.sheetPage.color-light .handoff th{background:#eef2ef;color:#1f2d3d}
+.sheetPage .handoff small,#contents .sheetPage .handoff small,.sheetPage .handWarning{display:block;margin:3pt 0 0;color:#7d5a00;font-size:.9em}
+.sheetPage .handField .sectionName{--band:#476859;margin-right:.4em}
+.handCards .sheetColumn>.handField{padding:var(--gap) 4pt;font-style:normal}
+.handCards.color-full .handField.summary{background:#edf2f5;color:#1f2d3d}
+.handCards .handField+.handField{border-top:.4pt solid #d9e2de}
+.handCards .sheetColumn>.patientName{padding:3pt 4pt}
+.handCards .sheetColumn>.handWarning{padding:2pt 4pt}
+.handCards .sheetColumn>.patientName:not(.continued){break-after:avoid}
+.sheetPage .handField ul{padding-left:1.4em}
+
+/* Rounds export workspace */
+dialog.exportDialog{width:min(1320px,97vw);max-width:97vw;max-height:96dvh;padding:0;overflow:hidden}
+.exportDialog>.heading{padding:12px 18px;border-bottom:1px solid var(--line)}
+.exportDialog #contents{margin:0}
+.exportForm{display:grid;grid-template-columns:310px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:min(88dvh,calc(96dvh - 62px));font-size:13px}
+.exportForm.expanded{grid-template-columns:minmax(0,1fr)}
+.exportControls,.exportPanel,.exportStack{display:flex;flex-direction:column;gap:9px}
+.exportControls{overflow:auto;padding:12px 16px 24px;border-right:1px solid var(--line);overscroll-behavior:contain}
+.exportControls>*{flex:none}
+.exportForm select{width:100%;min-width:0;font:inherit;color:var(--ink);background:white;border:1px solid #cfd9d2;border-radius:7px;padding:6px;min-height:36px}
+.exportForm .exportRow{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.exportForm .exportRow button{padding:0 7px;min-height:34px;font-weight:550}
+.exportControls>.exportRow:first-child{justify-content:space-between;gap:0}
+.exportForm .exportRow .modified{color:var(--muted);font-size:12px;padding:0 3px}
+.moveHandle{cursor:grab;color:var(--muted);font-size:18px;padding:4px}
+.exportControls button:not([aria-pressed]):not(.exportDisclosure),.exportFooter button:not(.primary){color:var(--green)}
+.exportPanel{padding:8px 0;border-bottom:1px solid var(--line);line-height:1.4}
+.exportPanel .resetGroup{order:1;align-self:flex-start}
+.exportControls .condensedGroup .timeChoice{gap:2px}
+.exportControls .condensedGroup button{padding:0 4px}
+.exportControls .timeChoice button[aria-pressed=true]{background:white;color:var(--green)}
+.exportControls .timeChoice button[aria-pressed=false]:hover{background:#e3eae6}
+.exportPanel>strong{margin-top:5px}
+.exportStack.individualSettings{border:1px solid var(--line);padding:9px;border-radius:8px;background:#f7faf8}
+.exportControls .condensedCheck{min-height:30px;flex:1;min-width:0}
+.exportControls .exportDisclosure,.exportControls summary{font-size:14px;line-height:1.35;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:0 6px;border-bottom:1px solid var(--line);border-radius:0}
+.exportControls summary::-webkit-details-marker{display:none}
+.exportDisclosure:after,.exportControls summary:after{content:'＋';font-weight:400;color:var(--green)}
+.exportDisclosure[aria-expanded=true]:after,.exportControls details[open] summary:after{content:'−'}
+.exportDisclosure[aria-expanded=true],.exportControls details[open] summary{background:#eff7f3;color:var(--green)}
+.exportControls details>*+*{margin-top:6px}
+.exportField{display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:center}
+#contents .exportControls input:not([type=checkbox]){margin:5px 0;padding:6px;min-height:36px}
+#contents .exportControls input[type=color]{padding:2px}
+.exportPatients{max-height:280px;overflow:auto}
+.exportPatients .exportRow,.fieldList .exportRow{padding:5px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap}
+.fieldList select{width:52px}
+.fieldList strong{flex:1}
+.exportPatients button,.fieldList button{min-width:30px}
+.exportCanvas{display:flex;flex-direction:column;min-width:0;min-height:0;background:#e6eae7}
+.previewBar{padding:6px 10px;justify-content:center;background:#f8faf8;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.previewBar button:first-child{margin-right:auto;color:var(--green)}
+.previewBar [aria-label]{font:20px Arial;min-width:30px}
+.exportPreview{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px}
+.exportPreview .previewPage{max-width:none}
+.exportNotice:not(:empty),.omittedList,#contents .exportCanvas .condensedProblem:not([hidden]){padding:10px 14px;line-height:1.5;background:#fff8e5;overflow:auto;max-height:30%}
+.exportFooter{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--line)}
+.exportFooter strong{margin:0 5px}
+.exportFooter .exportRow:last-child{margin-left:auto}
+.exportFooter .exportRow button.primary{padding:0 16px;min-height:40px}
+.exportFooter .primary+.primary,.exportFooter .primary~.primary{background:white;color:var(--green);border:1px solid var(--green)}
+.layoutResults .exportRow{justify-content:space-between;padding:5px}
+@media(max-width:940px){
+  .exportForm{grid-template-columns:276px minmax(0,1fr)}
+  .exportControls{padding:8px 10px 18px}
+  .exportControls .condensedGroup button,.exportForm button,.exportControls .condensedCheck,.exportControls summary,.exportControls select{min-height:40px}
+  .exportFooter{padding:6px 10px;gap:4px}
+  .previewBar{gap:0;padding:4px}
+}
+@media(max-width:680px){
+  .exportForm{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,40%) minmax(0,1fr) auto}
+  .exportForm.expanded{grid-template-rows:minmax(0,1fr) auto}
+  .exportControls{border-right:0;border-bottom:1px solid var(--line)}
+  .exportFooter .exportRow button.primary{padding:0 7px}
+}

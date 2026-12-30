@@ -289,6 +289,14 @@ def rounds_paste(browser, width):
     body = page.locator('.tiptap')
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
+    def select_all():
+        # Linux WPE does not bind either Ctrl+A or Cmd+A. Use its native editing command
+        # to set up the same whole-document replacement for this paste scenario.
+        if sys.platform.startswith('linux') and browser.browser_type.name=='webkit':
+            page.evaluate("document.execCommand('selectAll')")
+        else:
+            page.keyboard.press('ControlOrMeta+a')
+        assert page.evaluate("!!window.getSelection().toString()")
     def new_doc(kind):
         if width < 1000: button('Open sidebar').click()
         button('New document').click()
@@ -311,7 +319,7 @@ def rounds_paste(browser, width):
     button('Redo').click()
     expect(button('Patient list (2)')).to_be_visible()
     body.click()
-    page.keyboard.press('ControlOrMeta+a')
+    select_all()
     paste('''NEURO ICU ROUNDS
 BED
 PATIENT / PRIMARY ISSUE
@@ -373,7 +381,7 @@ Neuro: Second exam''')
     paste('1. First idea\n2. Second idea\nBed linens and towels')
     expect(body.locator('h1')).to_have_count(0)
     expect(body).to_contain_text('Second idea')
-    page.keyboard.press('ControlOrMeta+a')
+    select_all()
     paste(html='<table><tr><th>Bed</th><th>Patient / Primary Issue</th></tr><tr><td>01</td><td>A &amp; B</td></tr><tr><td>02</td><td>Example</td></tr></table>')
     expect(button('Patient list (2)')).to_be_visible()
     expect(body.locator('h1')).to_have_text(['Bed 01 A & B','Bed 02 Example'])
@@ -1878,7 +1886,8 @@ def condensed(browser,width):
             now = float(group('Text size').locator('.points').text_content().split()[0])
             button('Larger text' if now<points else 'Smaller text').click()
     def stored():
-        return page.evaluate("JSON.parse(localStorage.getItem('folio.condensed'))")
+        layout = page.evaluate("JSON.parse(localStorage.getItem('folio.exports.pdf.1')).layout")
+        return {k:layout[k] for k in usual}
     usual = {'size':8,'columns':2,'spacing':'tight','color':'full','paper':'letter','together':False}
     def twelve(count):
         return [patient(f'{i+1:02}',f'Patient {i}','<p>Summary</p>'+''.join(
@@ -1895,7 +1904,7 @@ def condensed(browser,width):
         counts[points] = pages.count()
     assert counts[11]>counts[7],counts
     expect(button('Smaller text')).to_be_disabled()
-    size(11)
+    size(14)
     expect(button('Larger text')).to_be_disabled()
     size(8)
     for spacing in ('Open','Normal','Tight'):
@@ -1960,7 +1969,7 @@ def condensed(browser,width):
     expect(dialog.get_by_label('Bed 02 · Patient 1',exact=True)).to_be_checked()
     for bad in ('{"size":900,"columns":"x","color":["full"],"paper":"__proto__","together":1}','not json','null','[]'):
         button('Close').click()
-        page.evaluate("text => localStorage.setItem('folio.condensed',text)",bad)
+        page.evaluate("text => { localStorage.removeItem('folio.exports.pdf.1'); localStorage.setItem('folio.condensed',text) }",bad)
         option('Condensed PDF')
         expect(group('Text size').locator('.points')).to_have_text('8 pt')
         for name,choice in (('Columns','2'),('Spacing','Tight'),('Color','Full'),('Paper','Letter')):
@@ -2070,6 +2079,178 @@ def condensed(browser,width):
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'condensed passed',flush=True)
+
+def export_options(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    dialog = page.locator('dialog')
+    pdf, hand = page.locator('#condensedPages'), page.locator('#printSheet')
+    def click(name):
+        page.get_by_role('button',name=name,exact=True).click()
+    def pick(name,value):
+        dialog.get_by_role('combobox',name=name,exact=True).select_option(label=value)
+    def check(name,on=True):
+        dialog.get_by_role('checkbox',name=name,exact=True).set_checked(on)
+    def show(name):
+        click('Document options')
+        click(name)
+    def load(html):
+        seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':'Test list','at':1,'html':html}]}]}))
+    def sheet_count(holder,name,landscape=False):
+        count = holder.locator('.sheetPage').count()
+        assert count>0,dialog.inner_text()
+        if browser.browser_type.name=='chromium':
+            data = page.pdf(path=artifacts/name,prefer_css_page_size=True,print_background=True)
+            assert len(re.findall(rb'/Type\s*/Page\b',data))==count
+            x,y = re.search(rb'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)',data).groups()
+            assert (float(x)>float(y))==landscape
+        return count
+    load('<p>*** General task</p><h1 data-band="patient">Bed H22-2 Alpha</h1><p>Alpha summary</p>'
+        '<h2 data-band="0">Interval history</h2><p>Earlier event</p><h2>Other plan</h2><p>Other details</p>'
+        '<h2 data-band="1">Neuro: awake</h2><p>Alpha exam</p><h2 data-band="flags">Review flags</h2>'
+        '<p>*** Confirm study</p><p>Flag alone</p>'
+        '<h1 data-band="patient">Bed H22-2 Beta</h1><p>Beta summary</p><h2 data-band="1">Neuro</h2><p>Beta exam</p>'
+        '<h1 data-band="patient">Bed G204 Gamma</h1><p>Gamma summary</p>')
+    page.evaluate("""localStorage.setItem('folio.condensed',JSON.stringify({size:9,columns:1}))""")
+    saved = saved_notes(page)
+    show('Condensed PDF')
+    expect(dialog.locator('.points')).to_have_text('9 pt')
+    click('Contents')
+    pick('Contents','Individual patients')
+    check('Neuro',False)
+    check('Other headings',False)
+    pick('Neuro override','Include')
+    pick('Summary override','Exclude')
+    expect(pdf).to_contain_text('Alpha exam')
+    expect(pdf).not_to_contain_text('Alpha summary')
+    expect(pdf).not_to_contain_text('Beta exam')
+    expect(pdf).not_to_contain_text('Other details')
+    expect(pdf).to_contain_text('Selected sections')
+    check('Neuro')
+    expect(pdf).to_contain_text('Beta exam')
+    check('Neuro',False)
+    click('Page layout')
+    pick('Orientation','Landscape')
+    pick('Patient flow','New page')
+    check('Text above the first patient',False)
+    click('4')
+    click('A4')
+    pick('Margins','Wide')
+    click('Appearance')
+    pick('Section label','Separate line')
+    click('Typography')
+    pick('Font','Serif')
+    dialog.get_by_role('group',name='Color',exact=True).get_by_role('button',name='Custom').click()
+    dialog.get_by_label('Patient heading background').fill('#ffeeaa')
+    expect(pdf.locator('.patientName').first).to_have_css('background-color','rgb(255, 238, 170)')
+    expect(pdf.locator('.sheetPage').first.locator('.sheetColumn')).to_have_count(4)
+    assert sheet_count(pdf,'folio-override.pdf',True)==3
+    click('Next page')
+    click('Fit page')
+    click('Zoom in')
+    click('Expand')
+    click('Settings')
+    click('Compare layouts')
+    expect(dialog.locator('.layoutResults strong')).to_have_count(5)
+    dialog.locator('summary').click()
+    pick('Select patients by','G20')
+    expect(pdf).to_contain_text('Gamma')
+    expect(pdf).not_to_contain_text('Beta')
+    pick('Select patients by','H22')
+    expect(pdf).not_to_contain_text('Gamma')
+    click('Move Bed H22-2 · Beta up')
+    expect(pdf.locator('.patientName').first).to_contain_text('Beta')
+    click('Headers & footers')
+    dialog.get_by_label('Temporary title').fill('Temporary roster')
+    click('Manage')
+    dialog.get_by_label('Preset name').fill('Night')
+    click('Save as')
+    click('Duplicate')
+    dialog.get_by_label('Preset name').fill('Example')
+    click('Rename')
+    click('Delete')
+    click('Close')
+    stored = page.evaluate("localStorage.getItem('folio.exports.pdf.1')")
+    assert [p['name'] for p in json.loads(stored)['custom']]==['Night']
+    assert all(word not in stored for word in ['Temporary roster','Alpha','H22','Gamma','exam'])
+    show('Condensed PDF')
+    expect(pdf).to_contain_text('Gamma summary')
+    expect(pdf).to_contain_text('Beta exam')
+    expect(pdf).not_to_contain_text('Individual sections')
+    pick('Preset','Night')
+    expect(pdf).not_to_contain_text('Alpha exam')
+    expect(pdf).to_contain_text('Alpha summary')
+    expect(pdf).to_contain_text('Gamma summary')
+    click('Close')
+    page.evaluate('''localStorage.setItem('folio.exports.pdf.1', JSON.stringify({
+        layout:{columns:99,size:-2,sections:[],above:false,patientColor:'url(no)'},
+        custom:[null,{name:'Bad data',settings:{sections:['invalid'],columns:0}}]}))''')
+    show('Condensed PDF')
+    pick('Preset','Bad data')
+    expect(pdf).to_contain_text('Alpha exam')
+    expect(pdf).to_contain_text('General task')
+    expect(dialog.locator('.points')).to_have_text('8 pt')
+    click('Close')
+    show('Handoff sheet')
+    click('Handoff fields')
+    check('Summary')
+    check('Neuro')
+    click('Move Neuro up')
+    expect(hand.locator('th')).to_have_text(['Bed','Patient / primary issue','Dispo','Open items','Neuro','Summary'])
+    click('Open items')
+    click('Handoff fields')
+    check('Review flags',False)
+    expect(hand).not_to_contain_text('Flag alone')
+    assert hand.text_content().count('Confirm study')==1,dialog.inner_text()
+    click('Select patients with matching items')
+    expect(hand).not_to_contain_text('Beta')
+    pick('Item style','Checkboxes')
+    click('Cards')
+    expect(hand).to_contain_text('☐ *** Confirm study')
+    expect(hand).to_contain_text('Alpha exam')
+    page.screenshot(path=artifacts / f'folio-cards-{width}.png')
+    page.evaluate("""() => { const set = DataTransfer.prototype.setData; window.sent = {}
+        DataTransfer.prototype.setData = function(type,value) { window.sent[type] = value; return set.call(this,type,value) } }""")
+    click('Copy plain text')
+    sent = page.evaluate('window.sent')
+    assert list(sent)==['text/plain'] and 'Alpha exam' in sent['text/plain'] and 'Beta' not in sent['text/plain']
+    click('Copy')
+    assert 'Alpha exam' in page.evaluate("window.sent['text/html']")
+    click('Manage')
+    dialog.get_by_label('Preset name').fill('Two fields')
+    click('Save as')
+    click('Close')
+    show('Handoff sheet')
+    expect(hand).to_contain_text('Beta')
+    expect(hand).not_to_contain_text('Alpha exam')
+    expect(hand).to_contain_text('Flag alone')
+    pick('Preset','Two fields')
+    expect(hand).to_contain_text('Alpha exam')
+    expect(hand).to_contain_text('Beta exam')
+    expect(hand).not_to_contain_text('Flag alone')
+    click('Close')
+    assert saved_notes(page)==saved
+    long = ' '.join('word'+str(i) for i in range(2200))
+    load('<h1 data-band="patient">Bed 04 First</h1><p data-band="dispo">DISPO '+long+'</p>'
+        '<h1 data-band="patient">Bed 04 Second</h1><p data-band="dispo">DISPO South</p>')
+    show('Handoff sheet')
+    pages = sheet_count(hand,'folio-long-table.pdf')
+    assert pages>1 and hand.locator('thead').count()==pages
+    assert ' '.join(hand.locator('tbody tr td:nth-child(3)').all_text_contents()).split()==long.split()+['South']
+    expect(hand.locator('.carryRow td:nth-child(2)')).to_have_text(['First (cont.)']*(pages-1))
+    click('Cards')
+    assert sheet_count(hand,'folio-long-card.pdf')>1
+    expect(hand.locator('.continued').first).to_contain_text('First (cont.)')
+    hand.locator('.patientName').first.evaluate("el => el.remove()")
+    click('Copy')
+    expect(dialog.get_by_role('alert')).to_contain_text('Some text did not fit')
+    expect(hand).to_be_empty()
+    click('Close')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'export options passed',flush=True)
+
 
 def formatted(browser,width):
     errors = []
@@ -2828,7 +3009,7 @@ def ai_changes(browser,width):
     page.context.close()
     print(browser.browser_type.name,'recent changes for AI passed',flush=True)
 
-scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,formatted,condense_ai,ai_changes)
+scenarios = (review,rounds_paste,timed_edits,workspace,saving,exercise,carried,rounding,changes,new_list,handoff,condensed,export_options,formatted,condense_ai,ai_changes)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

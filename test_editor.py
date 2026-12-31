@@ -1335,10 +1335,17 @@ def quiet_rounding(browser,width):
     expect(tools).to_be_hidden()
     page.screenshot(path=artifacts / f'folio-next-unseen-{width}.png')
     if width<1000:
-        page.set_viewport_size({'width':390,'height':844})
-        assert page.evaluate('document.body.scrollWidth<=innerWidth')
-        rows = bar.locator('.roundMain button').evaluate_all('els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size')
-        assert rows==2,rows
+        # Fonts differ between devices, so a wide one must fit too, down to the smallest phones.
+        page.evaluate("() => { const wide = new CSSStyleSheet(); wide.replaceSync('.roundMain button{letter-spacing:.08em}'); document.adoptedStyleSheets = [wide] }")
+        for phone in (390,360,320):
+            page.set_viewport_size({'width':phone,'height':844})
+            assert page.evaluate('document.body.scrollWidth<=innerWidth')
+            buttons = bar.locator('.roundMain button')
+            # Buttons in a row share a center. A label that wraps can make one a little taller.
+            rows = buttons.evaluate_all('els => { const y = els.map(e => { const r = e.getBoundingClientRect(); return (r.top+r.bottom)/2 }).sort((a,b) => a-b); return 1+y.filter((c,i) => i && c-y[i-1]>10).length }')
+            assert rows==2,(phone,rows)
+            assert buttons.evaluate_all('els => els.every(e => e.scrollWidth<=e.clientWidth && e.offsetHeight>=44)'),phone
+        page.evaluate('() => { document.adoptedStyleSheets = [] }')
         page.set_viewport_size({'width':width,'height':940})
     button('Next unseen patient').click()
     expect(body.locator('h1:visible')).to_contain_text('Bed 07')

@@ -735,6 +735,10 @@ dialog.overview{width:min(660px,96vw)}
   .roundMain button{padding:0 3px}
   .roundItems{max-height:54px}
   .roundMain :is(.seenButton,.nextUnseen){font-size:13px;gap:5px;padding:0 9px}
+  /* Share one row whatever the font. A long label wraps inside its button. */
+  .roundMain .seenButton{flex:3 1 66px}
+  .roundMain .nextUnseen{flex:2 1 46px}
+  .roundMain :is(.seenButton,.nextUnseen){min-width:0;white-space:normal;line-height:1.2}
   dialog{padding:15px}
   .tabs button{padding:0 8px}
   .overview td{overflow-wrap:anywhere}

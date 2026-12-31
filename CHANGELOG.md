@@ -14,6 +14,7 @@ First release candidate. See [docs/RELEASE.md](docs/RELEASE.md) for the checks t
 - Closed tabs with different drafts, **Keep both**, roster transfers and downloaded checkboxes are handled safely. [PROGRESS.md](PROGRESS.md) has the details.
 - **Download backup** says when it leaves out a document that this browser holds but cannot read.
 - Typing with **History** open no longer slows down in documents with thousands of versions.
+- The rounding buttons stay on two rows on small phones and with wide fonts.
 - Cmd/Ctrl + S no longer opens the browser's own Save window while a Folio window is open.
 
 ### Added

@@ -2,6 +2,16 @@
 
 The version is set in `package.json` and shown at the bottom of the **Backup** window.
 
+## Unreleased
+
+### Added
+
+- A checkbox for each patient, in the sidebar and in **Patient list**, to track which attestations are done in Epic.
+
+### Fixed
+
+- **Resume rounding** is still there after you open another document and come back.
+
 ## 1.0.0-rc.1 (2026-12-31)
 
 First release candidate. See [docs/RELEASE.md](docs/RELEASE.md) for the checks that remain before 1.0.0.

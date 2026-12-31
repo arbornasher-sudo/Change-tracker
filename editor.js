@@ -999,7 +999,8 @@ function resumeRoom() {
   if (!last || last.day!==new Date().toDateString()) return
   const {rows,doc} = progress()
   return rows.find(r=>doc.nodeAt(r.pos)===last.heading) ||
-    (latest(current).html===last.html && rows.find(r=>r.pos===last.pos && doc.nodeAt(r.pos).eq(last.heading)))
+    // Reopening the note makes new nodes, but the same text has the same positions.
+    (latest(current).html===last.html && rows.find(r=>r.pos===last.pos))
 }
 function renderSummary() {
   const {rows,seen,items,waiting} = progress()
@@ -1013,6 +1014,33 @@ function renderSummary() {
   if (ended) summary.append(element('span',items.length+' open · '+waiting.length+' to review'))
   if (!preview && !isRounding() && resumeRoom()) summary.append(button('Resume rounding',Stethoscope,()=>startRound(resumeRoom())))
   if (rows.length) summary.append(button('Sections',ChevronsDownUp,e=>sectionMenu(e.currentTarget)))
+}
+// The user's own reminder that an attestation is done in Epic. Nothing is sent or read.
+function attestBox({pos,bed,issue,label,attested}) {
+  const wrap = element('label','','attest'), box = element('input','')
+  box.type = 'checkbox'
+  box.checked = attested
+  box.disabled = !!preview
+  box.dataset.pos = pos
+  box.ariaLabel = 'Attestation done for bed '+bed
+  box.setAttribute('aria-description',issue)
+  wrap.title = 'Attestation done in Epic'
+  box.onchange = () => {
+    const inSidebar = !!box.closest('.beds'), resume = resumeRoom()
+    const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,'attested',box.checked ? label : null)
+    // A tick is not an edit to the note, so Resume rounding keeps its place.
+    const last = resume && resumes.get(current.id)
+    if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
+    editingSince = 0
+    editor.view.dispatch(tr.setMeta('seenMark',true))
+    if (last) last.html = latest(current).html
+    editor.view.dispatch(separateUndo(editor.state.tr))
+    editingSince = 0
+    // The sidebar list is rebuilt after each change. Keep keyboard focus on the same patient.
+    if (inSidebar) $(`.beds [data-pos="${pos}"]`)?.focus()
+  }
+  wrap.append(box)
+  return wrap
 }
 function updateCensus() {
   if (!rounds) return
@@ -1054,7 +1082,10 @@ function updateCensus() {
       item.append(state)
       if (roundPosition(editor.state)===pos) item.setAttribute('aria-current','location')
     }
-    group.append(item)
+    const line = element('div','')
+    line.append(item)
+    if (!comparing) line.append(attestBox(row))
+    group.append(line)
   }
   if (!preview && !comparing) group.append(button('Add patient',Plus,()=>addPatient()))
 }
@@ -1078,7 +1109,7 @@ function showPatientList(focus) {
     dialog.close()
   }
   const {panel,newDay,show} = patientList({rows,focus,passages,taskCenter,
-    excerpt,jump,reveal,remove:preview ? null : remove,element,button,icon,seenLabel})
+    excerpt,jump,reveal,remove:preview ? null : remove,attestBox,element,button,icon,seenLabel})
   const items = [panel]
   if (!preview) {
     const actions = element('div','','patientActions')
@@ -2011,9 +2042,10 @@ function download() {
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
   copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle,.blankLine').forEach(el => el.remove())
   copy.querySelectorAll('.offstage,.carriedText,.foldedBlock,.blankSection').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock','blankSection'))
-  copy.querySelectorAll('[data-carried],[data-seen]').forEach(el => {
+  copy.querySelectorAll('[data-carried],[data-seen],[data-attested]').forEach(el => {
     el.removeAttribute('data-carried')
     el.removeAttribute('data-seen')
+    el.removeAttribute('data-attested')
   })
   copy.querySelectorAll('.roomBadge').forEach(el => el.replaceWith(element('span',' ['+el.textContent+']','linkedRoom')))
   copy.querySelectorAll('[data-comment],[data-room-link]').forEach(el => el.replaceWith(...el.childNodes))

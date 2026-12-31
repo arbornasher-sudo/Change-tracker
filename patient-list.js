@@ -57,7 +57,7 @@ export function trackPatient({scroll,control,view,open}) {
   }
 }
 
-export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,element,button,icon,seenLabel}) {
+export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,attestBox,element,button,icon,seenLabel}) {
   const panel = element('div','','patientPanel')
   const search = element('label','','patientSearch'), input = element('input','')
   input.type = 'search'
@@ -67,7 +67,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
   filters.role = 'group'
   filters.ariaLabel = 'Filter patients'
   const table = element('table',''), head = table.createTHead().insertRow()
-  head.append(element('th','Bed'),element('th','Patient / primary issue'))
+  head.append(element('th','Bed'),element('th','Patient / primary issue'),element('th','Attested'))
   if (remove) head.append(element('th',''))
   const list = table.createTBody(), repeated = new Set(), beds = new Set()
   for (const row of rows) {
@@ -132,6 +132,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
       passage.title = 'Go to linked text'
       detail.append(passage)
     }
+    tr.insertCell().append(attestBox(row))
     if (remove) {
       const trash = button('Remove bed '+bed,Trash2,() => remove(row),true)
       trash.title += ' · '+issue

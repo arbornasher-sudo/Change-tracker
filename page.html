@@ -40,18 +40,32 @@
       <button id="currentPatient" hidden aria-haspopup="dialog" data-icon="BedDouble"><span></span></button>
     </div>
     <div id="status" role="status" data-icon="CloudCheck"><span>Opening notes…</span></div>
+    <button id="findNote" aria-label="Find in note" aria-expanded="false" aria-controls="findBar" aria-keyshortcuts="Control+f Meta+f" data-icon="Search"></button>
     <button id="commentsToggle" data-icon="MessageSquare" class="outlined" aria-label="Comments" aria-controls="comments" aria-expanded="false"><span>Comments</span><b hidden></b></button>
     <button id="timed" data-icon="Clock3" class="outlined" aria-label="Timed edits" aria-haspopup="dialog"><span>Timed edits</span></button>
     <button id="history" data-icon="History" class="outlined" aria-label="History"><span>History</span></button>
     <button id="exports" class="outlined" aria-label="Export" data-icon="Download" aria-haspopup="true"><span>Export</span></button>
     <button id="focusMode" aria-label="Focus mode" data-icon="Maximize2" aria-pressed="false"></button>
-    <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-haspopup="true"></button>
+    <button id="more" data-icon="Ellipsis" aria-label="Document options" aria-controls="popup" aria-expanded="false"></button>
   </header>
   <div id="banner" role="status" hidden></div>
   <div id="tools" role="group" aria-label="Formatting"></div>
   <div id="results" hidden></div>
   <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
   <div id="recordBar" role="region" aria-label="Dictation" hidden></div>
+  <div id="findBar" role="search" aria-label="Note text" hidden>
+    <div class="findRow">
+      <label class="search" data-icon="Search">
+        <input type="search" aria-label="Find text" placeholder="Find in note" autocomplete="off" spellcheck="false">
+        <output aria-live="polite"></output>
+      </label>
+      <button aria-label="Match case" title="Match case" aria-pressed="false">Aa</button>
+      <button aria-label="Previous match" data-icon="ChevronUp"></button>
+      <button aria-label="Next match" data-icon="ChevronDown"></button>
+      <button aria-label="Select match" data-icon="TextSelect"><span>Select</span></button>
+      <button aria-label="Close find" data-icon="X"></button>
+    </div>
+  </div>
   <div id="compareBar" role="region" aria-label="Comparison" hidden></div>
   <div id="work">
     <div id="scroll">
@@ -79,11 +93,47 @@
     </aside>
   </div>
 </main>
-<div id="popup" popover></div>
+<div id="popup" role="group" popover></div>
 <dialog aria-labelledby="dialogTitle">
   <div class="heading"><span id="dialogTitle"></span><button aria-label="Close" data-icon="X" id="close"></button></div>
   <div id="contents"></div>
 </dialog>
+<template id="snippetForm">
+  <form class="reviewForm snippetForm" autocomplete="off">
+    <blockquote></blockquote>
+    <label>Saved snippet<select><option value="0">Write new text</option></select></label>
+    <label>Text to insert<textarea rows="5" spellcheck="false" placeholder="Type, paste or use your device’s dictation"></textarea></label>
+    <small>Review the text before inserting. Your device may send dictation to its provider.</small>
+    <label>Save a new snippet (optional)<input maxlength="120" placeholder="Snippet name" spellcheck="false"></label>
+    <small>Named snippets appear in Personal. Save reusable wording only.</small>
+    <div role="alert"></div>
+    <button class="primary" type="submit">Insert text</button>
+  </form>
+</template>
+<template id="backupPanel">
+  <div class="backupPanel">
+    <div class="backupChoices">
+      <p>Save documents, comments, history, Trash, pins, templates, snippets and skills. Recordings are not included.</p>
+      <button class="primary" id="protectBackup">Create encrypted backup</button>
+      <button class="outlined" id="plainBackup">Download backup</button>
+      <small>Standard JSON files are unencrypted. Anyone with the file can read your notes.</small>
+      <div class="restoreBlock">
+        <button class="outlined" id="restoreBackup">Restore from backup</button>
+        <input type="file" accept=".json,.folio,application/json,application/octet-stream" aria-label="Backup file" hidden>
+      </div>
+    </div>
+    <form hidden autocomplete="off">
+      <p></p>
+      <label>Backup password<input required type="password" autocomplete="off" spellcheck="false"></label>
+      <label>Confirm password<input required type="password" autocomplete="off" spellcheck="false"></label>
+      <div class="backupActions">
+        <button type="button" class="outlined">Back</button>
+        <button class="primary" type="submit"></button>
+      </div>
+    </form>
+    <small id="backupNote" role="status"></small>
+  </div>
+</template>
 <template id="commentForm">
   <form class="reviewForm">
     <blockquote></blockquote>

@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.js",
     "test": "npm run build && python3 test_editor.py",
-    "export": "npm run build && python3 export.py"
+    "export": "npm run build && python3 export.py",
+    "release:check": "npm test && npm run export && python3 verify_export.py"
   },
   "dependencies": {
     "@tiptap/core": "3.35.2",

@@ -10,12 +10,12 @@ out.mkdir(exist_ok=True)
 
 # Only package project inputs. A working folder can also contain private documents.
 files = [
-    'README.md', 'AGENTS.md', '.superdesign/design-system.md', '.gitignore', 'CHANGELOG.md', 'vercel.json', '.github/workflows/test.yml',
-    'docs/RELEASE.md', 'docs/decisions/INDEX.md', 'docs/decisions/ADR-0001-save-notes-in-indexeddb.md', 'docs/decisions/ADR-0002-send-notes-to-ai-with-the-users-key.md',
+    'README.md', 'AGENTS.md', 'PROGRESS.md', 'verify_export.py', 'vercel.json', '.github/workflows/verify.yml', '.superdesign/design-system.md', '.gitignore',
+    'CHANGELOG.md', 'docs/RELEASE.md', 'docs/decisions/INDEX.md', 'docs/decisions/ADR-0001-save-notes-in-indexeddb.md', 'docs/decisions/ADR-0002-send-notes-to-ai-with-the-users-key.md',
     'docs/decisions/ADR-0003-send-recent-changes-to-ai.md', 'docs/decisions/ADR-0005-send-dictation-to-openai.md',
     'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
     'page.html', 'editor.css', 'editor.js', 'appearance.js', 'annotations.js', 'timed-edits.js',
-    'rounds-paste.js', 'tidy.js', 'add-patients.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'export-options.js', 'export-view.js', 'handoff.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-agent.js', 'ai-service.js', 'ai-view.js', 'ai-review.js', 'ai-text-review.js', 'audio-store.js', 'audio-notes.js', 'audio-view.js', 'skills.js', 'skills-view.js', 'rounding.js', 'patient-list.js', 'workspace.js', 'storage.js', 'samples.js', 'test_editor.py', 'index.html',
+    'rounds-paste.js', 'tidy.js', 'add-patients.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'export-options.js', 'export-view.js', 'handoff.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-agent.js', 'ai-service.js', 'ai-view.js', 'ai-review.js', 'ai-text-review.js', 'audio-store.js', 'audio-notes.js', 'audio-view.js', 'skills.js', 'skills-view.js', 'rounding.js', 'patient-list.js', 'workspace.js', 'storage.js', 'backup.js', 'find.js', 'snippets.js', 'samples.js', 'test_editor.py', 'index.html',
 ]
 # A source file missing from the list would leave the package unable to build.
 imported = {name for source in files if source.endswith('.js')

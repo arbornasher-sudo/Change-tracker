@@ -41,9 +41,10 @@ function addLines(node,pos,part,prefix='') {
     addLines(child,pos+1+offset,part,i ? '' : mark || prefix)
   })
 }
-export const dispoLabel = /^\s*dispo(?:sition)?\b[\s:|–—-]*/i
-export const dispoText = text => tidy(text).replace(/^dispo(?:sition)?\b[\s:|–—-]*/i,'')
-
+// Strip the title and its delimiter only. A leading dash in the value may
+// be a minus sign and must reach comparison, handoff, exports and AI previews.
+export const dispoLabel = /^\s*dispo(?:sition)?\b[\s:|]*/i
+export const dispoText = text => tidy(text).replace(dispoLabel,'')
 // Split a note into rooms and sections. The first group holds text before any room.
 export function outline(doc) {
   const groups = [], seen = new Map()
@@ -181,7 +182,7 @@ function changedParts(before,after) {
   return changed
 }
 
-const alike = (a,b) => sameBed(a,b) && sameLabel(a,b)
+const alike = (a,b) => a.bed!=='—' && b.bed!=='—' && sameBed(a,b) && sameLabel(a,b)
 // Pairs two outlines as a map from new index to old index. Unclear patients are left out.
 // A room number alone never pairs two notes. Neither does an ID whose heading was retyped.
 export function pairNotes(before,after,confirmed=new Map()) {
@@ -230,9 +231,10 @@ const related = (a,b) => startsWith(fold(a),fold(b)) || startsWith(fold(b),fold(
 export function suggestMatches(existing,incoming) {
   return incoming.map(row => {
     const here = existing.filter(p => sameBed(p,row)), named = existing.filter(p => related(p.issue,row.issue))
-    const both = here.filter(p => named.includes(p))
     const repeated = incoming.filter(p => sameBed(p,row)).length > 1
-    if (both.length === 1 && here.length === 1 && !repeated) return {match:existing.indexOf(both[0])}
+    // A shared prefix is a hint for review, never enough to carry a note.
+    if (here.length===1 && !repeated && row.bed!=='—' && row.issue!=='Untitled patient' &&
+        fold(row.issue) && fold(row.issue)===fold(here[0].issue)) return {match:existing.indexOf(here[0])}
     if (here.length > 1 || (here.length && repeated)) return {reason:'Repeated bed'}
     if (named.length) return {reason:'Similar name in bed '+named.map(p => p.bed).join(', ')}
     if (here.length) return {reason:'Bed was '+here[0].issue}

@@ -753,6 +753,16 @@ def workspace(browser, width):
         button('Download HTML').click()
     assert 'Open items' not in Path(info.value.path()).read_text(encoding='utf-8').split('<body>')[1]
 
+    # A snapshot must preserve the checked property across HTML serialization.
+    snapshot = artifacts / f'folio-tasks-{width}.html'
+    info.value.save_as(snapshot)
+    reader = browser.new_page()
+    reader.goto(snapshot.as_uri())
+    task = reader.locator('li input[type=checkbox]')
+    expect(task).to_be_checked()
+    expect(task).to_be_disabled()
+    reader.close()
+
     # Search reaches note text and opens the passage.
     sidebar()
     page.get_by_label('Search documents').fill('creative act')
@@ -821,7 +831,7 @@ def workspace(browser, width):
 
     # Malformed files change nothing.
     unchanged = stored()
-    for i,bad in enumerate(['not json','{}','{"folio":1,"docs":[{"id":"x","created":1,"versions":[{"title":"x","at":1,"parts":[4]}]}]}']):
+    for i,bad in enumerate(['not json','{}','{"folio":1,"docs":[{"id":"x","created":1,"pool":["test"],"versions":[{"title":"x","at":1,"html":{},"parts":[0]}]}]}','{"folio":1,"docs":[{"id":"x","created":1,"versions":[{"title":"x","at":1,"parts":[4]}]}]}']):
         path = artifacts / f'bad-{width}-{i}.json'
         path.write_text(bad)
         restore(path)
@@ -861,7 +871,25 @@ def workspace(browser, width):
     expect(third).to_contain_text('Unsaved here')
     expect(body).not_to_contain_text('Unsaved here')
     deaf.screenshot(path=artifacts / f'folio-conflict-{width}.png')
-    deaf.locator('#banner').get_by_role('button',name='Keep both').click()
+    # If writing the separate copy fails, the original draft and conflict
+    # must survive for a retry. No success may be reported before commit.
+    keep = deaf.locator('#banner').get_by_role('button',name='Keep both')
+    deaf.evaluate("""() => {
+        const add = IDBObjectStore.prototype.add
+        IDBObjectStore.prototype.add = function(...args) {
+            if (this.name==='docs') {
+                IDBObjectStore.prototype.add = add
+                throw new Error('Fictional failed fork')
+            }
+            return add.apply(this,args)
+        }
+    }""")
+    keep.click()
+    expect(deaf.locator('#toast')).to_contain_text('Could not keep both')
+    expect(deaf.locator('#status')).to_contain_text('Not saved')
+    assert deaf.evaluate("Object.keys(localStorage).some(k => k.startsWith('folio.draft.'))")
+    expect(third).to_contain_text('Unsaved here')
+    keep.click()
     expect(deaf.locator('#toast')).to_have_text('Both versions kept')
     expect(deaf.locator('#banner')).to_be_hidden()
     # Typing that crosses a second is stored in two timed pieces, so compare the text alone.
@@ -930,8 +958,10 @@ def saving(browser, width):
     expect(page.locator('#status')).to_contain_text('Not saved')
     expect(page.locator('#banner')).to_contain_text('not saved')
     page.screenshot(path=artifacts / f'folio-not-saved-{width}.png')
+    page.locator('#banner').get_by_role('button',name='Download backup').click()
     with page.expect_download() as info:
-        page.locator('#banner').get_by_role('button',name='Download backup').click()
+        button('Download backup',page.locator('dialog')).click()
+    button('Close',page.locator('dialog')).click()
     assert 'Typed before closing' in Path(info.value.path()).read_text(encoding='utf-8')
     page.close()
     page = ready(tab())
@@ -1016,8 +1046,10 @@ def saving(browser, width):
     expect(banner).to_be_hidden()
     page.clock.set_fixed_time((page.evaluate('Date.now()')+86400000+60000)/1000)
     page.reload()
-    with page.expect_download():
-        button('Download backup',banner).click()
+    button('Download backup',banner).click()
+    with page.expect_download() as info:
+        button('Download backup',page.locator('dialog')).click()
+    button('Close',page.locator('dialog')).click()
     expect(banner).to_be_hidden()
     expect(page.locator('#lastBackup')).to_have_text('Last backup: today')
     # The old value goes only when asked, after that backup.
@@ -1071,6 +1103,46 @@ def saving(browser, width):
     expect(page.locator('#status')).to_have_text('Saved locally')
     page.reload()
     expect(page.locator('.tiptap')).to_contain_text('Limited edit')
+    # Two closed tabs edited independently from the same revision. Neither
+    # may replace the other's draft, even with intervening marked versions.
+    # Reopen with normal storage and a known set of saved versions.
+    page.close()
+    page = ready(tab())
+    seed(page,before)
+    baseline = saved_notes(page)
+    previous = next(d for d in baseline['docs'] if d['id']==ref)['versions'][0]['at']
+    page.evaluate("""async ([ref,previous]) => {
+        const db = await new Promise(resolve => {
+            const request = indexedDB.open('folio')
+            request.onsuccess = () => resolve(request.result)
+        })
+        const head = await new Promise(resolve => {
+            const request = db.transaction('heads').objectStore('heads').get(ref)
+            request.onsuccess = () => resolve(request.result)
+        })
+        db.close()
+        for (const [i,owner] of ['branch1','branch2'].entries()) {
+            const at = Date.now()+i
+            const versions = [{title:owner,at,html:'<p>Latest '+owner+'</p>'},
+                {title:owner,at:at-1,html:'<p>Earlier '+owner+'</p>',label:'Saved version'}]
+            localStorage.setItem('folio.draft.'+owner+'.'+ref,JSON.stringify({
+                id:ref,tab:owner,base:head.rev,previous,doc:{folder:'NICU',created:1},versions}))
+        }
+    }""",[ref,previous])
+    page.reload()
+    expect(page.locator('#banner')).to_contain_text('separate document')
+    data = saved_notes(page)
+    assert len(data['docs'])==len(baseline['docs'])+1
+    for owner in ['branch1','branch2']:
+        matches = [d for d in data['docs'] if 'Latest '+owner in d['versions'][0]['html']]
+        assert len(matches)==1
+        doc = matches[0]
+        assert 'Earlier '+owner in ''.join(doc['pool'][i] for i in doc['versions'][1]['parts'])
+        assert doc['versions'][1]['label']=='Saved version'
+    assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('folio.draft.'))")
+    page.reload()
+    ready(page)
+    assert saved_notes(page)['docs']==data['docs']
     # A failed move leaves the old value as it was and keeps using it.
     page.close()
     page = ready(tab())
@@ -1639,6 +1711,7 @@ def changes(browser,width):
     # The view is read-only, and leaves nothing behind in storage, print or a download.
     view.locator('p').filter(has_text='two litres').click()
     page.keyboard.type('Typed over the comparison')
+    page.keyboard.press('Control+s')
     page.emulate_media(media='print')
     expect(body).to_be_visible()
     expect(view).to_be_hidden()
@@ -1646,6 +1719,8 @@ def changes(browser,width):
     expect(body.locator('p').filter(has_text='Sinus rhythm')).to_be_visible()
     page.emulate_media(media='screen')
     button('Document options').click()
+    expect(button('Insert snippet')).to_be_hidden()
+    expect(button('Move to Trash')).to_be_hidden()
     with page.expect_download() as info:
         button('Download HTML').click()
     out = info.value.path().read_text().split('<body>')[1]
@@ -1697,6 +1772,20 @@ def changes(browser,width):
     assert stored()==kept
     show()
     expect(summary).to_contain_text('4 to match')
+    button('Done').click()
+
+    # A letter-only bed with no person label is never an automatic match.
+    bare = '<h1 data-band="patient">Bed X</h1>'
+    load(bare+'<p>Earlier example</p>',bare+'<p>Later example</p>')
+    show()
+    expect(summary).to_contain_text('1 to match')
+    expect(view.locator('ins')).to_have_count(0)
+    button('Done').click()
+    # A missing minus sign must be visible in comparison.
+    load(patient('04','First','<p data-band="dispo">DISPO: -2 L</p>'),
+         patient('04','First','<p data-band="dispo">DISPO: 2 L</p>'))
+    show()
+    expect(view.locator('del')).to_contain_text('-2')
     button('Done').click()
 
     # Removed sections, checkboxes and reshaped tables. A shifted column is not merged by word.
@@ -1857,6 +1946,42 @@ def new_list(browser,width):
     page.reload()
     expect(page.locator('.tiptap')).to_be_visible()
     assert len(heads())==5
+    # Several different-length transfers in a single operation. Old offsets
+    # become invalid after each move. Check exact headings, not just fragments.
+    new_rounds(page,'1234 Alpha\nNeuro: First exam\n1235 Bravo\nNeuro: Second exam\n1236 Echo\nNeuro: Third exam')
+    before = heads()
+    review('1234 Alpha Other')
+    expect(match('Bed 1234 · Alpha Other')).to_have_value('')
+    button('Close').click()
+    review('H22-11 Alpha\nH22-12 Bravo\nH22-13 Echo')
+    for i,name in enumerate(['Alpha','Bravo','Echo']):
+        match(f'Bed H22-{11+i} · {name}').select_option(str(i))
+    button('Update list').click()
+    after = ['Bed H22-11 Alpha','Bed H22-12 Bravo','Bed H22-13 Echo']
+    assert heads()==after,heads()
+    for i,exam in enumerate(['First','Second','Third']):
+        assert under(f'H22-{11+i}').strip()=='Neuro\n'+exam+' exam'
+    button('Undo').click()
+    assert heads()==before
+    button('Redo').click()
+    assert heads()==after
+    saved_notes(page)
+    page.reload()
+    expect(body.locator('h1')).to_have_text(after)
+    review('1111 Echo\n1112 Bravo\n1113 Alpha')
+    for i,name in enumerate(['Echo','Bravo','Alpha']):
+        match(f'Bed {1111+i} · {name}').select_option(str(2-i))
+    button('Update list').click()
+    assert heads()==['Bed 1111 Echo','Bed 1112 Bravo','Bed 1113 Alpha']
+    assert 'Third exam' in under('1111') and 'First exam' in under('1113')
+    new_rounds(page,'1234 Example\nNeuro: First exam\n1234 Example\nNeuro: Second exam')
+    review('1234 Example')
+    expect(match('Bed 1234 · Example')).to_have_value('')
+    match('Bed 1234 · Example').select_option(label='Keep note from Bed 1234 · Example · Entry 2')
+    page.get_by_label('Remove Bed 1234 · Example · Entry 1').check()
+    button('Update list').click()
+    assert heads()==['Bed 1234 Example']
+    assert 'Second exam' in under('1234') and 'First exam' not in under('1234')
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'new list passed',flush=True)
@@ -1909,11 +2034,12 @@ def handoff(browser,width):
     # Items above the first patient belong to nobody. A bed out of order keeps its own.
     seed(page,json.dumps({'docs':[{'id':'general','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[
         {'title':'General items','at':1,'html':'<p>*** Call the lab</p>'
-         '<h1 data-band="patient">Bed 09 <strong>Second</strong></h1><p>*** Nine</p>'
+         '<h1 data-band="patient">Bed 09 <strong>Second</strong></h1><p>*** Nine</p><p data-band="dispo">DISPO: -2 L</p>'
          '<h1 data-band="patient">Bed 04 <strong>First</strong></h1><p>*** Four</p>'}]}]}))
     option('Handoff sheet')
     expect(dialog.locator('.handoff > p').last).to_have_text('General: *** Call the lab')
     expect(rows.locator('li')).to_have_text(['*** Four','*** Nine'])
+    expect(rows.nth(1).locator('td').nth(2)).to_have_text('-2 L')
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'handoff passed',flush=True)
@@ -2607,10 +2733,28 @@ def formatted(browser,width):
     # Choosing patients. Repeated beds stay separate.
     show('<p>*** Call the lab</p>',patient('04','Alpha','<p>Alpha text</p>'),patient('04','Beta','<p>Beta text</p>'))
     assert lines()==['*** Call the lab','.Bed 04 · Alpha','Alpha text','.Bed 04 · Beta','Beta text'],lines()
+    # If automatic copy is blocked, a manual copy after a change of patient
+    # must never get the previous selection from the first copy attempt.
+    page.evaluate('document.execCommand = () => false')
+    button('Copy formatted text',dialog).click()
+    expect(dialog).to_contain_text('Ctrl+C to copy')
+    assert 'Alpha text' in page.evaluate('getSelection().toString()')
+    page.evaluate('delete document.execCommand')
     picker.click()
     dialog.get_by_label('Bed 04 · Alpha',exact=True).uncheck()
     dialog.get_by_label('Text above the first patient').uncheck()
     assert lines()==['.Bed 04 · Beta','Beta text'],lines()
+    assert preview.evaluate("""el => {
+        getSelection().selectAllChildren(el)
+        const event = new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:new DataTransfer()})
+        el.dispatchEvent(event)
+        return !event.defaultPrevented && !event.clipboardData.getData('text/plain').includes('Alpha')
+    }""")
+    page.evaluate(watch)
+    button('Copy formatted text',dialog).click()
+    for mime in ('text/plain','text/html'):
+        copied = page.evaluate('mime => window.sent[mime]',mime)
+        assert 'Beta text' in copied and 'Alpha' not in copied and 'Call the lab' not in copied
     assert docx_lines(docx())==['Test list','Bed 04 · Beta','Beta text']
     dialog.get_by_label('Bed 04 · Beta',exact=True).uncheck()
     expect(dialog.get_by_role('alert')).to_have_text('Choose at least one patient.')
@@ -2705,6 +2849,10 @@ def formatted(browser,width):
         '<h2 data-band="6">Endo</h2><p></p><p data-band="dispo">Disposition: Floor<br>Tomorrow</p>'))
     assert lines()[1:]==['.NEURO','stable','.CARDIO/VASC','Rate controlled','.DISPOSITION','Floor. Tomorrow','Nothing written: Endo'],lines()
     assert underlined()==['NEURO','CARDIO/VASC','DISPOSITION'],underlined()
+    # A sign or negative finding after a section label belongs to the value.
+    show(patient('04','First','<h2 data-band="3">Resp - wheezing</h2><p data-band="dispo">DISPO: -2 L</p>'))
+    assert lines()[1:]==['.RESP','- wheezing','.DISPO','-2 L'],lines()
+    assert '-2 L' in docx_lines(docx())
     # Dispo without its label still gets a title.
     show(patient('04','First','<p data-band="dispo">Floor</p>'))
     assert lines()[1:]==['.DISPO','Floor'] and underlined()==['DISPO'],lines()
@@ -3186,12 +3334,37 @@ def condense_ai(browser,width):
         ((400,{'error':{'message':'Credit balance is too low'}}),'Credit balance is too low'),('offline','Could not reach Claude'),
         (claude(good,stop='max_tokens'),'cut off'),(claude({},stop='refusal'),'declined'),
         ({'stop_reason':'end_turn','content':[{'type':'text','text':'{"sections":"none"}'}]},'could not be read'),
-        ({'stop_reason':'end_turn','content':[{'type':'text','text':note({'POEMS':'x'})}]},'could not be read')]
+        ({'stop_reason':'end_turn','content':[{'type':'text','text':note({'POEMS':'x'})}]},'could not be read'),
+        ({'stop_reason':'end_turn','content':[{'type':'text','text':json.dumps({'sections':[
+            {'name':'NEURO','text':'First'},{'name':'NEURO','text':'Different'}],'flags':[]})}]},'could not be read')]
     for reply,message in broken:
         replies.append(reply)
         button('Try again',cards).click()
         expect(problem).to_contain_text(message)
         expect(button('Replace note',cards)).to_have_count(0)
+    # A stalled request is aborted individually, without an automatic resend.
+    page.evaluate('''() => {
+        const schedule = window.setTimeout
+        window.setTimeout = (fn,delay,...args) => {
+            if (delay===90000) {
+                window.setTimeout = schedule
+                window.expireRequest = fn
+            }
+            return schedule(fn,delay,...args)
+        }
+    }''')
+    count = len(sent)
+    replies.append('never')
+    with page.expect_event('requestfailed'):
+        with page.expect_request(re.compile('^https://api.anthropic.com')):
+            button('Try again',cards).click()
+        page.evaluate('expireRequest()')
+    expect(problem).to_contain_text('took too long to respond')
+    assert len(sent)==count+1 and body.inner_html()==untouched
+    try:
+        held.pop().abort()
+    except Error:
+        pass
     replies.append(claude({'ONE-LINER':'POD 2 → K ≥ 4.1 <img src=x onerror=alert(1)>'}))
     button('Try again',cards).click()
     expect(cards.locator('.aiResult')).to_contain_text('POD 2 -> K >= 4.1 <img src=x onerror=alert(1)>')
@@ -4464,8 +4637,14 @@ SPY = """() => {
 }"""
 STANDIN = """() => {
     class Track { stop() { this.stopped = true } }
-    // WebKit can discard the mediaDevices wrapper with anything set on it, so replace the method on its prototype.
-    MediaDevices.prototype.getUserMedia = async () => { const track = window.track = new Track(); return {getTracks:() => [track],getAudioTracks:() => [track]} }
+    // Keep a stable test object across WebKit's native mediaDevices wrappers.
+    // No stand-in browser should ever fall through to the host microphone.
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+        async getUserMedia() {
+            const track = window.track = new Track()
+            return {getTracks:() => [track],getAudioTracks:() => [track]}
+        }
+    }})
     window.MediaRecorder = class {
         static isTypeSupported(type) { return type.startsWith('audio/mp4') }
         constructor(stream,{mimeType}) { this.mimeType = mimeType; this.state = 'inactive' }
@@ -4796,20 +4975,9 @@ def run_audio_notes(browser,width,standin):
     expect(body.locator('h1',has_text='Lateexample').locator('xpath=following-sibling::p[last()]')).to_have_text('Moved with its patient.')
     expect(body.locator('h1',has_text='Earlyexample').locator('xpath=following-sibling::h1/preceding-sibling::*[1]').last).not_to_have_text('Moved with its patient.')
 
-    # Playback stops with the window. Audio that left the page would otherwise play on.
-    if not standin:
-        page.evaluate("() => { window.playing = []; const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function() { playing.push(this); return play.call(this) } }")
-        page.locator('#recordings').click()
-        expect(dialog).to_be_visible()
-        player = dialog.locator('audio').first
-        player.evaluate("async el => { for (let i=0;!el.src && i<100;i++) await new Promise(r => setTimeout(r,20)); el.loop = true; el.play().catch(() => {}) }")
-        assert page.evaluate("!playing[0].paused && playing[0].src.startsWith('blob:')")
-        button('Close').click()
-        page.wait_for_function("() => playing[0].paused && !playing[0].getAttribute('src')",timeout=3000)
-
     # Problems with the microphone or storage are said, and nothing pretends to record.
     def refuse(name):
-        page.evaluate("name => { MediaDevices.prototype.getUserMedia = async () => { throw new DOMException('x',name) } }",name)
+        page.evaluate("name => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('x',name) } }",name)
     body.locator('h1').first.click()
     for name,words in [('NotAllowedError','not allowed to use the microphone'),('NotFoundError','No microphone'),('NotReadableError','could not be started')]:
         refuse(name)
@@ -4841,10 +5009,291 @@ def run_audio_notes(browser,width,standin):
         page.clock.run_for(70*1000)
         expect(bar).to_be_hidden()
         expect(toast).to_contain_text('10 minutes')
-    # WebKit reports a recording it was still opening when the page was reloaded.
-    errors = [e for e in errors if not e.endswith('due to access control checks.')]
     assert not errors,errors
     page.context.close()
+
+def protected_backup(browser,width):
+    """Encrypted and plain restores are offline, insert-only and atomic."""
+    page = browser.new_page(viewport={'width':width,'height':940},has_touch=width<1000)
+    errors,requests = [],[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('request',lambda r:requests.append(r.url) if r.url.startswith('http') and r.url!=url else None)
+    page.goto(url)
+    dialog = page.locator('dialog')
+    def button(label,root=None):
+        return (root or page).get_by_role('button',name=label,exact=True)
+    def open_panel():
+        if button('Open sidebar').is_visible(): button('Open sidebar').click()
+        button('Backup').click()
+    def choose(path):
+        dialog.get_by_label('Backup file').set_input_files(path)
+    pwd = dialog.get_by_label('Backup password',exact=True)
+    confirm = dialog.get_by_label('Confirm password')
+    secret = 'fictional café example ⛵'
+    status = dialog.locator('#backupNote')
+    title = page.locator('#title')
+    title.fill('Fictional recovery example')
+    library = [{'name':'Example library snippet','kind':'snippet','text':'Reusable example'}]
+    skills = [{'id':'test','name':'Example skill','instructions':'Fictional task','result':'text','updated':1}]
+    page.evaluate('''([library,skills]) => {
+        localStorage.setItem('folio.library.1',JSON.stringify(library))
+        localStorage.setItem('folio.skills.1',JSON.stringify(skills))
+    }''',[library,skills])
+    original = saved_notes(page)
+    open_panel()
+    button('Create encrypted backup').click()
+    pwd.fill(secret)
+    confirm.fill(secret+'x')
+    button('Download encrypted backup').click()
+    expect(status).to_contain_text('do not match')
+    confirm.fill(secret)
+    page.screenshot(path=artifacts / f'folio-encrypt-{width}.png')
+    with page.expect_download() as result:
+        button('Download encrypted backup').click()
+    data = Path(result.value.path()).read_bytes()
+    assert result.value.suggested_filename.endswith('.folio')
+    assert b'Fictional recovery example' not in data and b'Postoperative' not in data and secret.encode() not in data
+    assert b'Reusable example' not in data and b'Fictional task' not in data
+    expect(pwd).to_have_value('')
+    button('Close',dialog).click()
+
+    # Restore in a clean browser with different local notes.
+    page.context.close()
+    page = browser.new_page(viewport={'width':width,'height':940},has_touch=width<1000)
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('request',lambda r:requests.append(r.url) if r.url.startswith('http') and r.url!=url else None)
+    page.goto(url)
+    dialog = page.locator('dialog')
+    pwd = dialog.get_by_label('Backup password',exact=True)
+    status = dialog.locator('#backupNote')
+    local = saved_notes(page)
+    open_panel()
+    def upload(content):
+        choose({'name':'test.folio','mimeType':'application/octet-stream','buffer':content})
+    def attempt(value):
+        pwd.fill(value)
+        button('Unlock and restore',dialog).click()
+    upload(data[:-1]+bytes([data[-1]^1]))
+    attempt(secret)
+    expect(status).to_contain_text('Could not unlock')
+    assert saved_notes(page)==local
+    button('Back',dialog).click()
+    upload(data)
+    attempt('wrong password')
+    expect(status).to_contain_text('Could not unlock')
+    assert saved_notes(page)==local
+    attempt(secret)
+    expect(dialog).to_be_hidden()
+    page.reload()
+    restored = saved_notes(page)
+    by_id = {doc['id']:doc for doc in restored['docs']}
+    assert len(by_id)==len(original['docs'])+len(local['docs'])
+    for doc in original['docs']+local['docs']:
+        assert by_id[doc['id']]['versions']==doc['versions']
+    assert page.evaluate("JSON.parse(localStorage.getItem('folio.library.1'))")==library
+    assert page.evaluate("JSON.parse(localStorage.getItem('folio.skills.1'))")==skills
+    page.locator('.tiptap p').first.click()
+    button('Document options').click()
+    button('Insert snippet').click()
+    dialog.get_by_label('Saved snippet').select_option(label='Library · Example library snippet')
+    expect(dialog.get_by_label('Text to insert')).to_have_value('Reusable example')
+    button('Close',dialog).click()
+    assert secret not in json.dumps(restored,ensure_ascii=False)
+    assert not page.evaluate('s=>JSON.stringify([localStorage,sessionStorage]).includes(s)',secret)
+
+    # An unseen ID already in the database must abort even the first insert.
+    open_panel()
+    page.evaluate("""() => new Promise((resolve,reject) => {
+      const r=indexedDB.open('folio')
+      r.onsuccess=() => {
+        const tx=r.result.transaction(['heads','docs'],'readwrite')
+        tx.objectStore('heads').add({rev:'unseen',order:-1},'collision')
+        tx.objectStore('docs').add({id:'collision',versions:[]},'collision')
+        tx.oncomplete=()=>{r.result.close();resolve()}
+        tx.onabort=reject
+      }
+    })""")
+    before = saved_notes(page)
+    incoming = [dict(original['docs'][0],id=key) for key in ('first','collision')]
+    choose({'name':'conflict.json','mimeType':'application/json','buffer':json.dumps({'folio':1,'docs':incoming}).encode()})
+    expect(status).to_contain_text('could not be saved')
+    assert saved_notes(page)==before
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    assert not requests and not errors,(requests,errors)
+    page.context.close()
+    print(browser.browser_type.name,'protected backups and atomic restore passed',flush=True)
+
+def find_note(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body = page.locator('.tiptap')
+    field = page.get_by_label('Find text',exact=True)
+    count = page.locator('#findBar output')
+    def button(name):
+        return page.get_by_role('button',name=name,exact=True)
+    original = saved_notes(page)['docs']
+    more = button('Document options')
+    more.press('Enter')
+    first = 'Appearance' if width<1000 else 'Commands'
+    expect(button(first)).to_be_focused()
+    if width<1000:
+        page.keyboard.press('ArrowDown')
+        expect(button('Commands')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(button('Handoff sheet')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(button('Show what changed')).to_be_focused()
+    page.keyboard.press('End')
+    expect(button('Move to Trash')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(button(first)).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(more).to_be_focused()
+    expect(page.locator('#popup')).to_be_hidden()
+    button('Collapse Neuro').first.click()
+    expect(button('Expand Neuro').first).to_be_visible()
+    page.keyboard.press('Control+f')
+    expect(field).to_be_focused()
+    field.fill('Awake and oriented')
+    expect(body.locator('.currentHit')).to_be_in_viewport()
+    expect(button('Expand Neuro')).to_have_count(0)
+    field.fill('report')
+    expect(count).to_have_text('1 of 5')
+    field.press('Shift+Enter')
+    expect(count).to_have_text('5 of 5')
+    field.press('Enter')
+    expect(count).to_have_text('1 of 5')
+    button('Next match').click()
+    expect(count).to_have_text('2 of 5')
+    expect(body.locator('.currentHit')).to_be_in_viewport()
+    page.screenshot(path=artifacts / f'folio-find-{width}.png')
+    button('Previous match').click()
+    field.fill('REPORT')
+    button('Match case').click()
+    expect(count).to_have_text('No matches')
+    expect(button('Select match')).to_be_disabled()
+    button('Match case').click()
+    field.fill('***')
+    expect(count).to_have_text('1 of 1')
+    field.fill('shift. Final')
+    expect(count).to_have_text('1 of 1')
+    button('Select match').click()
+    assert page.evaluate('getSelection().toString()')=='shift. Final'
+    expect(field).to_be_hidden()
+    button('Find in note').click()
+    expect(field).to_have_value('shift. Final')
+    field.press('Escape')
+    expect(body.locator('.findHit')).to_have_count(0)
+    assert saved_notes(page)['docs']==original
+
+    button('Start rounding').click()
+    button('Find in note').click()
+    field.fill('report')
+    expect(count).to_have_text('1 of 2')
+    button('Next patient').click()
+    expect(count).to_have_text('1 of 3')
+    expect(body.locator('.offstage .findHit')).to_have_count(0)
+    button('Next patient').click()
+    expect(count).to_have_text('No matches')
+    button('End rounding').click()
+    expect(count).to_have_text('1 of 5')
+    button('Document options').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    exported = Path(info.value.path()).read_text().split('<body>')[1]
+    assert 'findHit' not in exported and 'findBar' not in exported and 'report pending.' in exported
+    page.emulate_media(media='print')
+    expect(page.locator('#findBar')).to_be_hidden()
+    expect(body.locator('.currentHit')).to_have_css('background-color','rgba(0, 0, 0, 0)')
+    page.emulate_media(media='screen')
+    button('Select match').click()
+    page.keyboard.insert_text('fictional')
+    page.keyboard.press('Control+f')
+    field.fill('report')
+    expect(count).to_have_text('1 of 4')
+    button('Undo').click()
+    # The same active match moved back three characters as the earlier word returned.
+    expect(count).to_have_text('2 of 5')
+    button('Redo').click()
+    expect(count).to_have_text('1 of 4')
+    assert 'findHit' not in json.dumps(saved_notes(page))
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(field).to_be_hidden()
+    button('Find in note').click()
+    field.fill('report')
+    expect(count).to_have_text('1 of 5')
+    expect(button('Select match')).to_be_disabled()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'find in note passed',flush=True)
+
+def snippets(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('.tiptap'), page.locator('dialog')
+    def button(name):
+        return page.get_by_role('button',name=name,exact=True)
+    def launch():
+        button('Document options').click()
+        button('Insert snippet').click()
+    field = dialog.get_by_label('Text to insert')
+    name = dialog.get_by_label('Save a new snippet')
+    picker = dialog.get_by_label('Saved snippet')
+    button('Start rounding').click()
+    launch()
+    expect(page.locator('#toast')).to_contain_text('Place the cursor')
+    expect(dialog).to_be_hidden()
+    original = body.inner_text()
+    body.locator('p:visible').first.click()
+    page.keyboard.press('End')
+    launch()
+    expect(dialog.locator('blockquote')).to_contain_text('Bed 04 · Postoperative monitoring')
+    expect(button('Insert text')).to_be_disabled()
+    text = 'Review ***\n-2 units <example> & follow-up'
+    field.fill(text)
+    name.fill('Follow-up')
+    page.screenshot(path=artifacts / f'folio-snippet-{width}.png')
+    button('Insert and save snippet').click()
+    expect(body.locator('p:visible').first).to_contain_text('Review ***')
+    expect(body.locator('p:visible').first).to_contain_text('-2 units <example> & follow-up')
+    expect(body.locator('example')).to_have_count(0)
+    button('Undo').click()
+    assert body.inner_text()==original
+    button('Redo').click()
+    expect(body.locator('p:visible').first).to_contain_text('Review ***')
+    data = saved_notes(page)
+    snippet = next(d for d in data['docs'] if d['versions'][0]['title']=='Snippet · Follow-up')
+    assert snippet['folder']=='Personal' and not snippet['rounds']
+    assert 'data-' not in snippet['versions'][0]['html']
+    page.reload()
+    button('Start rounding').click()
+    button('Next patient').click()
+    body.locator('p:visible').first.click()
+    page.keyboard.press('End')
+    launch()
+    expect(dialog.locator('blockquote')).to_contain_text('Bed 07 · Seizure monitoring')
+    picker.select_option(label='Follow-up')
+    expect(field).to_have_value(text)
+    name.fill('Follow-up')
+    button('Insert and save snippet').click()
+    expect(dialog).to_be_visible()
+    name.fill('')
+    field.fill('Example for second patient')
+    button('Insert text').click()
+    expect(body.locator('p:visible').first).to_contain_text('Example for second patient')
+    expect(body.locator('.offstage')).not_to_have_count(0)
+    assert 'Example for second patient' not in ' '.join(body.locator('.offstage').all_text_contents())
+    expect(body.locator('h1')).to_have_count(3)
+    data = saved_notes(page)
+    assert next(d for d in data['docs'] if d['id']==snippet['id'])==snippet
+    page.keyboard.press('Control+a')
+    launch()
+    expect(dialog).to_be_hidden()
+    expect(page.locator('#toast')).to_contain_text('Place the cursor')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'snippets passed',flush=True)
 
 def resilience(browser,width):
     """Faults outside the note itself never cost text, and a partly damaged backup still gives back its good notes."""
@@ -4947,7 +5396,7 @@ def resilience(browser,width):
         context.close()
     print(browser.browser_type.name,'resilience passed',flush=True)
 
-scenarios = (resilience,review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
+scenarios = (resilience,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

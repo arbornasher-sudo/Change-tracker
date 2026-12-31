@@ -71,8 +71,18 @@ export function createRecorder({onStop,onTick}) {
     recorder.onerror = () => stop('lost')
     for (const track of stream.getTracks()) track.onended = () => stop('lost')
     // Store what there is before a screen lock or a switch to another app.
-    const hide = () => { if (document.hidden && recorder.state==='recording') recorder.requestData() }
+    const flushPart = () => { if (recorder.state==='recording') recorder.requestData() }
+    const hide = () => { if (document.hidden) flushPart() }
+    // WebKit can deliver visibilitychange after pagehide, when the document
+    // can no longer read a fresh Blob. Request the last chunk earlier instead.
+    const detach = () => {
+      document.removeEventListener('visibilitychange',hide)
+      window.removeEventListener('beforeunload',flushPart)
+      window.removeEventListener('pagehide',detach)
+    }
     document.addEventListener('visibilitychange',hide)
+    window.addEventListener('beforeunload',flushPart)
+    window.addEventListener('pagehide',detach)
     const timer = setInterval(() => {
       if (performance.now()-since>=clipLimit) stop('limit')
       else onTick(elapsed())
@@ -83,12 +93,16 @@ export function createRecorder({onStop,onTick}) {
       // The last part can arrive with the stop, and its write can still fail.
       await writes
       stop('lost')
-      document.removeEventListener('visibilitychange',hide)
+      detach()
       wake?.release().catch(() => {})
       if (!kept) {
         if (reason!=='storage') reason = 'empty'
         await clipStore.remove(clip.id).catch(() => {})
-      } else await clipStore.update(clip.id,{ms:clip.ms,state:'saved'}).catch(() => {})
+      } else {
+        // A failed final write can leave a playable but incomplete recording.
+        const interrupted = reason==='lost' || reason==='storage'
+        await clipStore.update(clip.id,{ms:clip.ms,state:'saved',interrupted}).catch(() => {})
+      }
       active = null
       release()
       await onStop(clip,reason,kept>0)

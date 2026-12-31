@@ -16,7 +16,7 @@ const started = at => new Date(at).toLocaleString(undefined,{weekday:'short',hou
 export function setupDictation({bar,dialog,button,openDialog,notify,onChange,target,still,sectionsOf,patients,assign,insert,here,documentName,openDocument}) {
   let clips = [], page = null, failed = false
   // `placed` holds clips whose text is in the note while the note itself is not saved yet.
-  const placed = new Set(), busy = new Map(), problems = new Map(), cards = new Map(), players = new Map()
+  const placed = new Set(), busy = new Map(), problems = new Map(), cards = new Map()
   const recorder = createRecorder({onStop,onTick:ms => {
     const time = bar.querySelector('.recordTime')
     if (time) time.textContent = clock(ms)
@@ -119,7 +119,7 @@ export function setupDictation({bar,dialog,button,openDialog,notify,onChange,tar
       return draw(clip)
     }
     clips = clips.filter(({id}) => id!==clip.id)
-    silence(cards.get(clip.id))
+    releasePlayer(cards.get(clip.id))
     cards.get(clip.id)?.remove()
     cards.delete(clip.id)
     onChange()
@@ -133,8 +133,8 @@ export function setupDictation({bar,dialog,button,openDialog,notify,onChange,tar
     await refresh()
     limit?.abort()
     limit = new AbortController()
+    cards.forEach(releasePlayer)
     cards.clear()
-    for (const card of players.keys()) silence(card)
     page = element('div','','clips')
     const key = element('input'), keyField = element('label','','aiField'), settings = element('details','','clipKey'), alert = element('p','','condensedProblem')
     alert.role = 'alert'
@@ -195,7 +195,8 @@ export function setupDictation({bar,dialog,button,openDialog,notify,onChange,tar
     dialog.addEventListener('close',() => {
       if (limit.signal!==signal) return
       limit.abort()
-      for (const card of players.keys()) silence(card)
+      cards.forEach(releasePlayer)
+      cards.clear()
     },{once:true})
     const chosen = list.find(({id}) => id===focus)
     if (!chosen) return
@@ -203,11 +204,14 @@ export function setupDictation({bar,dialog,button,openDialog,notify,onChange,tar
     if (send && askKey()) await run(chosen)
   }
 
-  // An audio element plays on after it leaves the page, so stop it before its card goes.
-  function silence(card) {
-    const audio = players.get(card), url = audio?.src
+  const players = new WeakMap()
+  function releasePlayer(card) {
+    const audio = players.get(card)
+    if (!audio) return
     players.delete(card)
+    const url = audio.getAttribute('src')
     if (!url) return
+    // Stop pending reads before revoking the local URL, including on WebKit.
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
@@ -217,11 +221,10 @@ export function setupDictation({bar,dialog,button,openDialog,notify,onChange,tar
     if (players.has(card)) return players.get(card)
     const audio = element('audio')
     audio.controls = true
-    audio.preload = 'metadata'
+    audio.preload = 'none'
     audio.ariaLabel = 'Recording for '+clip.label
     players.set(card,audio)
     clipStore.audio(clip).then(blob => {
-      // The window may have closed in the meantime.
       if (players.get(card)===audio) audio.src = URL.createObjectURL(blob)
     }).catch(() => problems.set(clip.id,'The recording could not be read.'))
     return audio

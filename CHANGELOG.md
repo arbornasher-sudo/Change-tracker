@@ -10,10 +10,15 @@ First release candidate. See [docs/RELEASE.md](docs/RELEASE.md) for the checks t
 
 - Text is now stored before the page is redrawn. Previously, a display fault while typing could leave new text unsaved while the status still read **Saved locally**.
 - One unreadable document or library entry no longer blocks a whole backup. Folio restores the rest and says how many it could not read.
-- Playback of a dictation now stops when the **Recordings** window closes or the recording is deleted. It used to play on.
+- Playback of a dictation now stops when the **Recordings** window closes or the recording is deleted.
+- Closed tabs with different drafts, **Keep both**, roster transfers and downloaded checkboxes are handled safely. [PROGRESS.md](PROGRESS.md) has the details.
 - **Download backup** says when it leaves out a document that this browser holds but cannot read.
 - Typing with **History** open no longer slows down in documents with thousands of versions.
 - Cmd/Ctrl + S no longer opens the browser's own Save window while a Folio window is open.
+
+### Added
+
+- Password-protected `.folio` backups, Find in note, and **Insert snippet** with a preview.
 
 ### Changed
 
@@ -23,6 +28,6 @@ First release candidate. See [docs/RELEASE.md](docs/RELEASE.md) for the checks t
 
 ### Project
 
-- GitHub Actions runs the suite in Chromium and WebKit and checks that `index.html` matches its sources.
+- GitHub Actions runs the release checks in Chromium and WebKit and checks that `index.html` matches its sources.
 - The hosted copy refuses to be framed by other sites and limits browser permissions to the microphone.
 - The source ZIP includes the decision records, and the export stops if a source file is missing from it.

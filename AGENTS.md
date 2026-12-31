@@ -6,7 +6,7 @@ Folio is a browser-only editor for personal writing and Neuro ICU rounds. Work f
 
 Open `index.html` directly for a baseline. Use a fresh test browser profile. Opening a copy at a different path can produce a separate workspace.
 
-For development, use Node.js with npm, Python 3.10+ and Python Playwright. The export was built with Node 24, npm 11 and Python 3.13. Run these commands from the project root in a macOS or Linux shell. Dependency installation may require network access.
+For development, use Node.js with npm, Python 3.10+ and Python Playwright. The release checks ran with Node 24, npm 11, Python 3.12 and Playwright 1.58. Run these commands from the project root in a macOS or Linux shell. Dependency installation may require network access.
 
 ```sh
 npm ci
@@ -22,8 +22,9 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-nine scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs thirty-two scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
+| Verify handoff files | `python3 verify_export.py` after export | Checks packaged source and offline editing in two clean browser profiles |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
 The export command does not run the tests. Run them separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`. The export stops if an imported source is missing from it.
@@ -63,6 +64,9 @@ The export command does not run the tests. Run them separately. The standalone f
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view, its line of blank sections and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
+| `snippets.js` | Explicit reusable text, preview, safe inline insertion and Personal documents |
+| `find.js` | In-note search, scope, editor decorations and keyboard navigation |
+| `backup.js` | Password-protected workspace files, versioned header and Web Crypto operations |
 | `storage.js` | IndexedDB saving, drafts, the move from localStorage, tab conflicts and backup reminders |
 | `samples.js` | Fictional starter content, section order, blank patient template, initial document shape |
 | `timed-edits.js` | Insertion timestamps, style cutoff, hover and tap hints |
@@ -84,6 +88,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - A save checks the document's revision in the same transaction. Never overwrite a document whose revision is unknown to this tab. `adopt()` shows other tabs' saves and refuses while a dialog, preview or comparison is open.
 - The old `folio.workspace.1` value is copied and compared in one transaction, and never changed. Only the user removes it, after a backup. Never clear storage as a migration strategy. Exercise upgrades on synthetic old workspaces, retaining the original version.
 - After a move, never fall back to the old value: it would show stale notes as current. Browsers without IndexedDB stay on it, and `store.limited` is true.
+- Both backup formats go through the same `readBackup()` validation. Encrypted v1 fixes PBKDF2-SHA-256 at 600,000 iterations and AES-256-GCM with a fresh salt and IV. Never persist passwords or downgrade a failed encrypted download to a plain one. Use `restoreMissing()` for atomic, insert-only imports.
 - `readBackup()` treats a backup file as untrusted and copies known fields only. It skips an entry it cannot read and counts it in `unreadable`, and the count is always shown. Add any new document field there. `mergeDocs()` must never replace a local document.
 - Use ProseMirror transactions for content changes. Preserve selection across toolbar and dialog actions, keep a user action undoable in one step and check redo. Document positions are transient. Recalculate them after sorting or replacing text.
 
@@ -132,19 +137,22 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
 | `smart_add` | Possible patients, rooms after names, ages, doses and results that are not rooms, more section names, one-line notes, typed lists, tidying without losing words, comments, links or times |
 | `timed_edits` | Time cutoffs, styling, timestamps, undo, history, hover and touch hints |
-| `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups, two-tab updates and Keep both |
-| `saving` | Moving old notes, drafts after a closed tab, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
+| `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups, checked HTML snapshots, two-tab updates and a failed Keep both retry |
+| `protected_backup` | Wrong password, damaged file, fresh browser restore, no plaintext or password in the file, rollback on collision |
+| `snippets` | Create, insert, undo, redo, reload, customize in a different room, duplicate names and selection guards |
+| `find_note` | Menu keyboard navigation, match navigation, cross-mark selection, rounding scope, undo and redo, History, print and HTML |
+| `saving` | Moving old notes, drafts after one or more closed tabs, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
 | `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
 | `typed_patients` | Text typed in Patient list is kept when another form opens, and one button leads |
 | `quiet_rounding` | Blank sections on one line, their edit protection, print and download, the formatting bar, Mark seen and Next unseen |
 | `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
 | `patient_navigation` | Reading position, keyboard and filtered navigation, skipping seen patients, day rollover, repeated beds and status after undo |
 | `changes` | Marks in the note, Changes only, patient pairing, default earlier note, tables, checkboxes, failure message, clean storage, print and download |
-| `new_list` | Same, moved, new, missing, swapped and repeated patients, undo |
+| `new_list` | Multiple transfers, shared prefixes, identical labels, new, missing and swapped patients, undo and redo |
 | `handoff` | Sheet contents, copy, print and comment privacy |
 | `condensed` | All text on the pages, continued patients, long lists and tables, each setting, paper sizes, patient choice, remembered and damaged settings, comment privacy, blocked printing when text is missing |
 | `export_options` | Individual PDF sections, landscape, presets, repeated beds, filtered handoff, clipboard formats, continuation rows and cards |
-| `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, summary and interval history alone, Word, RTF, HTML and copied text, symbols, merged cells, comment privacy, refusal when text is missing |
+| `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, summary and interval history alone, Word, RTF, HTML, blocked copy and changed patient choice, symbols, merged cells, comment privacy, refusal when text is missing |
 | `condense_ai` | Both services with intercepted replies, patient named, Send in view, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
 | `section_review` | Local and AI review, privacy hints, excluded current and earlier text, swapped values, wording cues, partial edits, clipboard, undo and reload |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |

@@ -1,9 +1,10 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync } from 'node:fs'
 
+const {version} = JSON.parse(readFileSync('package.json','utf8'))
 const {outputFiles} = await build({
   entryPoints:['editor.js'], bundle:true, minify:true, write:false,
-  legalComments:'inline', target:['safari16.4','chrome110'],
+  legalComments:'inline', define:{FOLIO_VERSION:JSON.stringify(version)}, target:['safari16.4','chrome110'],
 })
 const template = readFileSync('page.html','utf8')
 writeFileSync('index.html', template

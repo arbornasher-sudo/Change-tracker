@@ -24,11 +24,20 @@ const check = ok => { if (!ok) throw new Error('Not a Folio document') }
 const isText = value => typeof value === 'string'
 const isTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15
 
-// A backup file is untrusted input. Copy known fields only and reject anything malformed.
+// A backup file is untrusted input. Copy known fields only. An entry that is malformed, or comes from
+// a later version of Folio, is skipped and counted, so it cannot keep the readable notes from coming back.
 export function readBackup(text) {
   const data = JSON.parse(text)
   check(data?.folio === 1 && Array.isArray(data.docs))
-  return {docs:data.docs.map(readDoc),library:readLibrary(data.library),skills:readSkills(data.skills)}
+  const unreadable = {docs:0,library:0}
+  const readable = (entries,read,kind) => entries.flatMap(entry => {
+    try { return [read(entry)] } catch { unreadable[kind]++; return [] }
+  })
+  const docs = readable(data.docs,readDoc,'docs')
+  check(docs.length || !data.docs.length)
+  const listed = data.library ?? []
+  const library = readable(Array.isArray(listed) ? listed : [null],entry => readLibrary([entry])[0],'library')
+  return {docs,library,skills:readSkills(data.skills),unreadable}
 }
 function readLayout(layout) {
   check(Array.isArray(layout) && layout.length && layout.every(i=>Number.isInteger(i) && i>=0 && i<sections.length))

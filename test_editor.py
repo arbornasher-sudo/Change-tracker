@@ -1232,6 +1232,7 @@ def typed_patients(browser,width):
     expect(dialog.get_by_label('Bed',exact=True)).to_be_focused()
     assert not errors,errors
     page.context.close()
+    print(browser.browser_type.name,'typed patients passed',flush=True)
 
 def quiet_rounding(browser,width):
     """Blank sections share one line, and the formatting bar waits until it is needed."""
@@ -1332,6 +1333,7 @@ def quiet_rounding(browser,width):
     expect(body.locator('h2:visible')).to_have_count(33)
     assert not errors,errors
     page.context.close()
+    print(browser.browser_type.name,'quiet rounding passed',flush=True)
 
 def rounding(browser,width):
     errors = []
@@ -3593,7 +3595,10 @@ def library(browser,width):
     def restore(data):
         dialog.locator('input[type=file]').set_input_files({'name':'backup.json','mimeType':'application/json','buffer':json.dumps(data).encode()})
     restore(dict(backup,library=[dict(backup['library'][0],layout=[-1])]))
-    expect(page.locator('#backupNote')).to_contain_text('Nothing was changed')
+    # A layout that is not valid never reaches the library, and the loss is said.
+    expect(page.locator('#toast')).to_have_text('Nothing new to restore. 1 library entry could not be read')
+    assert page.evaluate("localStorage.getItem('folio.library.1')") is None
+    button('Backup').click()
     restore(backup)
     expect(dialog).to_be_hidden()
     assert len(page.evaluate("JSON.parse(localStorage.getItem('folio.library.1'))"))==3
@@ -4459,7 +4464,8 @@ SPY = """() => {
 }"""
 STANDIN = """() => {
     class Track { stop() { this.stopped = true } }
-    navigator.mediaDevices.getUserMedia = async () => { const track = window.track = new Track(); return {getTracks:() => [track],getAudioTracks:() => [track]} }
+    // WebKit can discard the mediaDevices wrapper with anything set on it, so replace the method on its prototype.
+    MediaDevices.prototype.getUserMedia = async () => { const track = window.track = new Track(); return {getTracks:() => [track],getAudioTracks:() => [track]} }
     window.MediaRecorder = class {
         static isTypeSupported(type) { return type.startsWith('audio/mp4') }
         constructor(stream,{mimeType}) { this.mimeType = mimeType; this.state = 'inactive' }
@@ -4790,9 +4796,20 @@ def run_audio_notes(browser,width,standin):
     expect(body.locator('h1',has_text='Lateexample').locator('xpath=following-sibling::p[last()]')).to_have_text('Moved with its patient.')
     expect(body.locator('h1',has_text='Earlyexample').locator('xpath=following-sibling::h1/preceding-sibling::*[1]').last).not_to_have_text('Moved with its patient.')
 
+    # Playback stops with the window. Audio that left the page would otherwise play on.
+    if not standin:
+        page.evaluate("() => { window.playing = []; const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function() { playing.push(this); return play.call(this) } }")
+        page.locator('#recordings').click()
+        expect(dialog).to_be_visible()
+        player = dialog.locator('audio').first
+        player.evaluate("async el => { for (let i=0;!el.src && i<100;i++) await new Promise(r => setTimeout(r,20)); el.loop = true; el.play().catch(() => {}) }")
+        assert page.evaluate("!playing[0].paused && playing[0].src.startsWith('blob:')")
+        button('Close').click()
+        page.wait_for_function("() => playing[0].paused && !playing[0].getAttribute('src')",timeout=3000)
+
     # Problems with the microphone or storage are said, and nothing pretends to record.
     def refuse(name):
-        page.evaluate("name => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('x',name) } }",name)
+        page.evaluate("name => { MediaDevices.prototype.getUserMedia = async () => { throw new DOMException('x',name) } }",name)
     body.locator('h1').first.click()
     for name,words in [('NotAllowedError','not allowed to use the microphone'),('NotFoundError','No microphone'),('NotReadableError','could not be started')]:
         refuse(name)
@@ -4824,10 +4841,113 @@ def run_audio_notes(browser,width,standin):
         page.clock.run_for(70*1000)
         expect(bar).to_be_hidden()
         expect(toast).to_contain_text('10 minutes')
+    # WebKit reports a recording it was still opening when the page was reloaded.
+    errors = [e for e in errors if not e.endswith('due to access control checks.')]
     assert not errors,errors
     page.context.close()
 
-scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
+def resilience(browser,width):
+    """Faults outside the note itself never cost text, and a partly damaged backup still gives back its good notes."""
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    dialog, body, toast = page.locator('dialog'), page.locator('#editor .tiptap'), page.locator('#toast')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def sidebar(name):
+        if width<1000 and not page.locator('#sidebar').get_by_role('button',name=name,exact=True).is_visible(): button('Open sidebar').click()
+        button(name).click()
+
+    def note(id,html):
+        return {'id':id,'folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':'Note '+id,'at':1,'html':html}]}
+    patient = '<h1 data-band="patient">Bed 04 <strong>Example</strong></h1><p>Exam stable.</p>'
+    seed(page,json.dumps({'docs':[note('a',patient)]}))
+    saved_notes(page)
+
+    # A fault while drawing the page must not leave typed text unsaved behind "Saved locally".
+    page.evaluate("() => { document.querySelector('#tag').replaceChildren = () => { throw new Error('display fault') } }")
+    body.locator('p').first.click()
+    page.keyboard.press('End')
+    page.keyboard.type(' Typed during a fault.')
+    page.wait_for_timeout(600)
+    assert 'Typed during a fault.' in re.sub('<[^>]+>','',saved_notes(page)['docs'][0]['versions'][0]['html'])
+    assert errors and all('display fault' in e for e in errors),errors
+    page.reload()
+    expect(body).to_contain_text('Typed during a fault.')
+    errors.clear()
+
+    # One damaged entry is skipped and counted. The rest of the backup comes back.
+    def restore(data):
+        if not dialog.is_visible(): sidebar('Backup')
+        dialog.locator('input[type=file]').set_input_files({'name':'b.json','mimeType':'application/json','buffer':json.dumps(data).encode()})
+    before = len(saved_notes(page)['docs'])
+    snippet = {'kind':'snippet','name':'Good snippet','text':'Seen on rounds'}
+    restore({'folio':1,'docs':[note('b','<p>Good note</p>'),{'id':'broken'},None],
+        'library':[snippet,{'kind':'from a later version','name':'Unknown'}]})
+    expect(dialog).to_be_hidden()
+    expect(toast).to_have_text('Restored 1 document and 1 library entry. 2 documents and 1 library entry could not be read')
+    docs = saved_notes(page)['docs']
+    assert len(docs)==before+1 and docs[0]['versions'][0]['html']=='<p>Good note</p>'
+    assert page.evaluate("JSON.parse(localStorage.getItem('folio.library.1'))")==[snippet]
+    # With nothing readable, or a list that is not one, the file is refused as before.
+    for bad in [{'folio':1,'docs':[{'id':'broken'}]},{'folio':1,'docs':{}},{'folio':2,'docs':[]}]:
+        restore(bad)
+        expect(page.locator('#backupNote')).to_contain_text('Nothing was changed')
+    assert len(saved_notes(page)['docs'])==before+1
+    button('Close').click()
+
+    # A backup says when it lacks a document this browser holds but cannot read.
+    page.evaluate("""async () => {
+        const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+        const db = await wait(indexedDB.open('folio')), tx = db.transaction(['heads','docs'],'readwrite')
+        tx.objectStore('heads').put({rev:'x',tab:'x',order:-1},'damaged')
+        tx.objectStore('docs').put({id:'damaged',versions:[]},'damaged')
+        await new Promise(y => tx.oncomplete = y)
+        db.close() }""")
+    page.reload()
+    expect(page.locator('#banner')).to_contain_text('1 document could not be read')
+    sidebar('Backup')
+    expect(dialog.locator('.appVersion')).to_have_text(re.compile(r'^Folio \d+\.\d+\.\d+'))
+    with page.expect_download() as info:
+        button('Download backup',dialog).click()
+    data = json.loads(info.value.path().read_text())
+    assert len(data['docs'])==before+1 and data['app']==json.loads(Path(__file__).with_name('package.json').read_text())['version']
+    expect(toast).to_have_text('Backup downloaded without 1 document that could not be read')
+
+    # Saving from the keyboard never opens the browser's own Save dialog, even over a dialog.
+    assert page.evaluate("""() => !document.querySelector('dialog').dispatchEvent(
+        new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true}))""")
+    button('Close').click()
+
+    if width<1000: button('Collapse sidebar').click()
+    # History keeps up with typing without being drawn again at each key.
+    body.locator('p').first.click()
+    button('History').click()
+    if width>=1000:
+        body.locator('p').first.click()
+        page.keyboard.type('a')
+        expect(page.locator('.version').first).to_contain_text('Current version')
+        page.evaluate("document.querySelector('#timeline').lastElementChild.dataset.kept = '1'")
+        page.keyboard.type(' few more words')
+        expect(page.locator('.version').last).to_have_attribute('data-kept','1')
+        expect(page.locator('.version[aria-pressed=true]')).to_have_count(1)
+    # The style control names the style at the cursor.
+    if width>=1000:
+        expect(page.locator('#tools .format')).to_have_attribute('aria-label',re.compile('^Text style: '))
+    assert not errors,errors
+    page.context.close()
+
+    # Shortcut hints match the keyboard.
+    for platform,hint in [('MacIntel','⌘ K'),('Win32','Ctrl K')]:
+        context = browser.new_context(viewport={'width':1440,'height':900})
+        context.add_init_script("Object.defineProperty(Navigator.prototype,'platform',{get:() => '"+platform+"'})")
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator('.search kbd')).to_have_text(hint)
+        context.close()
+    print(browser.browser_type.name,'resilience passed',flush=True)
+
+scenarios = (resilience,review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

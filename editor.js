@@ -76,7 +76,11 @@ const shortTime = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium
 const roundsName = () => 'Rounds · '+dateText(Date.now())
 const latest = doc => doc.versions[0]
 const nameOf = version => version.title.trim() || 'Untitled document'
-let current
+// Set by build.js from package.json.
+const appVersion = FOLIO_VERSION
+const onMac = /mac|iphone|ipad/i.test(navigator.platform)
+$('.search kbd').textContent = onMac ? '⌘ K' : 'Ctrl K'
+let current, damagedCount = 0
 const workspace = {docs:[]}, notices = []
 let editor, rounds, editingSince = 0, preview = 0, comparing = null, toastTimeout
 const folded = new Set()
@@ -312,18 +316,26 @@ function record() {
   const before = latest(current)
   const next = {title:title.value, html:editor.getHTML(), at}
   if (next.title === before.title && next.html === before.html) return
-  syncRounds()
+  // The text is stored before anything is drawn. A fault in the display must not cost the note.
+  try { syncRounds() } finally { keep(next,before,at) }
+  updateName()
+  updateCensus()
+  renderComments()
+}
+function keep(next,before,at) {
   next.location = editLocation()
   // Keep a single live version per typing burst, with a checkpoint at least every two minutes.
   if (!editingSince || next.location !== before.location || at-before.at > 15000 || at-editingSince > 120000) {
     current.versions.unshift(next)
     editingSince = at
-  } else current.versions[0] = next
-  updateName()
-  updateCensus()
-  renderComments()
-  save(current,{text:true})
-  if (!versions.hidden) renderHistory()
+    save(current,{text:true})
+    if (!versions.hidden) renderHistory()
+  } else {
+    current.versions[0] = next
+    save(current,{text:true})
+    // A long history is not drawn again at every key.
+    if (!versions.hidden) $('#timeline').firstChild.replaceWith(versionRow(next,0))
+  }
 }
 title.oninput = () => { resizeTitle(); record() }
 title.onkeydown = e => {
@@ -520,21 +532,20 @@ $('#shade').onclick = () => setSidebar(false)
 narrow.onchange = () => setSidebar(!narrow.matches)
 
 
-function renderHistory() {
-  const timeline = $('#timeline')
-  timeline.replaceChildren()
-  current.versions.forEach((version,i) => {
-    const row = button(!i ? 'Current version' : version.label || nameOf(version), null, () => {
-      showPage(i)
-      renderHistory()
-    })
-    row.className = 'version'
-    row.setAttribute('aria-pressed',i===preview)
-    row.append(element('small',localTime(version.at)))
-    if (version.location) row.append(element('small',version.location))
-    if (!i && version.label) row.append(element('small',version.label))
-    timeline.append(row)
+function versionRow(version,i) {
+  const row = button(!i ? 'Current version' : version.label || nameOf(version), null, () => {
+    showPage(i)
+    renderHistory()
   })
+  row.className = 'version'
+  row.setAttribute('aria-pressed',i===preview)
+  row.append(element('small',localTime(version.at)))
+  if (version.location) row.append(element('small',version.location))
+  if (!i && version.label) row.append(element('small',version.label))
+  return row
+}
+function renderHistory() {
+  $('#timeline').replaceChildren(...current.versions.map(versionRow))
   const save = $('#save')
   save.replaceChildren(icon(preview ? RotateCcw : BookmarkPlus),preview ? 'Restore version' : 'Save version')
   save.onclick = preview ? restore : checkpoint
@@ -1954,13 +1965,16 @@ function saveFile(content,type,name) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href),1000)
 }
+const alsoList = parts => new Intl.ListFormat('en').format(parts)
+const entryCount = n => n===1 ? '1 library entry' : n+' library entries'
 async function restoreBackup(file) {
-  let added, incoming, skills
+  let added, incoming, skills, unreadable
   try {
     const backup = readBackup(await file.text())
     added = mergeDocs(workspace.docs,backup.docs)
     incoming = backup.library
     skills = backup.skills
+    unreadable = backup.unreadable
   } catch {
     $('#backupNote').textContent = 'That file could not be read as a Folio backup. Nothing was changed.'
     return
@@ -1996,7 +2010,7 @@ async function restoreBackup(file) {
       }
       if (entries.length>count) {
         writeLibrary(entries)
-        extras.unshift(entries.length-count===1?'1 library entry':(entries.length-count)+' library entries')
+        extras.unshift(entryCount(entries.length-count))
       }
     } catch {
       $('#backupNote').textContent = 'Documents processed. Templates, snippets or skills could not be saved. Keep your backup.'
@@ -2004,9 +2018,11 @@ async function restoreBackup(file) {
     }
   }
   dialog.close()
-  const damaged = skills.damaged ? '. '+(skills.damaged===1 ? '1 skill' : skills.damaged+' skills')+' could not be read' : ''
-  if (extras.length) return notify('Restored '+new Intl.ListFormat('en').format([countOf(added.length,'document'),...extras])+damaged)
-  notify((added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')+damaged)
+  const lost = [unreadable.docs && countOf(unreadable.docs,'document'),unreadable.library && entryCount(unreadable.library),
+    skills.damaged && countOf(skills.damaged,'skill')].filter(Boolean)
+  const damaged = lost.length ? '. '+alsoList(lost)+' could not be read' : ''
+  if (extras.length) return notify('Restored '+alsoList([countOf(added.length,'document'),...extras])+damaged)
+  notify((added.length ? countOf(added.length,'document')+' restored' : lost.length ? 'Nothing new to restore' : 'Everything in that backup is already here')+damaged)
 }
 function downloadBackup() {
   // Later typing must not overwrite the version this file contains.
@@ -2016,9 +2032,9 @@ function downloadBackup() {
   let library
   try { library = libraryEntries() } catch { /* Keep document backup available. */ }
   const {skills,failed} = loadSkills()
-  saveFile(JSON.stringify({folio:1,docs:workspace.docs,library,skills:failed ? undefined : skills}),'application/json','Folio backup '+day+'.json')
+  saveFile(JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills}),'application/json','Folio backup '+day+'.json')
   if (!library || failed) return notify('Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.'))
-  notify('Backup downloaded')
+  notify('Backup downloaded'+(damagedCount ? ' without '+countOf(damagedCount,'document')+' that could not be read' : ''))
   store.backedUp().then(() => {
     renderBanner()
     if ($('#oldCopy')) $('#oldCopy').replaceWith(oldCopy())
@@ -2053,7 +2069,7 @@ $('#backup').onclick = () => {
   openDialog('Backup',
     element('p','A backup file holds every document, comment and saved version, including Trash, plus templates, snippets and skills. Recordings are not included. The file is not encrypted, so store it as carefully as the notes themselves.'),
     button('Download backup',Download,downloadBackup),
-    button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy())
+    button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy(),element('small','Folio '+appVersion,'appVersion'))
 }
 function moveToTrash() {
   current.trashed = true
@@ -2535,7 +2551,7 @@ for (const [control,name] of [[assign,'Assign'],[annotate,'Comment']]) {
   control.append(element('span',name))
   control.setAttribute('aria-haspopup','dialog')
 }
-annotate.title = 'Add comment (⌘ or Ctrl + Option/Alt + M)'
+annotate.title = 'Add comment ('+(onMac ? '⌘ + Option' : 'Ctrl + Alt')+' + M)'
 divider()
 tool('Bulleted list',List,() => run('toggleBulletList'),'bulletList')
 tool('Numbered list',ListOrdered,() => run('toggleOrderedList'),'orderedList')
@@ -2571,7 +2587,11 @@ function refreshTools(ed) {
   for (const control of [annotate,assign]) control.classList.toggle('ready',!ed.state.selection.empty)
   for (const [el,mark] of commands) el.setAttribute('aria-pressed',ed.isActive(mark))
   const level = ed.getAttributes('heading').level
-  format.firstChild.textContent = level === 1 ? 'Patient' : level ? 'Heading '+level : 'Paragraph'
+  const style = level === 1 ? 'Patient' : level ? 'Heading '+level : 'Paragraph'
+  if (format.firstChild.textContent !== style || format.ariaLabel === 'Text style') {
+    format.firstChild.textContent = style
+    format.ariaLabel = 'Text style: '+style
+  }
   color.style.setProperty('--ink',ed.getAttributes('textStyle').color || '#126452')
   undo.disabled = !ed.can().undo()
   redo.disabled = !ed.can().redo()
@@ -2580,7 +2600,11 @@ for (const el of [tools,popup]) el.onmousedown = event => {
   if (event.target.closest('button')) event.preventDefault()
 }
 document.addEventListener('keydown',event => {
-  if (dialog.open) return
+  if (dialog.open) {
+    // Notes save themselves. Keep the browser from offering to save the page instead.
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase()==='s') event.preventDefault()
+    return
+  }
   if (event.key==='Escape' && !popup.matches(':popover-open')) {
     if (document.body.classList.contains('focused')) $('#focusMode').click()
     else if (narrow.matches && document.body.classList.contains('with-sidebar')) setSidebar(false)
@@ -2687,7 +2711,7 @@ async function start() {
     'This browser cleared your saved notes. An older copy from before the storage update was opened. Restore your latest backup to get newer notes.'})
   else if (loaded.fresh && !store.limited) notices.push({restore:true,sample:true,text:'These are sample notes. Your notes stay in this browser. Use a backup to move them to another device.'})
   if (store.limited) notices.push({text:'Folio could not use this browser’s larger storage, so space is limited. Your notes are unchanged. Download backups often.'})
-  const damaged = loaded.damaged.length
+  const damaged = damagedCount = loaded.damaged.length
   if (damaged) notices.push({restore:true,text:countOf(damaged,'document')+' could not be read and '+(damaged===1?'was':'were')+' left alone. A backup may hold a good copy.'})
   if (loaded.separate) notices.push({text:'Unsaved text was recovered, but its document had changed since. It is in a separate document marked “(recovered)”.'})
   if (loaded.imported) notices.push({text:countOf(loaded.imported,'document')+' changed in an older copy of Folio '+(loaded.imported===1?'was':'were')+' added.'})

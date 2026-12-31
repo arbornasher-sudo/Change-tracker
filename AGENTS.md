@@ -22,11 +22,11 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-eight scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-nine scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
-The export command does not run the tests. Run them separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`.
+The export command does not run the tests. Run them separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`. The export stops if an imported source is missing from it.
 
 ## Find the owning code
 
@@ -78,12 +78,13 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 **Persistence and recovery.** `storage.js` keeps one record per document in the IndexedDB database `folio`: `docs`, `heads` (revision and order) and `meta`. A document has `id`, `folder`, `created`, `rounds` and newest-first `versions`. It can also carry `timed`, `roomsScanned` and `trashed`. Each version has `title` and a millisecond `at`, with optional `location` and `label`. The current version (`versions[0]`) always holds full serialized editor `html`. `packHistory()` replaces the `html` of older versions with `parts`, indexes into the document's `pool` of unique blocks. Read any version through `htmlOf(doc, version)`. Pool entries are append-only, since every older version depends on their positions. The active timed style lives on the document. Comments and room links live in version HTML.
 
 - `showPage()` creates the editor for a version. Keep historical previews read-only. `record()` groups typing bursts. `restore()` adds a version and preserves subsequent edits in History.
+- `record()` stores the text before it draws anything. Keep it that way: a fault in the display must never leave text unsaved while the status reads **Saved locally**.
 - Call `save(doc)` after changing a document. It returns before the save finishes, so use `await saved(doc)` before claiming success. **Saved locally** must only follow a committed transaction.
 - Typing also writes a `folio.draft.*` localStorage entry, removed once the save is confirmed. It holds every version not stored yet, so a saved version is not lost when typing goes on. At launch a draft from a closed tab continues its version, or becomes a separate document if the note has changed since.
 - A save checks the document's revision in the same transaction. Never overwrite a document whose revision is unknown to this tab. `adopt()` shows other tabs' saves and refuses while a dialog, preview or comparison is open.
 - The old `folio.workspace.1` value is copied and compared in one transaction, and never changed. Only the user removes it, after a backup. Never clear storage as a migration strategy. Exercise upgrades on synthetic old workspaces, retaining the original version.
 - After a move, never fall back to the old value: it would show stale notes as current. Browsers without IndexedDB stay on it, and `store.limited` is true.
-- `readBackup()` treats a backup file as untrusted and copies known fields only. Add any new document field there. `mergeDocs()` must never replace a local document.
+- `readBackup()` treats a backup file as untrusted and copies known fields only. It skips an entry it cannot read and counts it in `unreadable`, and the count is always shown. Add any new document field there. `mergeDocs()` must never replace a local document.
 - Use ProseMirror transactions for content changes. Preserve selection across toolbar and dialog actions, keep a user action undoable in one step and check redo. Document positions are transient. Recalculate them after sorting or replacing text.
 
 **Patient boundaries.** `pasteRounds()` calls `parseRounds()`. A recognized list appends outside the current note unless replacing the whole editor. Section-only pastes can insert at the caret in rounds. Unrecognized content falls through to normal editing. `recognizeSavedRooms()` handles the one-time upgrade guarded by `roomsScanned`.
@@ -126,6 +127,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 | Scenario in `test_editor.py` | Coverage to retain |
 | --- | --- |
+| `resilience` | Typed text stored despite a display fault, partly damaged backups, documents a backup lacks, Cmd/Ctrl + S over a dialog, History while typing, shortcut hints |
 | `review` | Assign, relink, move, comment lifecycle, room changes, filtering, undo, reload and export boundaries |
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
 | `smart_add` | Possible patients, rooms after names, ages, doses and results that are not rooms, more section names, one-line notes, typed lists, tidying without losing words, comments, links or times |
@@ -156,5 +158,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `task_workflows` | Repeated beds, task insertion, filtering, review and saved section choices |
 
 Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.
+
+GitHub Actions runs the suite on every pull request and checks that the committed `index.html` matches its sources. For a release, follow [docs/RELEASE.md](docs/RELEASE.md) and update [CHANGELOG.md](CHANGELOG.md). The version in `package.json` is built into the app.
 
 Rebuild, run the suite, export, then open the exported file in a clean profile. Deliver the updated source ZIP and standalone HTML with a short summary of changes, test results and any limits. Keep browser profiles, original clinical documents, personal configuration, generated test outputs and installed packages outside the handoff.

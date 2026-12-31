@@ -170,9 +170,9 @@ The key is forgotten when the page closes or reloads, unless you tick **Remember
 
 ## Back up your notes
 
-Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, pins, templates, snippets and skills, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and library entries and leaves existing ones alone. Older backups without a library still work. If a document has changed separately in both places, the backup arrives as a second copy.
+Choose **Backup → Download backup** in the sidebar to save every document, comment and version, including Trash, pins, templates, snippets and skills, in one file. The file is not encrypted. **Restore from backup** works in any browser or copy of Folio. It adds missing documents and library entries and leaves existing ones alone. Older backups without a library still work. If part of a file is damaged or comes from a later version, Folio restores the rest and tells you how many entries it could not read. If a document has changed separately in both places, the backup arrives as a second copy.
 
-Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The sidebar shows when you last made one.
+Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The sidebar shows when you last made one. The bottom of the **Backup** window shows your Folio version, which helps when you report a problem. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 **If the status shows Not saved,** keep the page open and download a backup. Folio retries every few seconds. If the page closes first, recent typing is restored the next time you open Folio.
 

@@ -24,7 +24,7 @@ button[aria-current],button[aria-pressed=true],button[aria-current]:hover,button
 .search{margin:12px 0 20px;color:var(--muted);height:38px;flex:none;gap:6px;padding:0 10px;font-size:13px}
 .search input{flex:1;outline:none;width:100%}
 .search svg{width:16px}
-kbd{font:12px -apple-system,sans-serif;color:#79827d}
+kbd{font:12px -apple-system,sans-serif;color:var(--muted)}
 .search:focus-within kbd,.search input:not(:placeholder-shown)+kbd{display:none}
 nav{overflow:auto;flex:1;scrollbar-width:thin;padding:2px}
 .folder{gap:0;margin:22px 0 4px}

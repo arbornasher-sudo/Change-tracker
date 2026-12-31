@@ -56,6 +56,8 @@ Neuro: Example two
 
 Expect four patients, ordered 1234, G20-3, H22-2 and H22-10. The measurement stays with Example ten. Use **Patient list** to search for a room and jump to a section. Review detected boundaries and repeated rooms before relying on the result. The parser uses text patterns and can misclassify ambiguous lines.
 
+Tick the box beside a patient, in the sidebar or under **Attested** in **Patient list**, once your attestation is done in Epic. The tick is your own reminder and has no connection to Epic. It stays until you clear it or change the patient's heading. **Copy rounds for today** starts with every box empty. Printed, copied and downloaded notes leave ticks out.
+
 The sidebar uses a green ring for seen patients and an amber dot for outstanding items or sections. A seen patient can still have outstanding work.
 
 **Task center** groups tasks, placeholders, review flags and carried sections by patient. Search by bed, heading, section or item text. Filter by item type to see checklist tasks, placeholders or review flags. Items with several labels appear once. **Clear filters** brings back the current tab’s full list. Bulk review is unavailable during filtering. Use a checkbox to complete a task or the check button beside a carried section to mark it reviewed. Selecting the text takes you to its source. Navigation never marks a patient seen or a section reviewed.

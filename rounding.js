@@ -27,7 +27,7 @@ export function carryForward(tr,at) {
     const text = band==='dispo' ? dispoText(node.textContent) || tr.doc.textBetween(pos+node.nodeSize,to).trim() :
       tr.doc.textBetween(from,to).trim()
     if (!node.attrs.carried && text) tr.setNodeAttribute(pos,'carried',at)
-    if (node.attrs.seen) tr.setNodeAttribute(pos,'seen',null)
+    for (const daily of ['seen','attested']) if (node.attrs[daily]) tr.setNodeAttribute(pos,daily,null)
   }
   return tr
 }
@@ -70,8 +70,10 @@ export function roomRanges(doc) {
       return
     }
     if (rows.length) rows.at(-1).to = pos
+    const issue = room.issue || 'Untitled patient', label = room.bed+' '+issue
+    // A tick counts only for the heading it was made on, so it cannot pass to another patient.
     rows.push({pos,to:doc.content.size,id:node.attrs.patientId,seen:node.attrs.seen,bed:room.bed,
-      issue:room.issue || 'Untitled patient',sections:[]})
+      issue,label,attested:node.attrs.attested===label,sections:[]})
   })
   return rows
 }
@@ -158,7 +160,11 @@ export const RoomStatus = Extension.create({
   addOptions() { return {readOnly:() => false,review:() => {}} },
   addGlobalAttributes() {
     return [{types:['heading','paragraph'],attributes:{carried:time('carried')}},
-      {types:['heading'],attributes:{seen:time('seen')}}]
+      {types:['heading'],attributes:{seen:time('seen'),attested:{
+        default:null,keepOnSplit:false,
+        parseHTML:el => el.dataset.attested || null,
+        renderHTML:attrs => attrs.attested ? {'data-attested':attrs.attested} : {},
+      }}}]
   },
   addProseMirrorPlugins() {
     const {readOnly,review} = this.options

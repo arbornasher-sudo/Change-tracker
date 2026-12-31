@@ -5403,7 +5403,111 @@ def resilience(browser,width):
         context.close()
     print(browser.browser_type.name,'resilience passed',flush=True)
 
-scenarios = (resilience,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
+def attestations(browser, width):
+    errors = []
+    page = start(browser,width,errors)
+    body = page.locator('.tiptap')
+    listed = page.locator('dialog .attest input')
+    side = page.locator('.beds .attest input')
+    def button(name):
+        return page.get_by_role('button',name=name,exact=True)
+    def ticks(boxes,*expected):
+        expect(boxes).to_have_count(len(expected))
+        for i,on in enumerate(expected):
+            expect(boxes.nth(i)).to_be_checked(checked=on)
+    def heading(i,text):
+        body.locator('h1').nth(i).click()
+        page.keyboard.press('End')
+        page.keyboard.type(text)
+    ticks(side,False,False,False)
+    text = body.inner_text()
+    button('Patient list (3)').click()
+    box = page.locator('dialog').get_by_label('Attestation done for bed 07')
+    if width<1000: box.tap()
+    else: box.click()
+    expect(page.locator('dialog')).to_be_visible()
+    ticks(listed,False,True,False)
+    ticks(side,False,True,False)
+    page.screenshot(path=artifacts / f'folio-attest-list-{width}.png')
+    button('Close').click()
+    assert body.inner_text()==text
+    button('Undo').click()
+    ticks(side,False,False,False)
+    button('Redo').click()
+    ticks(side,False,True,False)
+    page.reload()
+    ticks(side,False,True,False)
+
+    # The sidebar list works from the keyboard and keeps its place.
+    if width<1000: button('Open sidebar').click()
+    side.first.focus()
+    page.keyboard.press('Space')
+    ticks(side,True,True,False)
+    expect(side.first).to_be_focused()
+    page.screenshot(path=artifacts / f'folio-attest-sidebar-{width}.png')
+    page.keyboard.press('Space')
+    ticks(side,False,True,False)
+    if width<1000: page.keyboard.press('Escape')
+
+    # A tick follows its patient through sorting and never passes to a different one.
+    button('Patient list (3)').click()
+    page.locator('dialog').get_by_role('button',name='Add patient').click()
+    page.get_by_label('Bed',exact=True).fill('05')
+    page.get_by_label('Primary issue',exact=True).fill('Fictional')
+    page.locator('dialog form button').click()
+    ticks(side,False,False,True,False)
+    heading(2,' X')
+    ticks(side,False,False,False,False)
+    page.keyboard.press('Backspace')
+    page.keyboard.press('Backspace')
+    ticks(side,False,False,True,False)
+    if browser.browser_type.name=='chromium':
+        page.keyboard.press('ControlOrMeta+a')
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert 'Seizure monitoring' in copied and 'data-attested' not in copied
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert 'Seizure monitoring' in exported and 'data-attested' not in exported and 'checkbox' not in exported
+
+    # A new day starts unticked. The earlier list and its history keep their ticks.
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    ticks(side,False,False,False,False)
+    expect(body).to_contain_text('No acute events overnight')
+    if width<1000: button('Open sidebar').click()
+    button('Neuro ICU Rounds').click()
+    ticks(side,False,False,True,False)
+    button('Patient list (4)').click()
+    page.locator('dialog').get_by_label('Attestation done for bed 07').uncheck()
+    button('Close').click()
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    ticks(side,False,False,True,False)
+    expect(side.nth(2)).to_be_disabled()
+    button('Restore version').click()
+    ticks(side,False,False,True,False)
+    expect(side.nth(2)).to_be_enabled()
+    # Ticking the last patient seen does not lose the place in rounding.
+    page.locator('#round').click()
+    here = page.locator('.roundMain').inner_text()
+    button('End rounding').click()
+    if width<1000: button('Open sidebar').click()
+    for box in side.all(): box.click()
+    ticks(side,True,True,False,True)
+    if width<1000: page.keyboard.press('Escape')
+    button('Resume rounding').click()
+    assert page.locator('.roundMain').inner_text()==here
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'attestations passed',flush=True)
+
+scenarios = (resilience,attestations,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

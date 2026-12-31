@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs thirty-two scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs thirty-three scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Verify handoff files | `python3 verify_export.py` after export | Checks packaged source and offline editing in two clean browser profiles |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
@@ -101,6 +101,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - `patients()` sorts the physical ranges from `roomRanges()` in `rounding.js` for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
+- `attestBox()` stores a tick in the patient heading's `data-attested` as the bed and issue it was made on. `roomRanges()` counts it only while that text still matches, so a tick cannot pass to another patient. `carryForward()` clears it for a new day. Strip it on copy, paste and download, like seen status.
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
 - Blank sections are hidden on screen only while rounding, and the same guard rejects edits that reach them. They are chosen when a patient opens. After that they only come back, so a section emptied while someone works in it stays. Call `unfoldAt()` before putting the caret or new text in a section. Leave the `blankLine` widget and `blankSection` class out of print and downloads.
 - `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
@@ -133,6 +134,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | Scenario in `test_editor.py` | Coverage to retain |
 | --- | --- |
 | `resilience` | Typed text stored despite a display fault, partly damaged backups, documents a backup lacks, Cmd/Ctrl + S over a dialog, History while typing, shortcut hints |
+| `attestations` | Ticks in both patient lists, keyboard focus, undo, reload, sorting, heading changes, a new day, History, copy and download, resuming rounds |
 | `review` | Assign, relink, move, comment lifecycle, room changes, filtering, undo, reload and export boundaries |
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
 | `smart_add` | Possible patients, rooms after names, ages, doses and results that are not rooms, more section names, one-line notes, typed lists, tidying without losing words, comments, links or times |

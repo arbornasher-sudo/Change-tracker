@@ -38,7 +38,7 @@ nav button span,.crumb strong,.version span,.trashRow span{overflow:hidden;white
 .beds{border-left:1px solid #dce3dd;margin:6px 0 10px 17px;padding-left:9px}
 .beds button{font-size:13px;min-height:33px;padding:0 6px}
 .beds b{font-size:12px;font-variant-numeric:tabular-nums;min-width:25px;padding:3px 4px;border:1px solid #dce3de;background:white;border-radius:4px;color:#44544e;text-align:center;max-width:72px;overflow:hidden}
-.beds button:last-child{color:var(--green);font-weight:550}
+.beds>button{color:var(--green);font-weight:550}
 .privacy{flex:none;font-size:12px;border-top:1px solid var(--line);margin-top:11px;padding:18px 5px;color:var(--muted);gap:6px}
 .privacy svg{width:16px}
 main,#work,#scroll{min-width:0;min-height:0;flex:1}
@@ -1142,7 +1142,8 @@ dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dv
 .patientRows table{table-layout:fixed}
 .patientRows th{position:sticky;top:0;z-index:1;border:none;background:var(--hover);color:var(--muted);font-size:12px;font-weight:600;text-align:left;padding:7px 10px}
 .patientRows th:first-child{width:98px}
-.patientRows th:nth-child(3){width:54px}
+.patientRows th:nth-child(3){width:82px}
+.patientRows th:nth-child(4){width:54px}
 #contents .patientRows td{padding:8px 10px;vertical-align:top}
 #contents .patientRows td:first-child{font-size:15px;padding-top:15px;font-weight:650;font-variant-numeric:tabular-nums}
 .patientRows [aria-current]{background:var(--mint)}
@@ -1173,13 +1174,22 @@ dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dv
   #contents .patientRows td{padding-inline:3px}
   .patientRows th{padding-inline:4px}
   .patientRows th:first-child{width:19%}
-  .patientRows th:nth-child(3){width:40px}
+  .patientRows th:nth-child(3){width:62px}
+  .patientRows th:nth-child(4){width:40px}
   #contents .patientRows td:last-child:not(:nth-child(2)){width:40px}
   #contents small.duplicate{white-space:normal;font-size:11px}
   .patientActions{flex-wrap:wrap;gap:5px;justify-content:space-between;font-size:13px}
   .patientActions .primary{padding:0 9px}
   .patientActions button{gap:5px;padding:0 4px}
 }
+/* Attestation ticks in both patient lists */
+.beds div{display:flex;align-items:center}
+.beds div button{flex:1;width:auto;min-width:0;padding-right:2px}
+.attest{display:flex;align-items:center;justify-content:center;flex:none;min-width:28px;min-height:36px;cursor:pointer}
+.attest input,#contents .attest input{accent-color:var(--green);width:18px;height:18px;margin:0;padding:0;cursor:inherit}
+.attest:has(:disabled){cursor:default}
+.attest input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+@media(max-width:1020px){.attest{min-width:44px;min-height:41px}}
 /* Workspace backups */
 .backupPanel{line-height:1.5}
 .backupPanel button{width:100%;min-height:43px;font-weight:600}

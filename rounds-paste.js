@@ -23,7 +23,11 @@ export function section(text) {
   if (!match) return
   const key = match[1].trim().toLowerCase().replace(/\s*[/&]\s*/g,'/').replace(/ +/g,' ')
   const band = labels.get(key)
-  if (band) return {band, skip:match[0].length}
+  if (band) {
+    // Keep a typed dash, even after the section name. It can carry meaning.
+    const dash = match[0].search(/[–—-]/)
+    return {band,skip:dash<0 ? match[0].length : dash}
+  }
 }
 
 function linesFromClipboard(schema, data, slice, plain) {
@@ -114,7 +118,7 @@ export function headingRoom(node) {
   const row = patientRow(text,false)
   if (row) return row
   const match = /^bed\s+(\S+)\s*(.*)$/i.exec(text)
-  if (match || node.attrs.band==='patient') return {bed:match?.[1] || '—',issue:match?.[2] || text}
+  if (match || node.attrs.band==='patient') return {bed:match?.[1] || '—',issue:match ? match[2] : text}
 }
 
 // Keep the original text nodes and their time marks when upgrading a saved note.

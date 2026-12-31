@@ -80,7 +80,7 @@ function readTitle(node,band,roomLabel) {
   const runs = linesOf(node,roomLabel).flatMap((line,i) => i ? [{text:' ',added:true},...line] : line)
   const text = written(runs)
   if (!text.trim()) return {title:titleOf([{text:bandName(band).toUpperCase(),added:true}]),rest:[]}
-  const mark = /\s*:(?=\s|$)\s*|\s+[–—-]\s+/.exec(text), split = mark?.index>0
+  const mark = /\s*:(?=\s|$)\s*|\s+(?=[–—-]\s+)/.exec(text), split = mark?.index>0
   const [name,after] = cut(runs,split ? mark.index : text.length)
   const [gap,rest] = cut(after,split ? mark[0].length : 0)
   return {title:titleOf([...capitals(trimmed(name)),...drop(gap)]),rest:rest.length ? [rest] : []}

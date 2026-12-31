@@ -9,10 +9,10 @@ out.mkdir(exist_ok=True)
 
 # Only package project inputs. A working folder can also contain private documents.
 files = [
-    'README.md', 'AGENTS.md', '.superdesign/design-system.md', '.gitignore',
+    'README.md', 'AGENTS.md', 'PROGRESS.md', 'verify_export.py', 'vercel.json', '.github/workflows/verify.yml', '.superdesign/design-system.md', '.gitignore',
     'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
     'page.html', 'editor.css', 'editor.js', 'annotations.js', 'timed-edits.js',
-    'rounds-paste.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-service.js', 'ai-view.js', 'rounding.js', 'workspace.js', 'storage.js', 'samples.js', 'test_editor.py', 'index.html',
+    'rounds-paste.js', 'compare.js', 'compare-view.js', 'condensed.js', 'condensed-view.js', 'formatted.js', 'formatted-files.js', 'formatted-view.js', 'ai-notes.js', 'ai-service.js', 'ai-view.js', 'rounding.js', 'workspace.js', 'storage.js', 'backup.js', 'find.js', 'snippets.js', 'samples.js', 'test_editor.py', 'index.html',
 ]
 contents = {name: (root / name).read_bytes() for name in files}
 licenses = {}

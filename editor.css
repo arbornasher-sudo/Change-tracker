@@ -561,3 +561,41 @@ dialog.condensed{width:min(1100px,95vw)}
 #oldCopy{border-top:1px solid var(--line);margin-top:16px}
 #oldCopy:empty{display:none}
 @media(max-width:1020px){#banner{padding:8px 16px}#banner button{min-height:41px}}
+
+/* Workspace backups */
+.backupPanel{line-height:1.5}
+.backupPanel button{width:100%;min-height:43px;font-weight:600}
+.backupPanel .outlined{color:var(--green)}
+.backupChoices>button+button{margin:10px 0 6px}
+.restoreBlock{border-top:1px solid var(--line);padding-top:16px}
+.backupPanel label{font-weight:600;font-size:13px}
+.backupPanel label input{font-weight:400}
+.backupActions{display:grid;grid-template-columns:auto 1fr;gap:10px}
+.backupActions button:first-child{padding:0 16px}
+#contents .backupPanel #backupNote{margin:8px 0 0}
+#contents #backupNote.problem{color:#a12217;font-weight:550}
+
+/* Find in note */
+#findNote[aria-expanded=true]{background:var(--mint);color:var(--green)}
+#findBar{background:white;border-bottom:1px solid var(--line);flex:none;padding:8px 18px}
+.findRow{display:flex;align-items:center;justify-content:center;gap:5px;max-width:880px;margin:auto}
+.findRow .search{margin:0;flex:1;min-width:0;height:40px;font-size:15px;color:var(--ink)}
+.findRow output{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.findRow button{min-width:38px;min-height:38px;color:var(--green);font-weight:550;gap:5px}
+@media screen{
+  .tiptap .findHit{background:#fff1a6;color:#262313;border-radius:2px}
+  .tiptap .currentHit{background:#ffc052;outline:2px solid #8d5200}
+}
+@media(max-width:1020px){
+  #findNote,.findRow button{min-width:40px;min-height:41px}
+  .findRow input{font-size:16px}
+}
+@media(max-width:600px){
+  #findBar{padding:6px}
+  .findRow{gap:2px;flex-wrap:wrap}
+  .findRow .search{flex-basis:100%}
+  .findRow button:last-child{margin-left:auto}
+  #history{padding:0 7px}
+  header{gap:3px}
+}
+@media print{#findBar{display:none!important}}

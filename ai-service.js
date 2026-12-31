@@ -135,6 +135,8 @@ const answers = {
 function readReply(text,keys) {
   const {sections,flags} = JSON.parse(text)
   const read = sections.map(({name,text}) => ({key:name,text}))
+  // Two answers for the same section would make replacement ambiguous.
+  if (new Set(read.map(section => section.key)).size!==read.length) throw new Error('Duplicate section')
   if (read.some(({key,text}) => !keys.includes(key) || typeof text!=='string') || !flags.every(flag => typeof flag==='string')) throw new Error('Unexpected reply')
   return {sections:read,flags:flags.map(flag => flag.trim()).filter(Boolean)}
 }
@@ -145,7 +147,25 @@ function refused(status,message,name) {
   return name+' could not do this: '+(message || 'error '+status)
 }
 // One patient's note, for one of the tasks. Every Error thrown here has a message for the person using Folio, except an AbortError.
-export async function condense(provider,{key,model,text,task,signal}) {
+export async function condense(provider,options) {
+  const request = new AbortController(), cancel = () => request.abort()
+  const {signal} = options
+  signal.throwIfAborted()
+  signal.addEventListener('abort',cancel,{once:true})
+  const timer = setTimeout(cancel,120000)
+  try {
+    return await requestNote(provider,{...options,signal:request.signal})
+  } catch (error) {
+    if (request.signal.aborted && !signal.aborted) {
+      throw new Error(providers[provider].name+' took longer than two minutes. Your note is unchanged. Check the connection before retrying.')
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort',cancel)
+  }
+}
+async function requestNote(provider,{key,model,text,task,signal}) {
   const {name} = providers[provider], [url,headers,body] = requests[provider](key,model,text,tasks[task])
   let response, data
   try {

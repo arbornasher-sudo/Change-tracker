@@ -268,9 +268,12 @@ export function createStore({documents,onStatus,onRemote}) {
         documents().forEach(doc => touch(doc,{quietly:true}))
         return
       }
+      const oldBackup = backup
       backup = info || {}
+      if (oldBackup.at!==backup.at || oldBackup.since!==backup.since || oldBackup.snooze!==backup.snooze) report()
       for (const {id:docId,head,doc} of changes) {
         if (dirty.has(docId) || known.get(docId)===head.rev) continue
+        if (doc?.id!==docId) continue
         try { readDoc(doc) } catch { continue }
         const before = orders.get(docId)
         orders.set(docId,head.order)
@@ -332,7 +335,7 @@ export function createStore({documents,onStatus,onRemote}) {
         const draft = JSON.parse(local.get(key)), {folder,created,rounds,timed,pinned,layout} = draft.doc
         // Folio used to keep only the newest version in a draft.
         const checked = readDoc({id:draft.id,folder,created,rounds,timed,pinned,layout,versions:draft.versions ?? [draft.version]})
-        found.push({key,...draft,doc:checked})
+        found.push({...draft,key,doc:checked})
       } catch { /* Leave it. It may come from a newer version. */ }
     }
     const free = async id => {
@@ -407,6 +410,7 @@ export function createStore({documents,onStatus,onRemote}) {
     const docs = [], damaged = []
     for (const {key,head,doc} of loaded.rows.sort((a,b) => b.head.order-a.head.order)) {
       try {
+        if (doc?.id!==key) throw new Error('Mismatched document')
         readDoc(doc)
         known.set(key,head.rev)
         stored.set(key,snapshot(doc))
@@ -417,14 +421,20 @@ export function createStore({documents,onStatus,onRemote}) {
     const added = [], changed = []
     let recovered = 0, separate = 0, imported = 0
     const drafts = recover ? await abandonedDrafts() : []
+    // Two tabs can close with independent edits to the same saved revision.
+    // Continue at most one branch. Preserve the others as separate notes.
+    const continued = new Set()
+    drafts.sort((a,b) => b.doc.versions[0].at-a.doc.versions[0].at)
     for (const {id,tab:owner,base,previous,doc:shell} of drafts) {
       const doc = docs.find(d => d.id===id), [version,...earlier] = shell.versions, top = doc?.versions[0]
       const head = loaded.rows.find(row => row.key===id)?.head
-      if (doc && top.title===version.title && top.html===version.html && (top.at===version.at || !earlier.length) &&
-        (!version.label || top.label===version.label)) continue
-      if (doc && (head.rev===base || head.tab===owner)) {
-        // Saved text can be newer than a draft that was not cleared in time.
-        if (version.at < top.at) continue
+      if (doc && shell.versions.every((v,i) => {
+        const old = doc.versions[i]
+        return old && old.title===v.title && htmlOf(doc,old)===v.html &&
+          (old.at===v.at || !earlier.length) && (!v.label || old.label===v.label)
+      })) continue
+      if (doc && !continued.has(id) && version.at>=top.at && (head.rev===base || head.tab===owner)) {
+        continued.add(id)
         // The draft replaces what followed the last version it does not hold.
         const {length} = doc.versions, after = previous===null ? length : doc.versions.findIndex(v => v.at===previous)
         // Never replace more versions than the draft brings.
@@ -433,7 +443,7 @@ export function createStore({documents,onStatus,onRemote}) {
         if (doc.versions.length>length) version.label ??= 'Recovered text'
         changed.push(doc)
       } else {
-        added.push({...shell,id:head || base ? crypto.randomUUID() : id,source:id,
+        added.push({...shell,id:head || base || added.some(d => d.id===id) ? crypto.randomUUID() : id,source:id,
           versions:[{...version,title:(version.title.trim() || 'Untitled document')+' (recovered)',label:'Recovered text'},...earlier]})
         separate++
       }
@@ -459,13 +469,74 @@ export function createStore({documents,onStatus,onRemote}) {
       }}
   }
 
+  // Restore is insert-only. A collision with a record we cannot see (e.g. a
+  // damaged note or a concurrent tab's save) must roll back the entire import.
+  async function restoreMissing(added,conflictId) {
+    if (!added.length) return
+    added.forEach(packHistory)
+    if (limited) {
+      const list = documents()
+      if (local.get(legacyKey) !== legacyText) throw new Error('Workspace changed')
+      const text = JSON.stringify({docs:[...added,...list],active:list.active})
+      if (!local.set(legacyKey,text)) throw new Error('Not saved')
+      legacyText = text
+      return
+    }
+    const records = added.map(doc => ({doc,rev:crypto.randomUUID(),copy:snapshot(doc)}))
+    let other, head
+    const info = await transact('readwrite',async ({heads,docs,meta}) => {
+      if (await wait(meta.get('id')) !== storeId) throw new Error('Workspace changed')
+      // Keep both reads the other version and commits the separate copy
+      // together. A failed write leaves the conflict and its draft intact.
+      if (conflictId!==undefined) {
+        head = await wait(heads.get(conflictId))
+        other = await wait(docs.get(conflictId))
+        if (head || other) {
+          if (!head || other?.id!==conflictId) throw new Error('Unreadable original')
+          readDoc(other)
+        }
+      }
+      const rows = await wait(heads.getAll())
+      const highest = rows.reduce((n,h) => Math.max(n,h.order),0)
+      for (const [i,record] of records.entries()) {
+        const {doc,rev} = record
+        record.order = highest + records.length - i
+        heads.add({rev,tab,order:record.order},doc.id)
+        docs.add(doc,doc.id)
+      }
+      const info = await wait(meta.get('backup')) || {}
+      info.since ??= Date.now()
+      meta.put(info,'backup')
+      return info
+    })
+    for (const {doc,rev,copy,order} of records) {
+      known.set(doc.id,rev)
+      stored.set(doc.id,copy)
+      orders.set(doc.id,order)
+    }
+    backup = info
+    announceSave()
+    if (conflictId!==undefined) {
+      if (other) {
+        known.set(conflictId,head.rev)
+        stored.set(conflictId,snapshot(other))
+        orders.set(conflictId,head.order)
+      } else {
+        known.delete(conflictId)
+        stored.delete(conflictId)
+        orders.delete(conflictId)
+      }
+      return other
+    }
+  }
+
   async function updateBackup(change) {
     if (limited) return
     try {
-      await transact('readwrite',async ({meta}) => {
-        const info = change(await wait(meta.get('backup')) || {})
+      backup = await transact('readwrite',async ({meta,heads}) => {
+        const info = await change(await wait(meta.get('backup')) || {},heads)
         meta.put(info,'backup')
-        backup = info
+        return info
       })
       announceSave()
     } catch { /* The reminder returns. */ }
@@ -476,7 +547,7 @@ export function createStore({documents,onStatus,onRemote}) {
   document.addEventListener('visibilitychange',() => { if (document.hidden) flush() })
 
   return {
-    load,touch,flush,refresh,
+    load,touch,flush,refresh,restoreMissing,
     get status() { return status() },
     get limited() { return limited },
     get conflicts() { return [...conflicts] },
@@ -495,35 +566,39 @@ export function createStore({documents,onStatus,onRemote}) {
       local.remove(legacyKey)
     },
     async backedUp() {
-      await flush()
-      await updateBackup(() => ({at:Date.now()}))
+      if (!await flush()) return
+      // A backup made from this tab cannot cover a newer revision in another.
+      const revisions = new Map(known)
+      await updateBackup(async (info,heads) => {
+        const [keys,rows] = await Promise.all([wait(heads.getAllKeys()),wait(heads.getAll())])
+        if (keys.some((id,i) => revisions.get(id)!==rows[i].rev)) return info
+        return {at:Date.now()}
+      })
     },
     snooze:() => updateBackup(info => ({...info,snooze:Date.now()+day})),
     setActive(id) {
       if (limited) return
       transact('readwrite',async ({meta}) => { meta.put(id,'active') }).catch(() => {})
     },
-    // Forget documents that were never stored, or adopt the stored state of a conflicted one.
-    forget(docs) {
-      for (const {id} of docs) {
-        dirty.delete(id)
-        drafted.delete(id)
-        conflicts.delete(id)
-        local.remove(draftKey(id))
-      }
-      report()
+    async keepBoth(id,copy) {
+      if (!conflicts.has(id)) throw new Error('Conflict already resolved')
+      const edit = dirty.get(id)
+      const other = await restoreMissing([copy],id)
+      const changed = dirty.get(id)!==edit
+      dirty.delete(id)
+      conflicts.delete(id)
+      drafted.delete(id)
+      uncounted.delete(id)
+      if (!changed) local.remove(draftKey(id))
+      return {other,changed}
     },
-    async take(id) {
-      const {head,doc} = await transact('readonly',async ({heads,docs}) => ({head:await wait(heads.get(id)),doc:await wait(docs.get(id))}))
-      if (head) {
-        known.set(id,head.rev)
-        stored.set(id,snapshot(doc))
-      } else {
-        known.delete(id)
-        stored.delete(id)
-      }
-      this.forget([{id}])
-      return doc || null
+    finishFork(id,doc,changed) {
+      // If typing continued during the transaction, retain a draft for
+      // those newer edits and schedule the new copy for another save.
+      if (changed) {
+        touch(doc,{text:true})
+        if (drafted.has(doc.id)) local.remove(draftKey(id))
+      } else report()
     },
     // Returns 'removed', 'changed' if another tab has newer text, or 'failed'.
     async remove(doc) {
@@ -543,7 +618,12 @@ export function createStore({documents,onStatus,onRemote}) {
       known.delete(doc.id)
       stored.delete(doc.id)
       orders.delete(doc.id)
-      this.forget([doc])
+      dirty.delete(doc.id)
+      drafted.delete(doc.id)
+      conflicts.delete(doc.id)
+      uncounted.delete(doc.id)
+      local.remove(draftKey(doc.id))
+      report()
       announceSave()
       return 'removed'
     },

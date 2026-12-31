@@ -20,11 +20,14 @@ import {
   ListChecks, Table2, RemoveFormatting, RotateCcw, Copy, Printer, FolderInput,
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
-  ChevronLeft, CircleCheck, Circle, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles, Mic,
+  ChevronLeft, CircleCheck, Circle, LockKeyhole, ChevronUp, TextSelect, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles, Mic,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections, sectionOrder } from './samples.js'
 import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './workspace.js'
+import { protect, unlock, isProtected } from './backup.js'
+import { insertSnippet as previewSnippet } from './snippets.js'
+import { matches, noteFinder } from './find.js'
 import { createStore } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline, bandName } from './compare.js'
@@ -43,7 +46,7 @@ import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSectio
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
 const icons = { BedDouble, Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
-  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download }
+  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download, ChevronDown, ChevronUp, TextSelect }
 for (const el of document.querySelectorAll('[data-icon]')) {
   el.prepend(icon(icons[el.dataset.icon]))
   if (el.ariaLabel) el.title = el.ariaLabel
@@ -79,6 +82,10 @@ const nameOf = version => version.title.trim() || 'Untitled document'
 let current
 const workspace = {docs:[]}, notices = []
 let editor, rounds, editingSince = 0, preview = 0, comparing = null, toastTimeout
+const finder = noteFinder(() => editor)
+const shortcut = /Mac|iPad|iPhone|iPod/.test(navigator.platform) ? '⌘' : 'Ctrl'
+$('.search kbd').textContent = shortcut+' K'
+$('#findNote').title = 'Find in note ('+shortcut+' F)'
 const folded = new Set()
 const resumes = new Map()
 let ended = false
@@ -118,7 +125,7 @@ function renderBanner(state=store.status) {
   if (!current) return
   $('#lastBackup').textContent = store.lastBackup ? 'Last backup: '+daysAgo(store.lastBackup) : 'No backup yet'
   $('#lastBackup').hidden = store.limited
-  const get = () => button('Download backup',Download,downloadBackup)
+  const get = () => button('Download backup',Download,() => $('#backup').click())
   let text = '', actions = []
   if (state === 'conflict' && !store.limited) {
     const names = workspace.docs.filter(d => store.conflicts.includes(d.id)).map(d => '“'+nameOf(latest(d))+'”')
@@ -180,32 +187,49 @@ function adopt(id, doc, orders) {
   }
   return true
 }
+function forkNote(doc,id) {
+  const {html,title:name} = latest(doc)
+  doc.source = doc.id
+  doc.id = id
+  doc.versions.unshift({title:(name.trim() || 'Untitled document')+' (this tab)',html,at:Date.now(),label:'Kept from another tab'})
+}
 // The other tab's note keeps its place. The one on this page becomes a new document.
-async function keepBoth() {
-  for (const id of store.conflicts) {
-    const doc = workspace.docs.find(d => d.id===id)
-    let stored
-    try { stored = await store.take(id) } catch { return notify('The other version could not be read. Try again.') }
-    if (!doc) continue
-    if (stored) {
-      if (doc === current && preview) showPage()
-      const {html,title:name} = latest(doc)
-      Object.assign(doc,{id:crypto.randomUUID(),source:id})
-      doc.versions.unshift({title:(name.trim() || 'Untitled document')+' (this tab)',html,at:Date.now(),label:'Kept from another tab'})
-      workspace.docs.splice(workspace.docs.indexOf(doc)+1,0,stored)
-      if (doc === current) {
+async function keepBoth(event) {
+  const control = event.currentTarget
+  control.disabled = true
+  try {
+    for (const id of store.conflicts) {
+      const doc = workspace.docs.find(d => d.id===id)
+      if (!doc) continue
+      const copy = structuredClone(doc)
+      forkNote(copy,crypto.randomUUID())
+      const {other,changed} = await store.keepBoth(id,copy)
+      const at = workspace.docs.indexOf(doc)
+      if (other) workspace.docs[at] = other
+      else workspace.docs.splice(at,1)
+      if (changed) {
+        // Keep edits made while IndexedDB was committing, including their history.
+        forkNote(doc,copy.id)
+      } else Object.assign(doc,copy)
+      workspace.docs.unshift(doc)
+      store.finishFork(id,doc,changed)
+      if (doc===current) {
         editingSince = 0
+        if (preview) showPage()
         title.value = latest(doc).title
         resizeTitle()
         updateName()
         remember()
       }
     }
-    save(doc)
+    if (await store.flush()) notify('Both versions kept')
+  } catch {
+    notify('Could not keep both versions. Download a backup and try again.')
+  } finally {
+    control.disabled = false
+    renderNav()
+    if (!versions.hidden) renderHistory()
   }
-  renderNav()
-  if (!versions.hidden) renderHistory()
-  if (await store.flush()) notify('Both versions kept')
 }
 window.addEventListener('focus',() => {
   if (!current) return
@@ -330,6 +354,7 @@ title.onkeydown = e => {
   if (e.key === 'Enter') { e.preventDefault(); editor.commands.focus('start') }
 }
 function showPage(index=0) {
+  finder.hide()
   if (comparing) stopComparing()
   preview = index
   ended = false
@@ -347,7 +372,7 @@ function showPage(index=0) {
     extensions:[
       StarterKit.configure({link:false, code:false, codeBlock:false, heading:{levels:[1,2,3]}}),
       Code.extend({excludes:'code'}), CodeBlock.extend({marks:'added bold italic textStyle roomLink comment'}),
-      Comment, RoomLink,
+      Comment, RoomLink, finder.extension,
       Added.configure({getStyle:() => current.timed}),
       RoomStatus.configure({readOnly:() => !!preview,review:markReviewed}),
       SectionFolds, bands, TextStyle, Color, Highlight.configure({multicolor:true}), TableKit, TaskList, TaskItem,
@@ -368,6 +393,7 @@ function showPage(index=0) {
     onSelectionUpdate:context.schedule, onFocus:context.schedule,
     onTransaction:({editor,transaction:tr}) => {
       refreshTools(editor)
+      finder.sync(editor.state)
       if (tr.docChanged && !tr.getMeta('seenMark') && tr.getMeta('addToHistory')!==false) showTools()
     },
   })
@@ -447,15 +473,7 @@ function openMatch(doc,query) {
   const bar = $('#results'), label = element('span','')
   let index = 0
   function find(delta) {
-    const hits = []
-    editor.state.doc.descendants((node,pos) => {
-      if (!node.isTextblock) return
-      const text = node.textBetween(0,node.content.size,'','\n').toLowerCase()
-      for (let at=text.indexOf(query);at>=0;at=text.indexOf(query,at+query.length)) {
-        hits.push({from:pos+1+at,to:pos+1+at+query.length})
-      }
-      return false
-    })
+    const hits = matches(editor.state.doc,query)
     if (!hits.length) {
       label.textContent = 'No matches in the body'
       return
@@ -540,7 +558,7 @@ function renderHistory() {
   save.onclick = preview ? restore : checkpoint
 }
 async function checkpoint() {
-  if (preview || !current) return
+  if (preview || comparing || !current) return
   editingSince = 0
   latest(current).label = 'Saved version'
   save()
@@ -1439,6 +1457,7 @@ function earlierNotes() {
 function showChanges() {
   if (comparing) return
   $('#results').hidden = true
+  finder.hide()
   const {choices,usual} = earlierNotes()
   if (!choices.length) return notify('There is no earlier note to compare with yet')
   const bar = $('#compareBar'), container = $('#compared'), scroll = $('#scroll')
@@ -1572,6 +1591,7 @@ function leaveComparison() {
   resizeTitle()
   $('#scroll').scrollTop = top
   $('#more').focus()
+  store.refresh()
 }
 $('#compare').prepend(icon(GitCompare))
 $('#compare').onclick = showChanges
@@ -1609,7 +1629,19 @@ function reviewList(parsed) {
   const spare = notes[0].parts.flatMap(p => p.lines)
   const form = element('form','','updateForm'), gone = element('div',''), problem = element('small','')
   problem.role = 'alert'
-  const rowName = p => 'Bed '+p.bed+' · '+p.issue
+  // Make identical labels distinguishable in both the match and removal controls.
+  const labels = new Map()
+  for (const rows of [existing,incoming]) {
+    const groups = new Map()
+    for (const p of rows) {
+      const name = 'Bed '+p.bed+' · '+p.issue
+      if (!groups.has(name)) groups.set(name,[])
+      groups.get(name).push(p)
+    }
+    for (const [name,group] of groups) group.forEach((p,i) =>
+      labels.set(p,group.length>1 ? name+' · Entry '+(i+1) : name))
+  }
+  const rowName = p => labels.get(p)
   const suggestions = suggestMatches(existing,incoming), picks = [], remove = new Set()
   form.append(element('small','Kept notes stay as written. Only the bed changes when a patient has moved.'))
   if (spare.length) form.append(element('small','Not recognized as patients, so not added: '+spare.join(' / '),'attention'))
@@ -1669,17 +1701,25 @@ function reviewList(parsed) {
     }
     const {tr} = editor.state
     let added = 0, moved = 0, removed = 0
-    incoming.forEach((row,i) => {
+    for (const [i,row] of incoming.entries()) {
       const old = existing[matched[i]]
       if (!old) {
         tr.insert(tr.doc.content.size,list.content.cut(row.pos,row.to))
         added++
       } else if (byRoom(old,row)) {
-        const [from,to] = bedRange(doc.nodeAt(old.pos),old)
-        tr.insertText(row.bed,old.pos+1+from,old.pos+1+to)
+        // Earlier transfers can change the length of any preceding heading.
+        // Map the original position and verify the result before committing the list.
+        const pos = tr.mapping.map(old.pos), heading = tr.doc.nodeAt(pos)
+        const [from,to] = bedRange(heading,old)
+        tr.insertText(row.bed+(from===to ? ' ' : ''),pos+1+from,pos+1+to)
+        const updated = headingRoom(tr.doc.nodeAt(pos))
+        if (!updated || byRoom(updated,row) || updated.issue!==headingRoom(heading).issue) {
+          problem.textContent = 'Could not change the bed for '+rowName(old)+'. Check the original heading. Nothing was changed.'
+          return
+        }
         moved++
       }
-    })
+    }
     existing.forEach((p,j) => {
       if (!remove.has(p) || kept.includes(j)) return
       // New notes were added after every original position, and bed edits only shift later ones.
@@ -1703,13 +1743,17 @@ function bedRange(node,{bed,issue}) {
   const text = node.textContent
   const start = /^\s*(?:(?:bed|room|rm)\b[ .:#\t-]*)?/i.exec(text)[0].length
   if (bed==='—') return [start,start]
-  const label = text.indexOf(issue,start)
+  const label = text.lastIndexOf(issue)
   const code = text.slice(start,label<0 ? text.length : label).replace(/[\s.):|,–—-]+$/,'')
   return [start,start+code.length]
 }
 
-let waitingCopy
 // Copy the formatted and plain text of something shown on the page. False if the browser refuses.
+let waitingCopy
+function cancelCopy() {
+  document.removeEventListener('copy',waitingCopy,true)
+  waitingCopy = undefined
+}
 function copyRich(source,html,text) {
   let copied = false
   function put(event) {
@@ -1720,9 +1764,12 @@ function copyRich(source,html,text) {
     copied = true
   }
   getSelection().selectAllChildren(source)
-  document.removeEventListener('copy',waitingCopy,{capture:true})
+  // execCommand dispatches copy synchronously. If blocked, leave the preview
+  // selected for native copy, without intercepting any later selection.
   document.addEventListener('copy',waitingCopy = put,{once:true,capture:true})
-  document.execCommand('copy')
+  try { document.execCommand('copy') }
+  catch { return false }
+  finally { cancelCopy() }
   return copied
 }
 function handoffSheet() { showExport(true) }
@@ -1756,9 +1803,9 @@ function noteADayAgo() {
 let asking
 function condenseWithAi(localOnly=false,task) {
   const {doc,selection} = editor.state, rows = roomRanges(doc), visible = roundPosition(editor.state)
-  asking = aiForm({doc,earlier:localOnly ? null : noteADayAgo(),canReplace:!preview,onCopy:copyRich,onReplace:applyCondensed,
+  asking = aiForm({doc,earlier:localOnly ? null : noteADayAgo(),canReplace:!preview && !comparing,onCopy:copyRich,onReplace:applyCondensed,
     onInsert:insertResult,sectionsOf:(i,source) => unchangedNote(i,source) ? sectionsIn(i).map(sectionTitle) : [],task,
-    cancelCopy:()=>document.removeEventListener('copy',waitingCopy,{capture:true}),localOnly,
+    cancelCopy,localOnly,
     start:rows.findIndex(r => visible===null ? selection.head>=r.pos && selection.head<r.to : r.pos===visible)})
   openDialog(localOnly ? 'Review locally' : 'AI skills',asking.element)
   dialog.className = 'wide condensed'
@@ -1770,7 +1817,7 @@ function unchangedNote(i,source) {
   // annotations and formatting. Earlier replacements can shift the whole range.
   const blocks = source.physical.flatMap(part=>part.nodes)
   const from = row && row.pos+doc.nodeAt(row.pos).nodeSize
-  if (preview || !row || doc.nodeAt(row.pos)!==source.heading ||
+  if (preview || comparing || !row || doc.nodeAt(row.pos)!==source.heading ||
       !doc.content.cut(from,row.to).eq(Fragment.fromArray(blocks))) return
   return {...row,from}
 }
@@ -1882,7 +1929,7 @@ function condensedPdf() { showExport(false) }
 function showExport(handoff) {
   const form = exportForm({handoff,doc:editor.state.doc,byPos:progress().byPos,onPatient:jump,title:nameOf(current.versions[preview]),date:dateText(current.created),
     time:shortTime(Date.now()),container:$(handoff ? '#printSheet' : '#condensedPages'),
-    onCopy:copyRich,cancelCopy() { document.removeEventListener('copy',waitingCopy,{capture:true}) },
+    onCopy:copyRich,cancelCopy,
     onFull() { dialog.close(); stopCondensing(); window.print() }})
   condensing = form
   openDialog(handoff ? 'Handoff sheet' : 'Condensed PDF',form.element)
@@ -1896,7 +1943,6 @@ function stopCondensing() {
   condensing = null
 }
 dialog.addEventListener('close',() => {
-  document.removeEventListener('copy',waitingCopy,{capture:true})
   stopCondensing()
   // Commands can reopen the dialog before the previous close event arrives.
   if (asking && !(dialog.open && dialog.contains(asking.element))) {
@@ -1909,10 +1955,34 @@ dialog.addEventListener('close',() => {
 function menu(anchor,items,className='') {
   popup.replaceChildren(...items)
   popup.className = className
-  popup.showPopover()
+  const keyboard = anchor.matches(':focus-visible')
+  anchor.setAttribute('aria-expanded','true')
+  anchor.setAttribute('aria-controls',popup.id)
+  popup.ariaLabel = anchor.ariaLabel || anchor.textContent
+  popup.onbeforetoggle = event => {
+    if (event.newState==='closed') anchor.setAttribute('aria-expanded','false')
+  }
+  popup.onkeydown = event => {
+    if (event.key==='Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      popup.hidePopover()
+      anchor.focus()
+      return
+    }
+    if (!event.target.matches('button')) return
+    const choices = [...popup.querySelectorAll('button:enabled')]
+    const i = choices.indexOf(event.target), n = choices.length
+    const index = {ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1}[event.key]
+    if (index===undefined) return
+    event.preventDefault()
+    choices[index].focus()
+  }
+  popup.showPopover({source:anchor})
   const box = anchor.getBoundingClientRect()
   popup.style.left = Math.max(8,Math.min(box.left,innerWidth-popup.offsetWidth-8))+'px'
   popup.style.top = Math.max(8,Math.min(box.bottom+5,innerHeight-popup.offsetHeight-8))+'px'
+  if (keyboard) popup.querySelector('button:enabled')?.focus()
 }
 function option(name,symbol,action) {
   return button(name,symbol,() => { popup.hidePopover(); action() })
@@ -1928,6 +1998,7 @@ $('#new').onclick = e => menu(e.currentTarget,[
 function download() {
   const copy = $('article').cloneNode(true)
   copy.querySelector('#compared').remove()
+  copy.querySelectorAll('.findHit').forEach(el => el.replaceWith(...el.childNodes))
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
   copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle,.blankLine').forEach(el => el.remove())
   copy.querySelectorAll('.offstage,.carriedText,.foldedBlock,.blankSection').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock','blankSection'))
@@ -1938,6 +2009,11 @@ function download() {
   copy.querySelectorAll('.roomBadge').forEach(el => el.replaceWith(element('span',' ['+el.textContent+']','linkedRoom')))
   copy.querySelectorAll('[data-comment],[data-room-link]').forEach(el => el.replaceWith(...el.childNodes))
   copy.querySelectorAll('[data-patient-id]').forEach(el => el.removeAttribute('data-patient-id'))
+  // Tiptap updates the live checkbox property. outerHTML only includes attributes.
+  copy.querySelectorAll('li[data-checked] input[type=checkbox]').forEach(box => {
+    box.toggleAttribute('checked',box.closest('li').dataset.checked==='true')
+    box.disabled = true
+  })
   copy.querySelector('.tiptap').removeAttribute('contenteditable')
   for (const time of copy.querySelectorAll('time')) time.title = addedLabel(time.dateTime)
   if (rounds) {
@@ -1954,30 +2030,7 @@ function saveFile(content,type,name) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href),1000)
 }
-async function restoreBackup(file) {
-  let added, incoming, skills
-  try {
-    const backup = readBackup(await file.text())
-    added = mergeDocs(workspace.docs,backup.docs)
-    incoming = backup.library
-    skills = backup.skills
-  } catch {
-    $('#backupNote').textContent = 'That file could not be read as a Folio backup. Nothing was changed.'
-    return
-  }
-  if (added.length) {
-    const before = workspace.docs
-    workspace.docs = [...added,...before]
-    added.forEach(doc => save(doc))
-    if (!await store.flush(added)) {
-      // Unsaved edits in this tab stay on the page.
-      workspace.docs = workspace.docs.filter(d => !added.includes(d))
-      store.forget(added)
-      $('#backupNote').textContent = 'The backup could not be saved in this browser. Nothing was changed.'
-      return
-    }
-    renderNav()
-  }
+function restoreExtras(added,incoming,skills) {
   const extras = []
   if (incoming.length || skills.skills.length) {
     try {
@@ -2008,16 +2061,22 @@ async function restoreBackup(file) {
   if (extras.length) return notify('Restored '+new Intl.ListFormat('en').format([countOf(added.length,'document'),...extras])+damaged)
   notify((added.length ? countOf(added.length,'document')+' restored' : 'Everything in that backup is already here')+damaged)
 }
-function downloadBackup() {
+function backupText() {
   // Later typing must not overwrite the version this file contains.
   editingSince = 0
   workspace.docs.forEach(packHistory)
-  const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
   let library
   try { library = libraryEntries() } catch { /* Keep document backup available. */ }
   const {skills,failed} = loadSkills()
-  saveFile(JSON.stringify({folio:1,docs:workspace.docs,library,skills:failed ? undefined : skills}),'application/json','Folio backup '+day+'.json')
-  if (!library || failed) return notify('Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.'))
+  const text = JSON.stringify({folio:1,docs:workspace.docs,library,skills:failed ? undefined : skills})
+  const warning = !library || failed ? 'Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.') : ''
+  return {text,warning}
+}
+function downloadBackup(content,encrypted,warning) {
+  const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
+  saveFile(content,encrypted ? 'application/octet-stream' : 'application/json',
+    'Folio backup '+day+(encrypted ? '.folio' : '.json'))
+  if (warning) return notify(warning)
   notify('Backup downloaded')
   store.backedUp().then(() => {
     renderBanner()
@@ -2041,19 +2100,146 @@ function oldCopy() {
   return row
 }
 $('#backup').onclick = () => {
-  const picker = element('input','')
-  picker.type = 'file'
-  picker.accept = '.json,application/json'
-  picker.hidden = true
-  picker.ariaLabel = 'Backup file'
-  picker.onchange = () => { if (picker.files[0]) restoreBackup(picker.files[0]) }
-  const note = element('small','Restoring adds missing documents and never replaces one you have.')
-  note.id = 'backupNote'
-  note.role = 'status'
-  openDialog('Backup',
-    element('p','A backup file holds every document, comment and saved version, including Trash, plus templates, snippets and skills. Recordings are not included. The file is not encrypted, so store it as carefully as the notes themselves.'),
-    button('Download backup',Download,downloadBackup),
-    button('Restore from backup',Upload,() => picker.click()),picker,note,oldCopy())
+  const panel = $('#backupPanel').content.firstElementChild.cloneNode(true)
+  const choices = panel.querySelector('.backupChoices'), form = panel.querySelector('form')
+  const picker = choices.querySelector('input'), note = panel.querySelector('#backupNote')
+  const [password,confirm] = form.querySelectorAll('input')
+  const [back,submit] = form.querySelectorAll('button')
+  const protectButton = panel.querySelector('#protectBackup'), plain = panel.querySelector('#plainBackup')
+  const restore = panel.querySelector('#restoreBackup')
+  protectButton.prepend(icon(LockKeyhole))
+  plain.prepend(icon(Download))
+  restore.prepend(icon(Upload))
+  const hint = 'Restore a .folio or .json file. Existing documents stay as they are.'
+  let encrypted, writing = false
+  const active = () => dialog.open && panel.isConnected
+  function message(text,problem=false) {
+    note.classList.toggle('problem',problem)
+    note.textContent = text
+  }
+  function busy(on) {
+    for (const input of panel.querySelectorAll('button,input')) input.disabled = on
+    confirm.disabled = on || !!encrypted
+  }
+  function reset() {
+    encrypted = undefined
+    form.reset()
+    picker.value = ''
+    form.hidden = true
+    choices.hidden = false
+    busy(false)
+    message(hint)
+  }
+  function passwordForm(bytes) {
+    if (!crypto.subtle) return message('This browser cannot open or create encrypted backups. Try a current browser offline or over HTTPS.',true)
+    encrypted = bytes
+    form.reset()
+    form.querySelector('p').textContent = bytes ?
+      'Enter the password used to create this backup. Restoring adds missing documents and keeps existing ones.' :
+      'Use a unique passphrase of at least 12 characters. Folio cannot recover it. Only the downloaded file is encrypted.'
+    submit.textContent = bytes ? 'Unlock and restore' : 'Download encrypted backup'
+    confirm.parentElement.hidden = !!bytes
+    choices.hidden = true
+    form.hidden = false
+    busy(false)
+    message('')
+    password.focus()
+  }
+  async function importText(text) {
+    let added, backup
+    try {
+      backup = readBackup(text)
+      added = mergeDocs(workspace.docs,backup.docs)
+    }
+    catch { return message('That file could not be read as a Folio backup. Nothing was changed.',true) }
+    writing = true
+    $('#close').disabled = true
+    try {
+      await store.restoreMissing(added)
+      workspace.docs.unshift(...added)
+      renderNav()
+      renderBanner()
+      restoreExtras(added,backup.library,backup.skills)
+    } catch {
+      message('The backup could not be saved. Check available space and reload if another tab has changed your notes.',true)
+    } finally {
+      writing = false
+      $('#close').disabled = false
+    }
+  }
+  function cancelDuringWrite(event) { if (writing) event.preventDefault() }
+  dialog.addEventListener('cancel',cancelDuringWrite)
+  dialog.addEventListener('close',() => {
+    dialog.removeEventListener('cancel',cancelDuringWrite)
+    reset()
+    panel.remove()
+  },{once:true})
+  back.onclick = () => {
+    const target = encrypted ? restore : protectButton
+    reset()
+    target.focus()
+  }
+  protectButton.onclick = () => passwordForm()
+  plain.onclick = () => {
+    try {
+      const {text,warning} = backupText()
+      downloadBackup(text,false,warning)
+      message('Unencrypted JSON download started. Check your downloads before closing Folio.')
+    } catch { message('Could not create the backup. Keep Folio open and try again.',true) }
+  }
+  restore.onclick = () => picker.click()
+  picker.onchange = async () => {
+    const file = picker.files[0]
+    if (!file) return
+    picker.value = ''
+    busy(true)
+    message('Reading backup…')
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (!active()) return
+      if (isProtected(bytes)) passwordForm(bytes)
+      else await importText(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+    } catch { message('That file could not be read as a Folio backup. Nothing was changed.',true) }
+    finally { busy(false) }
+  }
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (!encrypted && Array.from(password.value.trim()).length<12) {
+      password.focus()
+      return message('Use at least 12 characters for the backup password.',true)
+    }
+    if (!encrypted && password.value!==confirm.value) {
+      confirm.select()
+      return message('Passwords do not match. Check both entries.',true)
+    }
+    busy(true)
+    const restoring = !!encrypted
+    message(restoring ? 'Unlocking backup…' : 'Encrypting backup…')
+    try {
+      if (restoring) {
+        const text = await unlock(encrypted,password.value)
+        if (active()) await importText(text)
+      } else {
+        const {text,warning} = backupText()
+        const file = await protect(text,password.value)
+        if (!active()) return
+        downloadBackup(file,true,warning)
+        reset()
+        message('Encrypted download started. Keep the password separate from the file.')
+        protectButton.focus()
+      }
+    } catch {
+      if (!active()) return
+      if (restoring) password.value = ''
+      message(restoring ? 'Could not unlock this backup. Check the password and file. Nothing was changed.' :
+        'Could not encrypt the backup. Keep Folio open and try again.',true)
+    } finally {
+      busy(false)
+      if (active() && !form.hidden) password.focus()
+    }
+  }
+  reset()
+  openDialog('Backup',panel,oldCopy())
 }
 function moveToTrash() {
   current.trashed = true
@@ -2162,7 +2348,7 @@ function togglePin() {
 $('#more').onclick = e => {
   const actions = []
   if (rounds) actions.push(option('Handoff sheet',ClipboardList,handoffSheet))
-  actions.push(option('Show what changed',GitCompare,showChanges))
+  if (!comparing) actions.push(option('Show what changed',GitCompare,showChanges))
   if (rounds) actions.push(option('AI skills',Sparkles,()=>condenseWithAi()),
     option('Review locally',Pencil,()=>condenseWithAi(true)))
   if (rounds && !preview && !comparing) actions.push(option('Dictate',Mic,()=>dictation.record()))
@@ -2170,8 +2356,16 @@ $('#more').onclick = e => {
   if (rounds) actions.push(option('Condensed PDF',Newspaper,condensedPdf))
   actions.push(option('Print / Save as PDF',Printer,() => window.print()), option('Download HTML',Download,download))
   if (rounds) actions.push(option('Export formatted text',FileText,exportFormatted))
-  if (!preview) actions.push(
+  if (!preview && !comparing) actions.push(
     option(current.pinned?'Unpin document':'Pin document',current.pinned?PinOff:Pin,togglePin),
+    option('Insert snippet',FilePlus2,() => previewSnippet({
+      editor,current,docs:workspace.docs,libraryEntries,parseNote,openDialog,notify,commitReview,
+      add(doc) {
+        workspace.docs.unshift(doc)
+        save(doc,{text:true})
+        renderNav()
+      },
+    })),
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
       const name = rounds ? roundsName() : nameOf(latest(current))+' copy'
       const {tr,schema} = editor.state
@@ -2580,8 +2774,12 @@ for (const el of [tools,popup]) el.onmousedown = event => {
   if (event.target.closest('button')) event.preventDefault()
 }
 document.addEventListener('keydown',event => {
-  if (dialog.open) return
+  if (dialog.open || !editor || event.isComposing) return
   if (event.key==='Escape' && !popup.matches(':popover-open')) {
+    if (!$('#findBar').hidden && !(narrow.matches && !sidebar.inert)) {
+      event.preventDefault()
+      return finder.hide(true)
+    }
     if (document.body.classList.contains('focused')) $('#focusMode').click()
     else if (narrow.matches && document.body.classList.contains('with-sidebar')) setSidebar(false)
     else if (!$('#results').hidden) $('#results').hidden=true
@@ -2597,6 +2795,12 @@ document.addEventListener('keydown',event => {
   }
   switch (event.key.toLowerCase()) {
     case 'p': if (event.shiftKey) { event.preventDefault(); commandPalette() } break
+    case 'f':
+      if (comparing || event.altKey || event.shiftKey) break
+      event.preventDefault()
+      if (narrow.matches) setSidebar(false)
+      finder.open()
+      break
     case 's': event.preventDefault(); checkpoint(); break
     case 'k': event.preventDefault(); setSidebar(true); search.select(); break
   }

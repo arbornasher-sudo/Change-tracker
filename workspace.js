@@ -53,9 +53,9 @@ export function readDoc(doc) {
     const copy = {title:v.title,at:v.at}
     if (isText(v.html)) copy.html = v.html
     else {
-      check(Array.isArray(v.parts) && v.parts.every(n => Number.isInteger(n) && n>=0 && n<pool.length))
+      check(v.html==null && Array.isArray(v.parts) && v.parts.every(n => Number.isInteger(n) && n>=0 && n<pool.length))
       if (i) copy.parts = v.parts
-      else copy.html = htmlOf({pool},v)
+      else copy.html = htmlOf({pool},{parts:v.parts})
     }
     for (const key of ['location','label']) if (isText(v[key])) copy[key] = v[key]
     return copy

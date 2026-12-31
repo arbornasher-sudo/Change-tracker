@@ -999,7 +999,8 @@ function resumeRoom() {
   if (!last || last.day!==new Date().toDateString()) return
   const {rows,doc} = progress()
   return rows.find(r=>doc.nodeAt(r.pos)===last.heading) ||
-    (latest(current).html===last.html && rows.find(r=>r.pos===last.pos && doc.nodeAt(r.pos).eq(last.heading)))
+    // Reopening the note makes new nodes, but the same text has the same positions.
+    (latest(current).html===last.html && rows.find(r=>r.pos===last.pos))
 }
 function renderSummary() {
   const {rows,seen,items,waiting} = progress()
@@ -1027,10 +1028,12 @@ function attestBox({pos,bed,issue,label,attested}) {
   box.onchange = () => {
     const inSidebar = !!box.closest('.beds'), resume = resumeRoom()
     const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,'attested',box.checked ? label : null)
-    // Resume rounding finds its patient by this heading.
-    if (resume?.pos===pos) resumes.get(current.id).heading = tr.doc.nodeAt(pos)
+    // A tick is not an edit to the note, so Resume rounding keeps its place.
+    const last = resume && resumes.get(current.id)
+    if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
     editingSince = 0
     editor.view.dispatch(tr.setMeta('seenMark',true))
+    if (last) last.html = latest(current).html
     editor.view.dispatch(separateUndo(editor.state.tr))
     editingSince = 0
     // The sidebar list is rebuilt after each change. Keep keyboard focus on the same patient.

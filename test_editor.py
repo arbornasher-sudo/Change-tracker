@@ -5500,7 +5500,13 @@ def attestations(browser, width):
     if width<1000: button('Open sidebar').click()
     for box in side.all(): box.click()
     ticks(side,True,True,False,True)
-    if width<1000: page.keyboard.press('Escape')
+    # Nor does opening another document and coming back.
+    rounds = page.locator('#name').inner_text()
+    page.locator('nav').get_by_role('button',name='Family Updates').click()
+    expect(page.locator('#name')).to_have_text('Family Updates')
+    if width<1000: button('Open sidebar').click()
+    page.locator('nav').get_by_role('button',name=rounds,exact=True).first.click()
+    if width<1000 and page.locator('#sidebar').is_visible(): page.keyboard.press('Escape')
     button('Resume rounding').click()
     assert page.locator('.roundMain').inner_text()==here
     assert not errors,errors

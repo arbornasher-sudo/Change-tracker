@@ -47,6 +47,18 @@ const time = name => ({
 const roundKey = new PluginKey('round')
 export const roundPosition = state => roundKey.getState(state)?.pos ?? null
 export const setRound = (tr,pos) => tr.setMeta(roundKey,{pos})
+// True when a transaction changes any of these ranges in the document it started from.
+function touches(tr,ranges) {
+  let hit = false
+  tr.mapping.maps.forEach((map,i) => {
+    map.forEach((from,to) => {
+      const before = tr.mapping.slice(0,i).invert()
+      const start = before.map(from), end = before.map(to)
+      if (ranges.some(r => start<r.to && end>r.from)) hit = true
+    })
+  })
+  return hit
+}
 
 // Every patient in document order, with the range of their note and its sections.
 export function roomRanges(doc) {
@@ -64,12 +76,71 @@ export function roomRanges(doc) {
   return rows
 }
 const rangeAt = (doc,pos) => roomRanges(doc).find(r => r.pos===pos)
-function roundView(doc,pos) {
-  const range = rangeAt(doc,pos), hidden = []
+// Clinical sections of one patient that hold only blank lines. A heading with a comment or room link stays.
+function blankSections(doc,pos) {
+  const range = rangeAt(doc,pos), rows = []
+  let written = false
+  for (const {pos:from,to,node,bed,band,name} of statusSections(doc)) {
+    if (bed!==range.pos || band==='patient' || band==='dispo') continue
+    let blank = !node.attrs.carried
+    node.descendants(child => { if (child.marks.some(m => ['comment','roomLink'].includes(m.type.name))) blank = false })
+    doc.nodesBetween(from+node.nodeSize,to,(child,at) => {
+      if (at>=from+node.nodeSize && (child.type.name!=='paragraph' || child.childCount)) blank = false
+      return false
+    })
+    if (blank) rows.push({from,to,name:node.textContent.trim() || name})
+    else written = true
+  }
+  // A patient without any notes keeps every section open to write in.
+  return written ? rows : []
+}
+function roundView(doc,pos,blank) {
+  const range = rangeAt(doc,pos), marks = []
   doc.forEach((node,at) => {
-    if (at<range.pos || at>=range.to) hidden.push(Decoration.node(at,at+node.nodeSize,{class:'offstage'}))
+    if (at<range.pos || at>=range.to) marks.push(Decoration.node(at,at+node.nodeSize,{class:'offstage'}))
+    else if (blank.some(b => at>=b.from && at<b.to)) marks.push(Decoration.node(at,at+node.nodeSize,{class:'blankSection'}))
   })
-  return {pos,decorations:DecorationSet.create(doc,hidden)}
+  if (blank.length) {
+    const dispo = statusSections(doc).find(s => s.bed===range.pos && s.band==='dispo')
+    marks.push(Decoration.widget(dispo?.pos ?? range.to,view => blankLine(view,blank.map(b => b.name)),
+      {side:-1,marks:[],key:'blank'+JSON.stringify(blank.map(b => b.name)),stopEvent:() => true}))
+  }
+  return {pos,blank,decorations:DecorationSet.create(doc,marks)}
+}
+// One line stands in for the blank sections. Choosing a name opens that section to write in.
+function blankLine(view,names) {
+  const line = document.createElement('div')
+  line.className = 'blankLine'
+  line.contentEditable = 'false'
+  line.role = 'group'
+  line.ariaLabel = 'Sections with nothing written'
+  const label = document.createElement('span')
+  label.textContent = 'Nothing written:'
+  line.append(label)
+  const add = (text,title,click) => {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.textContent = text
+    el.title = title
+    el.onmousedown = event => event.preventDefault()
+    el.onclick = click
+    line.append(el)
+  }
+  names.forEach((name,i) => add(name,'Write in this section',() => {
+    const {from} = roundKey.getState(view.state).blank[i], {doc,tr} = view.state
+    const below = from+doc.nodeAt(from).nodeSize, next = doc.nodeAt(below)
+    // The caret goes to the blank line, or to the heading if there is no line under it.
+    const at = next?.type.name==='paragraph' && !next.attrs.band ? below+1 : below-1
+    view.dispatch(tr.setMeta(roundKey,{open:[from]}).setSelection(TextSelection.create(doc,at)).scrollIntoView())
+    view.focus()
+  }))
+  if (names.length>1) add('Show all','Show every blank section',() => openBlank(view))
+  return line
+}
+// Bring back blank sections: the one at a position, or all of them.
+function openBlank(view,pos) {
+  const rows = roundKey.getState(view.state)?.blank.filter(b => pos===undefined || (pos>=b.from && pos<b.to))
+  if (rows?.length) view.dispatch(view.state.tr.setMeta(roundKey,{open:rows.map(b => b.from)}))
 }
 // True when a step reaches outside the visible patient, such as a join at its edge.
 function leavesRoom(tr,{pos,to}) {
@@ -146,8 +217,18 @@ export const RoomStatus = Extension.create({
         init:() => null,
         apply(tr,value,old,state) {
           const change = tr.getMeta(roundKey)
-          if (change) return change.pos===null ? null : roundView(tr.doc,change.pos)
-          if (!value || !tr.docChanged) return value
+          if (change && 'pos' in change) {
+            if (change.pos===null) return null
+            // Going back to the patient on screen keeps the sections already opened.
+            return roundView(tr.doc,change.pos,change.pos===value?.pos ? value.blank : blankSections(tr.doc,change.pos))
+          }
+          if (!value) return value
+          const {from:start,to:end} = state.selection
+          const kept = rows => rows.filter(b => !change?.open.includes(b.from) && !(start<b.to && end>b.from))
+          if (!tr.docChanged) {
+            const blank = kept(value.blank)
+            return blank.length===value.blank.length ? value : roundView(tr.doc,value.pos,blank)
+          }
           const rows = roomRanges(tr.doc), selected = state.selection.head
           if (!rows.length) return null
           let pos
@@ -160,7 +241,11 @@ export const RoomStatus = Extension.create({
           }
           pos ??= tr.mapping.map(value.pos,tr.getMeta('sortRooms') ? 1 : -1)
           if (!rows.some(r => r.pos===pos)) pos = (rows.find(r => pos<r.to) || rows.at(-1)).pos
-          return roundView(tr.doc,pos)
+          // Another patient, or a sorted list, starts over. Otherwise sections only ever come back:
+          // one that is emptied while someone works in it must not disappear.
+          const now = blankSections(tr.doc,pos), same = !tr.getMeta('organizeRooms') && pos===tr.mapping.map(value.pos,-1)
+          const still = same && new Set(value.blank.map(b => tr.mapping.mapResult(b.from)).filter(r => !r.deleted).map(r => r.pos))
+          return roundView(tr.doc,pos,kept(same ? now.filter(b => still.has(b.from)) : now))
         },
       },
       props:{
@@ -178,7 +263,9 @@ export const RoomStatus = Extension.create({
         const pos = roundPosition(state)
         if (pos===null || !tr.docChanged || isHistoryTransaction(tr) || tr.getMeta('appendedTransaction') ||
           ['organizeRooms','sortRooms','patientTemplate','wholeRooms'].some(key => tr.getMeta(key))) return true
-        return !leavesRoom(tr,rangeAt(state.doc,pos))
+        // Neither may a join or deletion change a blank section that is out of sight.
+        const {blank} = roundKey.getState(state)
+        return !leavesRoom(tr,rangeAt(state.doc,pos)) && (!!tr.getMeta('condensed') || !touches(tr,blank))
       },
     })]
   },
@@ -223,8 +310,10 @@ export function foldAll(editor,collapse,include=()=>true) {
     if (node.type.name==='heading' && node.attrs.level===2 && node.attrs.band && include(node.attrs.band,pos)) closed.add(pos)
   })
   editor.view.dispatch(editor.state.tr.setMeta(folds,closed))
+  if (!collapse) openBlank(editor.view)
 }
 export function unfoldAt(editor,pos) {
+  openBlank(editor.view,pos)
   const {closed,hidden} = folds.getState(editor.state)
   const row = hidden.find(h=>h.from<=pos && pos<h.to)
   if (!row) return
@@ -263,16 +352,7 @@ export const SectionFolds = Extension.create({
         if (!tr.docChanged || isHistoryTransaction(tr) || tr.getMeta('appendedTransaction') ||
           ['organizeRooms','sortRooms','patientTemplate','wholeRooms','condensed'].some(k=>tr.getMeta(k))) return true
         const {hidden} = folds.getState(state)
-        if (!hidden.length) return true
-        let touches = false
-        tr.mapping.maps.forEach((map,i)=>{
-          map.forEach((from,to)=>{
-            const before = tr.mapping.slice(0,i).invert()
-            const start = before.map(from), end = before.map(to)
-            if (hidden.some(h=>start<h.to && end>h.from)) touches = true
-          })
-        })
-        return !touches
+        return !hidden.length || !touches(tr,hidden)
       },
       appendTransaction(changes,old,state) {
         if (!changes.some(t=>t.getMeta(folds))) return

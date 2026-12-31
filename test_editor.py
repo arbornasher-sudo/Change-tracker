@@ -1197,6 +1197,142 @@ def carried(browser,width):
     page.context.close()
     print(browser.browser_type.name,'carried forward passed',flush=True)
 
+def typed_patients(browser,width):
+    """Text typed into Patient list survives a move to another form."""
+    errors = []
+    page = start(browser,width,errors)
+    dialog, heads = page.locator('dialog'), page.locator('.tiptap h1')
+    def button(name):
+        return dialog.get_by_role('button',name=name,exact=True)
+    primary = re.compile('primary')
+    typed = '4521 Sample\nResp: Example four\nG20-3 Demo'
+    page.locator('#tag').click()
+    expect(button('Add patient')).to_have_class(primary)
+    expect(button('Add from text')).not_to_have_class(primary)
+    dialog.locator('.patientPaste').fill(typed)
+    expect(button('Add from text')).to_have_class(primary)
+    expect(button('Add patient')).not_to_have_class(primary)
+    button('Update from a new list').click()
+    expect(dialog.locator('.newList')).to_have_value(typed)
+    button('Close').click()
+    page.locator('#tag').click()
+    dialog.locator('.patientPaste').fill(typed)
+    button('Add patient').click()
+    expect(dialog.get_by_label('Bed',exact=True)).to_be_visible()
+    expect(dialog.locator('.patientPaste')).to_have_value(typed)
+    expect(dialog.locator('.patientPaste')).to_be_focused()
+    button('Add from text').click()
+    expect(dialog).to_be_hidden()
+    expect(heads).to_have_count(5)
+    expect(page.locator('.tiptap')).to_contain_text('Example four')
+    # Without text the form is for one patient, as before.
+    page.locator('#tag').click()
+    button('Add patient').click()
+    expect(dialog.locator('.patientPaste')).to_have_value('')
+    expect(dialog.get_by_label('Bed',exact=True)).to_be_focused()
+    assert not errors,errors
+    page.context.close()
+
+def quiet_rounding(browser,width):
+    """Blank sections share one line, and the formatting bar waits until it is needed."""
+    errors = []
+    page = start(browser,width,errors)
+    body, bar, tools, line = page.locator('.tiptap'), page.locator('#roundBar'), page.locator('#tools'), page.locator('.blankLine')
+    primary = re.compile('primary')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def headings():
+        return body.locator('h2:visible').evaluate_all('els => els.map(e => e.firstChild.textContent)')
+    def stored():
+        return page.locator('.tiptap').evaluate("el => [...el.querySelectorAll('h1,h2')].map(e => e.firstChild.textContent)")
+    before = stored()
+    expect(tools).to_be_visible()
+    button('Start rounding').click()
+    expect(tools).to_be_hidden()
+    # Every section of the first patient has text.
+    expect(line).to_have_count(0)
+    # Mark seen leads, then the next unseen patient does.
+    expect(button('Mark seen')).to_have_class(primary)
+    expect(button('Next unseen patient')).not_to_have_class(primary)
+    # The widest time still leaves room for every button on a phone.
+    page.clock.set_fixed_time(page.evaluate('new Date(new Date().setHours(22,58,0,0)).toISOString()'))
+    button('Mark seen').click()
+    expect(button('Next unseen patient')).to_have_class(primary)
+    expect(button('Next unseen patient')).to_have_text('Next unseen')
+    expect(tools).to_be_hidden()
+    page.screenshot(path=artifacts / f'folio-next-unseen-{width}.png')
+    if width<1000:
+        page.set_viewport_size({'width':390,'height':844})
+        assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        rows = bar.locator('.roundMain button').evaluate_all('els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size')
+        assert rows==2,rows
+        page.set_viewport_size({'width':width,'height':940})
+    button('Next unseen patient').click()
+    expect(body.locator('h1:visible')).to_contain_text('Bed 07')
+    assert headings()==['Interval history','Neuro','Review flags'],headings()
+    expect(line).to_contain_text('Nothing written')
+    expect(line.locator('button')).to_have_count(9)
+    page.screenshot(path=artifacts / f'folio-blank-sections-{width}.png')
+    # Printing and downloads keep every section and leave the line out.
+    page.emulate_media(media='print')
+    expect(body.locator('h2:visible')).to_have_count(33)
+    expect(line).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as info:
+        button('Download HTML').click()
+    html = info.value.path().read_text()
+    assert 'class="blank' not in html and 'Nothing written' not in html
+
+    # A click brings the bar without moving the text under the pointer.
+    note = body.locator('p').filter(has_text='Awake and conversant')
+    top = note.bounding_box()['y']
+    note.click()
+    expect(tools).to_be_visible()
+    assert abs(note.bounding_box()['y']-top)<2
+    # Joins from either side cannot change a section that is out of sight.
+    page.keyboard.press('End')
+    page.keyboard.press('Delete')
+    body.locator('p[data-band="dispo"]:visible').click()
+    page.keyboard.press('Home')
+    page.keyboard.press('Backspace')
+    assert stored()==before
+    expect(line.locator('button')).to_have_count(9)
+
+    # A name opens its section to write in. Emptying it again does not hide it.
+    button('Resp',line).click()
+    page.keyboard.type('Room air')
+    expect(body.locator('h2[data-band="3"]:visible + p')).to_have_text('Room air')
+    assert headings()==['Interval history','Neuro','Resp','Review flags'],headings()
+    for _ in 'Room air':
+        page.keyboard.press('Backspace')
+    expect(body.locator('h2[data-band="3"]:visible + p')).to_have_text('')
+    # The next patient starts without the bar, and with their own blank sections.
+    button('Next patient').click()
+    expect(tools).to_be_hidden()
+    assert headings()==['Interval history','Neuro'],headings()
+    button('Previous patient').click()
+    assert headings()==['Interval history','Neuro','Review flags'],headings()
+    # A link from the patient list opens a blank section too.
+    page.locator('.roundName').click()
+    button('Heme',page.locator('dialog')).click()
+    expect(body.locator('h2[data-band="7"]:visible')).to_have_count(1)
+    button('Show all',line).click()
+    expect(line).to_have_count(0)
+    expect(body.locator('h2:visible')).to_have_count(11)
+    # Selecting the whole patient shows what a deletion would take.
+    button('Next patient').click()
+    expect(line).to_have_count(1)
+    body.locator('h1:visible').click()
+    page.keyboard.press('Control+a')
+    expect(line).to_have_count(0)
+    assert stored()==before
+    button('End rounding').click()
+    expect(tools).to_be_visible()
+    expect(body.locator('h2:visible')).to_have_count(33)
+    assert not errors,errors
+    page.context.close()
+
 def rounding(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -2851,6 +2987,18 @@ def condense_ai(browser,width):
     for private in ['Hiddenname','Secondname','Private remark','Bed 0','Potassium','2026-01-01','[ENDO]']:
         assert private not in shown,private
     expect(dialog).to_contain_text('api.anthropic.com')
+    # The form names the patient, although the heading is not sent. Send is in reach without scrolling.
+    expect(dialog.locator('.aiName')).to_have_text('Bed 04 · Hiddenname (heading not sent)')
+    size = page.viewport_size
+    for w,h in [(size['width'],size['height']),(1180,820),(1440,900)]:
+        page.set_viewport_size({'width':w,'height':h})
+        dialog.evaluate('el => el.scrollTop = 0')
+        assert dialog.evaluate('''el => {
+            const send = [...el.querySelectorAll('button')].find(b => b.textContent==='Send to Claude').getBoundingClientRect()
+            const box = el.getBoundingClientRect()
+            return send.top>=box.top && send.bottom<=box.bottom && send.bottom<=innerHeight
+        }'''),(w,h)
+    page.set_viewport_size(size)
     button('Send to Claude',dialog).click()
     expect(dialog.get_by_role('alert')).to_have_text('Enter your Claude API key.')
     assert not sent
@@ -4679,7 +4827,7 @@ def run_audio_notes(browser,width,standin):
     assert not errors,errors
     page.context.close()
 
-scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
+scenarios = (review,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']

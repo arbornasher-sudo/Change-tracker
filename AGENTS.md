@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-six scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-eight scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -61,7 +61,7 @@ The export command does not run the tests. Run them separately. The standalone f
 | `audio-notes.js` | Microphone recorder: permission, one tab at a time, the 10 minute limit, storage failures and recovery after a reload |
 | `audio-view.js` | Recording bar and **Recordings** window: transcribing, sorting into sections, insert and deletion |
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
-| `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
+| `rounding.js` | Carried-forward and seen status, one-patient view, its line of blank sections and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `storage.js` | IndexedDB saving, drafts, the move from localStorage, tab conflicts and backup reminders |
 | `samples.js` | Fictional starter content, section order, blank patient template, initial document shape |
@@ -96,6 +96,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
+- Blank sections are hidden on screen only while rounding, and the same guard rejects edits that reach them. They are chosen when a patient opens. After that they only come back, so a section emptied while someone works in it stays. Call `unfoldAt()` before putting the caret or new text in a section. Leave the `blankLine` widget and `blankSection` class out of print and downloads.
 - `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
 - The comparison is a second, read-only view. The live editor stays in the page, hidden on screen only, so print and download never contain marks or old text. Keep it out of storage. A failed comparison must say so and never read as "No text changes". Avoid "new", "removed" and "discharged" for patients, since the note cannot show that.
 - Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
@@ -132,6 +133,8 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups, two-tab updates and Keep both |
 | `saving` | Moving old notes, drafts after a closed tab, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
 | `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
+| `typed_patients` | Text typed in Patient list is kept when another form opens, and one button leads |
+| `quiet_rounding` | Blank sections on one line, their edit protection, print and download, the formatting bar, Mark seen and Next unseen |
 | `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
 | `patient_navigation` | Reading position, keyboard and filtered navigation, skipping seen patients, day rollover, repeated beds and status after undo |
 | `changes` | Marks in the note, Changes only, patient pairing, default earlier note, tables, checkboxes, failure message, clean storage, print and download |
@@ -140,7 +143,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `condensed` | All text on the pages, continued patients, long lists and tables, each setting, paper sizes, patient choice, remembered and damaged settings, comment privacy, blocked printing when text is missing |
 | `export_options` | Individual PDF sections, landscape, presets, repeated beds, filtered handoff, clipboard formats, continuation rows and cards |
 | `formatted` | Agreed layout, joining rules, Neuro as written, patient choice, summary and interval history alone, Word, RTF, HTML and copied text, symbols, merged cells, comment privacy, refusal when text is missing |
-| `condense_ai` | Both services with intercepted replies, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
+| `condense_ai` | Both services with intercepted replies, patient named, Send in view, text sent, key storage, value check, copy, replacement, repeated beds, undo, one-patient view, failures, allowed connections |
 | `section_review` | Local and AI review, privacy hints, excluded current and earlier text, swapped values, wording cues, partial edits, clipboard, undo and reload |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |
 | `ai_guardrails` | Request budget cap, token estimates, expanded privacy hints, stop remaining, auth/rate-limit circuit breaker, Retry-After, timeout, bounded 1-pass reflection and redacted run log |

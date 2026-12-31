@@ -366,7 +366,10 @@ function showPage(index=0) {
       attributes:{spellcheck:'false',role:'textbox','aria-label':'Document body','aria-multiline':'true'}},
     onUpdate:record,
     onSelectionUpdate:context.schedule, onFocus:context.schedule,
-    onTransaction:({editor}) => refreshTools(editor),
+    onTransaction:({editor,transaction:tr}) => {
+      refreshTools(editor)
+      if (tr.docChanged && !tr.getMeta('seenMark') && tr.getMeta('addToHistory')!==false) showTools()
+    },
   })
   syncRounds()
   updateCensus()
@@ -643,13 +646,15 @@ dialog.onpaste = event => {
 function unreadable() {
   $('#pasteHint').textContent = 'Try one room and surname per line, such as “1234 Example” or “H22-3 Example”.'
 }
-function pasteField() {
+// `text` was typed in another form. onText hears whether there is any, so only one button leads.
+function pasteField(text='',onText=()=>{}) {
   const box = element('div','')
   const paste = element('textarea','','patientPaste')
   paste.rows = 2
   paste.placeholder = 'Paste or type a patient, a list or full rounding notes'
   paste.ariaLabel = 'Paste patient list'
   paste.spellcheck = false
+  paste.value = text
   const hint = element('small','Use de-identified information only.')
   hint.id = 'pasteHint'
   hint.role = 'status'
@@ -661,7 +666,12 @@ function pasteField() {
     unreadable()
     paste.focus()
   })
-  add.className = 'outlined'
+  paste.oninput = () => {
+    const typed = !!paste.value.trim()
+    add.className = typed ? 'primary' : 'outlined'
+    onText(typed)
+  }
+  paste.oninput()
   box.append(paste,hint,add)
   return box
 }
@@ -1019,7 +1029,7 @@ function updateCensus() {
     }
     group.append(item)
   }
-  if (!preview && !comparing) group.append(button('Add patient',Plus,addPatient))
+  if (!preview && !comparing) group.append(button('Add patient',Plus,()=>addPatient()))
 }
 // Print and download use only the two public columns.
 function listPatients() {
@@ -1045,11 +1055,12 @@ function showPatientList(focus) {
   const items = [panel]
   if (!preview) {
     const actions = element('div','','patientActions')
-    if (rows.length) actions.append(button('Update from a new list',RefreshCw,updateList))
-    const add = button('Add patient',UserPlus,addPatient)
-    add.className = 'primary'
+    // Text already typed here goes along to the next form.
+    const typed = () => dialog.querySelector('.patientPaste').value
+    if (rows.length) actions.append(button('Update from a new list',RefreshCw,()=>updateList(typed())))
+    const add = button('Add patient',UserPlus,()=>addPatient(typed()))
     actions.append(add)
-    items.push(pasteField(),actions)
+    items.push(pasteField('',on => add.className = on ? 'outlined' : 'primary'),actions)
   }
   openDialog('Patient list',...items)
   dialog.className = 'patientDialog'
@@ -1258,7 +1269,7 @@ function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
   openDialog('Task center',tabs,controls,summary,results)
   dialog.className = 'overview'
 }
-function addPatient() {
+function addPatient(typed='') {
   const form = element('form','')
   form.append(element('p','Or enter one patient','manualEntry'))
   const bed = element('input',''), issue = element('input','')
@@ -1289,8 +1300,8 @@ function addPatient() {
     jump(patients().find(p => p.bed.toLowerCase()===bed.value.toLowerCase())?.pos ?? 0)
   }
   bed.oninput = () => bed.setCustomValidity('')
-  openDialog('Add patient',pasteField(),form)
-  if (editor.isEmpty) $('.patientPaste').focus()
+  openDialog('Add patient',pasteField(typed,on => submit.className = on ? 'outlined' : 'primary'),form)
+  if (editor.isEmpty || typed.trim()) $('.patientPaste').focus()
   else bed.focus()
 }
 
@@ -1299,7 +1310,18 @@ const roundBar = $('#roundBar')
 const seenLabel = at => 'Seen '+new Date(at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
 const isRounding = () => editor && !editor.isDestroyed && roundPosition(editor.state)!==null
 const activeRoom = rows => rows.findIndex(p => p.pos===roundPosition(editor.state))
+// The formatting bar stays away until the note is edited or clicked, and leaves again with the next patient.
+// The text keeps its place on screen when the bar appears, so a second tap lands where it was aimed.
+function showTools() {
+  if (!isRounding() || document.body.classList.contains('editingRound')) return
+  document.body.classList.add('editingRound')
+  $('#scroll').scrollTop += tools.offsetHeight
+}
+$('#editor').addEventListener('click',event => {
+  if (!event.target.closest('.foldToggle,.carriedBadge')) showTools()
+})
 function moveRound(pos,scroll=true) {
+  if (scroll) document.body.classList.remove('editingRound')
   const tr = setRound(editor.state.tr,pos)
   if (pos!==null) tr.setSelection(TextSelection.near(tr.doc.resolve(pos+1)))
   editor.view.dispatch(tr)
@@ -1337,17 +1359,22 @@ function renderRound() {
   name.title = 'Open patient list'
   name.append(element('small',(at+1)+' of '+rows.length+' · '+seenCount+' seen · '+room.items.length+' open · '+room.waiting.length+' to review'))
   const mark = action(seen ? seenLabel(room.seen) : 'Mark seen',seen ? CircleCheck : Circle,() => {
-    commitReview(editor.state.tr.setNodeAttribute(room.pos,'seen',seen ? null : Date.now()))
+    commitReview(editor.state.tr.setNodeAttribute(room.pos,'seen',seen ? null : Date.now()).setMeta('seenMark',true))
   },'seen')
-  mark.className = 'seenButton'
+  mark.className = seen ? 'seenButton' : 'seenButton primary'
   mark.ariaPressed = String(seen)
   const talk = action('Dictate',Mic,() => dictation.record(),'dictate',true)
   talk.disabled = !!dictation.clip
   const main = element('div','','roundMain')
   const unseen = [...rows.slice(at+1),...rows.slice(0,at)].find(p=>!seenToday(p.seen))
+  // Once this patient is seen, the way to the next unseen one leads.
   const skip = action('Next unseen patient',SkipForward,()=>moveRound(unseen.pos),'unseen',true)
   skip.disabled = !unseen
-  main.append(back,name,next,skip,talk,mark,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),
+  if (seen && unseen) {
+    skip.className = 'primary nextUnseen'
+    skip.append(element('span','Next unseen'))
+  }
+  main.append(back,name,next,talk,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),mark,skip,
     action('End rounding',X,()=>{ ended=true; moveRound(null) },'end',true))
   const items = element('div','','roundItems')
   for (const item of room.items) {
@@ -1550,13 +1577,14 @@ $('#compare').prepend(icon(GitCompare))
 $('#compare').onclick = showChanges
 
 // Match a refreshed census against the open list. Nothing changes until the user applies it.
-function updateList() {
+function updateList(typed='') {
   const box = element('form','','updateForm'), paste = element('textarea','','newList')
   paste.rows = 7
   paste.required = true
   paste.spellcheck = false
   paste.ariaLabel = 'New patient list'
   paste.placeholder = '1234 Example\nH22-3 Sample'
+  paste.value = typed
   const hint = element('small','Paste the whole list, one patient per line. You can review every match before anything changes. Use de-identified information only.')
   hint.role = 'status'
   box.append(hint,paste,element('button','Review changes','primary'))
@@ -1901,8 +1929,8 @@ function download() {
   const copy = $('article').cloneNode(true)
   copy.querySelector('#compared').remove()
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
-  copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle').forEach(el => el.remove())
-  copy.querySelectorAll('.offstage,.carriedText,.foldedBlock').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock'))
+  copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle,.blankLine').forEach(el => el.remove())
+  copy.querySelectorAll('.offstage,.carriedText,.foldedBlock,.blankSection').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock','blankSection'))
   copy.querySelectorAll('[data-carried],[data-seen]').forEach(el => {
     el.removeAttribute('data-carried')
     el.removeAttribute('data-seen')
@@ -2409,7 +2437,7 @@ function commandPalette() {
       ['Expand my sections',()=>applySectionView(sectionView)],['Choose sections',chooseSections],
       ['Show pending work',()=>applySectionView({bands:[],pending:true})],
       ['Handoff sheet',handoffSheet],['Condensed PDF',condensedPdf],['Export formatted text',exportFormatted])
-    if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',addPatient],['Dictate',()=>dictation.record()],['Tidy formatting',tidyFormatting])
+    if (!preview) actions.push(['Start rounding',()=>startRound()],['Add patient',()=>addPatient()],['Dictate',()=>dictation.record()],['Tidy formatting',tidyFormatting])
     if (dictation.count) actions.push(['Recordings',()=>dictation.review()])
     if (!preview && progress().rows.length) actions.push(['Add task',()=>newTask()])
     for (const room of progress().rows) actions.push([room.name,()=>jump(room.pos)])

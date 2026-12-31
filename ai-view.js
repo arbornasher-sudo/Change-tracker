@@ -221,8 +221,8 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,onInsert,s
       element('small','Folio leaves out patient headings and private comments. Check the remaining text yourself for names and other identifiers.'),
       ...notes.some(({changes}) => changes.includes('\nremoved: ')) ? [element('small','Removed lines are wording you took out, which can include a name. Check those too.','attention')] : [],
       ...selected.flatMap(note => [
-        ...chosen.size>1 || !note.outgoing ? [element('small','Bed '+note.bed+' · '+note.label+(note.outgoing ? ' (heading not sent)' :
-          note.text ? ': nothing to update, so nothing is sent' : ': nothing written, so nothing is sent'),'aiName')] : [],
+        element('small','Bed '+note.bed+' · '+note.label+(note.outgoing ? ' (heading not sent)' :
+          note.text ? ': nothing to update, so nothing is sent' : ': nothing written, so nothing is sent'),'aiName'),
         ...unchanged(note) ? [element('small',unchanged(note))] : [],
         ...note.outgoing ? [...privacyHint(note.outgoing),element('pre',note.outgoing,'aiOutgoing')] : []]),
       ...notes.some(({outgoing}) => outgoing.includes('~~')) ? [element('small','Text between ~~ marks is struck out in the note. The rules say it is not current.')] : [],instructions)

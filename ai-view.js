@@ -1,6 +1,8 @@
 import { reviewCard } from './ai-review.js'
+import { textCard, textHtml } from './ai-text-review.js'
 import { readSources, readChanges, changeText, sectionKeys, sectionText, intervalKey } from './ai-notes.js'
-import { providers, tasks, condense, refine } from './ai-service.js'
+import { providers, tasks, skillTask, condense, refine } from './ai-service.js'
+import { loadSkills } from './skills.js'
 import { DEFAULT_MAX_REQUESTS, REQUEST_LIMITS, estimateTokens, planSummary, privacyKinds, pauseReason, createRunLog } from './ai-agent.js'
 import { element, action, checkbox, group, patientChoice } from './condensed-view.js'
 import { countOf } from './compare-view.js'
@@ -9,11 +11,11 @@ import { local } from './storage.js'
 const storageKey = 'folio.ai'
 // Keys that were not remembered last until the page closes or reloads.
 const typed = {}
-function readSettings() {
+function readSettings(jobs) {
   let saved
   try { saved = JSON.parse(local.get(storageKey)) } catch {}
   const settings = {provider:Object.hasOwn(providers,saved?.provider) ? saved.provider : 'claude',models:{},keys:{},
-    task:Object.hasOwn(tasks,saved?.task) ? saved.task : 'condense',changes:saved?.changes!==false,
+    task:jobs.has(saved?.task) ? saved.task : 'condense',changes:saved?.changes!==false,
     maxRequests:REQUEST_LIMITS.includes(saved?.maxRequests) ? saved.maxRequests : DEFAULT_MAX_REQUESTS}
   for (const [id,{models}] of Object.entries(providers)) {
     settings.models[id] = models.some(([model]) => model===saved?.models?.[id]) ? saved.models[id] : models[0][0]
@@ -21,14 +23,33 @@ function readSettings() {
   }
   return settings
 }
+// Dictation uses the same keys and models. `remembered` asks only for a key saved on this device.
+export function serviceKey(id,remembered=false) {
+  return readSettings(new Map()).keys[id] ?? (remembered ? '' : typed[id] ?? '')
+}
+export const serviceModel = id => readSettings(new Map()).models[id]
+// Returns false if the browser did not take the change.
+export function keepServiceKey(id,key,remember) {
+  typed[id] = key
+  let saved
+  try { saved = JSON.parse(local.get(storageKey)) } catch {}
+  if (!remember && saved?.keys?.[id]===undefined) return true
+  const keys = {...saved?.keys}
+  if (remember) keys[id] = key
+  else delete keys[id]
+  const value = JSON.stringify({...saved,keys})
+  return local.set(storageKey,value) && local.get(storageKey)===value
+}
 function field(name,input) {
   const label = element('label','','aiField')
   label.append(element('span',name),input)
   return label
 }
 // earlier has read() and a name for the note as it was a day ago. It can be undefined.
-// onCopy(source,html,text) returns true once copied. onReplace(position,source,result,only) returns true once replaced.
-export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy,localOnly=false}) {
+// `task` opens the form with a built-in task or 'skill:' and a skill's ID. sectionsOf(position,source) names the
+// sections new text can go into, and onInsert(position,source,section,text,name) returns true once it is there.
+// onCopy(source,html,text) returns true once copied. onReplace(position,source,result,only,manual,skill) returns true once replaced.
+export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,onInsert,sectionsOf,cancelCopy,localOnly=false,task}) {
   const sources = readSources(doc)
   const root = element('div')
   let running
@@ -49,7 +70,9 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     }
     return {element:root,stop() {}}
   }
-  const settings = readSettings()
+  const jobs = new Map([...Object.entries(tasks),...loadSkills().skills.map(skill => ['skill:'+skill.id,skillTask(skill)])])
+  const settings = readSettings(jobs)
+  if (jobs.has(task)) settings.task = task
   // A failure must not read as a note without changes.
   let changes, compared = earlier ? 'Changes since '+earlier.name+'.' : 'There is no earlier version of these notes to find changes in.'
   try { changes = earlier && readChanges(earlier.read(),doc) }
@@ -73,7 +96,10 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     const pick = action(name,() => { settings.provider = id; save(); update() })
     return {id,pick}
   })
-  const jobs = Object.entries(tasks).map(([id,{name}]) => ({id,pick:action(name,() => { settings.task = id; save(); update() })}))
+  const job = element('select')
+  job.ariaLabel = 'Skill'
+  for (const [id,{name}] of jobs) job.add(new Option(name,id,false,id===settings.task))
+  job.onchange = () => { settings.task = job.value; save(); update() }
   const recent = checkbox('Send recent changes',on => { settings.changes = on; save(); update() }), since = element('small',compared)
   const model = element('select'), key = element('input'), keyName = element('span'), keyField = field('',key)
   const maxReq = element('select')
@@ -123,7 +149,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   scope.append(scopeTitle,element('small','Applies to every selected patient and their recent changes. Check the exact text below for details also mentioned in other sections.'),scopeFields,reset)
   preview.append(scope,exact)
   const {list,sync} = patientChoice(sources,chosen,update), where = element('small'), planInfo = element('small','','aiPlan'), submit = action('',send,'primary')
-  controls.append(group('Task',...jobs.map(({pick}) => pick)),recent.label,since,group('Service',...services.map(({pick}) => pick)),field('Model',model),field('Max requests per run',maxReq),keyField,remember.label,
+  controls.append(field('Skill',job),recent.label,since,group('Service',...services.map(({pick}) => pick)),field('Model',model),field('Max requests per run',maxReq),keyField,remember.label,
     element('small','A remembered key is stored in this browser without encryption. It is never in a note, backup or export.'),
     forget,storageMessage,list)
   const actions = element('div','','aiSettings sendActions')
@@ -139,7 +165,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     const body = sectionText(source.sections.filter(s=>!excluded.has(s.key)))
     const recent = only() || settings.changes ? changeText(changes?.[i],excluded) : ''
     const outgoing = body && (recent || !only()) ? [body,recent].filter(Boolean).join('\n\n') : ''
-    return {...source,i,excluded:new Set(excluded),outgoing,changes:recent}
+    return {...source,i,excluded:new Set(excluded),body,outgoing,changes:recent}
   })
   // Why a patient has no changes in the text to be sent.
   function unchanged({i,text,changes:sent}) {
@@ -155,7 +181,6 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   function update() {
     const {name,company,host,models} = providers[settings.provider]
     const selected = picked(), notes = selected.filter(note=>note.outgoing)
-    jobs.forEach(({id,pick}) => pick.ariaPressed = String(id===settings.task))
     recent.label.hidden = only()
     recent.input.checked = settings.changes && !!changes
     recent.input.disabled = !changes
@@ -179,7 +204,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       input.checked = !excluded.has(id)
     }
     reset.disabled = !excluded.size
-    const plan = planSummary(notes,tasks[settings.task].rules)
+    const plan = planSummary(notes,jobs.get(settings.task).rules)
     planInfo.hidden = !notes.length
     const overLimit = notes.length>settings.maxRequests
     planInfo.classList.toggle('attention',overLimit || !!plan.oversized.length)
@@ -191,7 +216,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     submit.textContent = (notes.length>1 ? 'Send '+countOf(notes.length,'note') : 'Send')+' to '+name
     problem.textContent = ''
     const instructions = element('details')
-    instructions.append(element('summary','Rules sent with each note'),element('pre',tasks[settings.task].rules))
+    instructions.append(element('summary','Rules sent with each note'),element('pre',jobs.get(settings.task).rules))
     exact.replaceChildren(element('strong','Exact text to be sent'),
       element('small','Folio leaves out patient headings and private comments. Check the remaining text yourself for names and other identifiers.'),
       ...notes.some(({changes}) => changes.includes('\nremoved: ')) ? [element('small','Removed lines are wording you took out, which can include a name. Check those too.','attention')] : [],
@@ -205,7 +230,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
   function send() {
     const {name} = providers[settings.provider], notes = picked().filter(note=>note.outgoing), secret = key.value.trim()
     if (only() && excluded.has(intervalKey)) {
-      problem.textContent = 'Include Interval History to update it, or choose Condense note.'
+      problem.textContent = 'Include Interval History to update it, or choose another skill.'
       return
     }
     if (!secret) {
@@ -224,7 +249,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       return maxReq.focus()
     }
     problem.textContent = ''
-    review(notes,{provider:settings.provider,task:settings.task,key:secret,model:settings.models[settings.provider]})
+    review(notes,{provider:settings.provider,task:settings.task.startsWith('skill:') ? 'skill' : settings.task,spec:jobs.get(settings.task),key:secret,model:settings.models[settings.provider]})
   }
 
   function review(notes,options) {
@@ -246,7 +271,7 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       origin.focus()
     })
     const nav = element('div','','reviewNav')
-    nav.append(back,element('strong',options.manual ? 'Local review · Nothing sent' : providers[options.provider].name+' · '+tasks[options.task].name))
+    nav.append(back,element('strong',options.manual ? 'Local review · Nothing sent' : providers[options.provider].name+' · '+options.spec.name))
     const progress = element('small','','reviewProgress')
     progress.role = 'status'
     const stopBtn = action('Stop remaining',stopRemaining)
@@ -256,6 +281,23 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
       retryBtn.hidden = true
       nav.append(progress,stopBtn,retryBtn)
     }
+    // Results stay in room order and keep their own heading, since beds can repeat.
+    const copyAll = action('Copy all',() => {
+      const done = waiting.filter(item => item.text)
+      const parts = done.map(({card,text}) => ({title:card.ariaLabel,text}))
+      const html = parts.map(({title,text}) => {
+        const head = element('p')
+        head.append(element('b',title))
+        return head.outerHTML+textHtml(text)
+      }).join('<p><br></p>')
+      copyAll.textContent = onCopy(page,html,parts.map(({title,text}) => title+'\n'+text).join('\n\n')) ? 'Copied '+countOf(done.length,'result') : 'Press ⌘C or Ctrl+C to copy'
+    })
+    if (options.spec?.result==='text' && waiting.length>1) nav.append(copyAll)
+    function syncCopy() {
+      copyAll.textContent = 'Copy all'
+      copyAll.disabled = !waiting.some(item => item.text)
+    }
+    syncCopy()
     if (waiting.length>1) {
       const jump = element('select')
       jump.ariaLabel = 'Jump to review'
@@ -374,27 +416,39 @@ export function aiForm({doc,start,earlier,canReplace,onCopy,onReplace,cancelCopy
     async function ask(item,batchSignal) {
       const {source,card,noteIndex} = item
       const top = element('h3',card.ariaLabel)
-      const estTokens = estimateTokens(source.outgoing)+estimateTokens(tasks[options.task]?.rules || '')
+      const estTokens = estimateTokens(source.outgoing)+estimateTokens(options.spec?.rules || '')
       try {
-        const show = reply=>reviewCard({card,top,source,reply,only:options.task==='interval',manual:options.manual,
-          canReplace,onCopy,cancelCopy,noteIndex,onRefine:options.manual ? null : doRefine,onReplace(...args) {
-            if (!onReplace(...args)) return false
-            // Do not offer to resend an obsolete snapshot after a replacement.
-            back.textContent = 'Close review'
-            back.onclick = ()=>root.closest('dialog').close()
-            return true
-          },onChecked(stats) {
-            if (!runLog || !stats) return
-            const last = runLog.events.findLast(ev=>ev.note===noteIndex && ev.status==='ok')
-            if (last) {
-              last.missingSections = stats.missingSections
-              last.valueIssues = stats.valueIssues
-              syncNav()
-            }
-          }})
+        // Do not offer to resend an obsolete snapshot after the note changed.
+        const changed = () => {
+          back.textContent = 'Close review'
+          back.onclick = ()=>root.closest('dialog').close()
+          return true
+        }
+        const checked = stats => {
+          const last = stats && runLog?.events.findLast(ev=>ev.note===noteIndex && ev.status==='ok')
+          if (!last) return
+          // Counts only: the run log never holds text.
+          for (const key of ['missingSections','valueIssues']) if (key in stats) last[key] = stats[key]
+          syncNav()
+        }
+        const show = reply=>options.spec?.result==='text' ? textCard({card,top,source,reply,onCopy,cancelCopy,
+          places:canReplace ? sectionsOf(source.i,source) : [],
+          onInsert:(place,text) => onInsert(source.i,source,place,text,options.spec.name) && changed(),
+          onEdit(text,valueIssues) {
+            item.text = text
+            syncCopy()
+            checked({valueIssues})
+          }}) : reviewCard({card,top,source,reply,only:options.task==='interval',manual:options.manual,partial:!!options.spec?.skill,
+          canReplace,onCopy,cancelCopy,noteIndex,
+          // Refining applies the rules of Condense, which a skill does not follow.
+          onRefine:options.manual || options.spec.skill ? null : doRefine,onReplace(...args) {
+            return onReplace(...args,options.spec?.skill ? options.spec.name : '') && changed()
+          },onChecked:checked})
         if (options.manual) return show({flags:[]})
         item.state = 'running'
-        card.replaceChildren(top,element('p',options.task==='interval' ? 'Updating…' : 'Condensing…','aiWaiting'))
+        item.text = ''
+        syncCopy()
+        card.replaceChildren(top,element('p',options.task==='interval' ? 'Updating…' : options.spec.skill ? 'Working…' : 'Condensing…','aiWaiting'))
         card.lastChild.role = 'status'
         syncNav()
         const {signal,cleanup} = chainSignal(batchSignal)

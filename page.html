@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.anthropic.com https://api.openai.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.anthropic.com https://api.openai.com; media-src blob:; base-uri 'none'; form-action 'none'">
 <title>Folio</title>
 <style>/* styles */</style>
 </head>
@@ -30,7 +30,7 @@
   <button id="backup" data-icon="Archive">Backup</button>
   <small id="lastBackup"></small>
   <button id="trash" data-icon="Trash2">Trash</button>
-  <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. Condense with AI sends the notes you choose to Claude or OpenAI. Use fictional or de-identified information only.">Use de-identified notes only</div>
+  <div class="privacy" data-icon="ShieldCheck" title="Documents and their history are stored in this browser without app-level encryption. AI skills send the notes you choose to Claude or OpenAI. Transcribing sends a recording to OpenAI. Use fictional or de-identified information only.">Use de-identified notes only</div>
 </aside>
 <button id="shade" aria-label="Dismiss sidebar"></button>
 <main>
@@ -51,12 +51,13 @@
   <div id="tools" role="group" aria-label="Formatting"></div>
   <div id="results" hidden></div>
   <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
+  <div id="recordBar" role="region" aria-label="Dictation" hidden></div>
   <div id="compareBar" role="region" aria-label="Comparison" hidden></div>
   <div id="work">
     <div id="scroll">
       <article>
         <textarea rows="1" aria-label="Document title" id="title" placeholder="Untitled document" maxlength="160"></textarea>
-        <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="carried" hidden></button><button id="tag" aria-haspopup="dialog">Patient list</button><button id="round">Start rounding</button></div>
+        <div class="metadata"><span data-icon="CalendarDays" id="date"></span><button id="openItems" hidden></button><button id="carried" hidden></button><button id="recordings" hidden></button><button id="tag" aria-haspopup="dialog">Patient list</button><button id="round">Start rounding</button></div>
         <div id="summary" hidden></div>
         <div id="printList"></div><div id="editor"></div><div id="compared" hidden></div>
       </article>

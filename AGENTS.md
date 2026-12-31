@@ -1,6 +1,6 @@
 # Folio contributor guide for AI tools and developers
 
-Folio is a browser-only editor for personal writing and Neuro ICU rounds. Work from the extracted folder containing `package.json`. Read [README.md](README.md) for the user workflow and a fictional paste example. The application must remain usable offline from a local HTML file. Condense with AI is the only feature that uses the network.
+Folio is a browser-only editor for personal writing and Neuro ICU rounds. Work from the extracted folder containing `package.json`. Read [README.md](README.md) for the user workflow and a fictional paste example. The application must remain usable offline from a local HTML file. AI skills, which include Condense, and transcribing a dictation are the only features that use the network.
 
 ## First run
 
@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs twenty-three scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Rebuilds and runs twenty-six scenarios in each of Chromium and WebKit |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
@@ -37,6 +37,8 @@ The export command does not run the tests. Run them separately. The standalone f
 | `editor.css` | Shared colors, editor and section styling, responsive layouts and print rules |
 | `editor.js` | Tiptap setup, document state, storage, history, navigation, toolbar, actions, assignment, comments and static HTML export |
 | `rounds-paste.js` | Clipboard normalization, room and section parsing, roster matching, saved-note recognition and room comparison |
+| `tidy.js` | Typed bullets, checkboxes and problem lines as real formatting. A dash stays text |
+| `add-patients.js` | **Check patients** form for lines that may start a patient |
 | `compare.js` | Outline of a note with word positions, line and word comparison, patient pairing (`pairNotes()`), match suggestions for a new list |
 | `compare-view.js` | Read-only view of a comparison: marks on the newer note, match prompts and patients missing from it |
 | `condensed.js` | Condensed pages: clean blocks from the note, column filling, splitting, and the check that no text is missing |
@@ -47,11 +49,17 @@ The export command does not run the tests. Run them separately. The standalone f
 | `formatted.js` | Formatted export: the note as blocks of styled text, the rules for joining lines, and the check against the note |
 | `formatted-files.js` | HTML, RTF, Word and plain text writers. Each reads its own output back |
 | `formatted-view.js` | Formatted export dialog: patient choice, preview, copy and downloads |
-| `ai-notes.js` | Condense with AI: a patient's note as labelled text, its recent changes, the value check, bold text, and the replacement |
+| `ai-notes.js` | AI skills: a patient's note as labelled text, its recent changes, the value check, bold text, and the replacement |
 | `ai-agent.js` | AI guardrails: offline token/budget estimates, expanded local privacy hints, circuit-breaker rules, bounded refinement payloads and redacted run log |
-| `ai-service.js` | Tasks and their rules, services and models, timeouts, `Retry-After` parsing, usage telemetry, requests, bounded refinement, reading replies and error messages |
+| `ai-service.js` | Built-in tasks, the rules put before a saved skill (`skillTask()`), both reply shapes, services and models, timeouts, `Retry-After` parsing, usage telemetry, requests, bounded refinement, reading replies and error messages |
 | `ai-view.js` | AI request scope, request budget cap, provider settings, exact text preview, batch stop/resume, redacted run log and local review entry points |
 | `ai-review.js` | Section drafts, local checks, bounded 1-pass reflection, token/pass telemetry, final preview, copy and replacement controls |
+| `ai-text-review.js` | New text from a skill: editing, the value check, copy and insert |
+| `skills.js` | Saved skills: validation, storage, merging from a backup and reading a `SKILL.md` |
+| `skills-view.js` | **Skills** tab of Templates & snippets: list, form and import |
+| `audio-store.js` | Recordings in their own IndexedDB database, `folio-audio`, written in parts |
+| `audio-notes.js` | Microphone recorder: permission, one tab at a time, the 10 minute limit, storage failures and recovery after a reload |
+| `audio-view.js` | Recording bar and **Recordings** window: transcribing, sorting into sections, insert and deletion |
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view and its edit guard |
 | `workspace.js` | Compact version history, backup validation and merging |
@@ -81,6 +89,8 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 **Patient boundaries.** `pasteRounds()` calls `parseRounds()`. A recognized list appends outside the current note unless replacing the whole editor. Section-only pastes can insert at the caret in rounds. Unrecognized content falls through to normal editing. `recognizeSavedRooms()` handles the one-time upgrade guarded by `roomsScanned`.
 
 - Four-digit rooms and H22/G20 codes followed by a surname are important inputs. Cover tabs, single spaces, split lines, lists, tables, measurements and ordinary prose. Never infer that a repeated room number identifies the same person.
+- A line that may start a patient is a question, never a silent choice. `likelyPatient()` only adds to `check` in the result of `parseRounds()`, and `settleRounds()` applies the answers. Section names in `pasted` apply to pasted lists only, since `section()` also reads saved headings, AI text and exports.
+- Tidy formatting must keep every word, comment, room link, insertion time and carried-forward label. It never moves text to another section of a note that has headings.
 - The patient heading is an H1 with `data-band="patient"`. Numeric H2 bands map to the ordered `sections` array. Dispo and review flags use special bands. Keep prior band meanings stable when extending this list.
 - `patients()` sorts the physical ranges from `roomRanges()` in `rounding.js` for navigation. `orderRooms()` moves the whole range including subsections. Keep preamble text and numeric order such as H22-2 before H22-10. Test removal with a repeated bed and check the neighboring note.
 
@@ -91,8 +101,15 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
 - The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout. **Summary and interval history** leaves parts out before the check text is read, says so in the title and file name, and is never the starting choice.
-- Condense with AI sends only after **Send**, only the text shown, and one request for each patient (capped by the user's **Max requests per run** limit). Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else. Keep the key out of documents, backups, exports and logs.
-- Multi-patient runs enforce a per-request timeout, allow stopping remaining requests without discarding completed cards, and pause unstarted queued notes on `401`/`403` or `429` responses instead of hammering the API. The redacted **Run log** records only primitive status, timing, token and check counts — never note text, patient labels, bed numbers, comments or keys.
+- Skills live under `folio.skills.1` and in the `skills` field of a backup, never in the library: older copies reject a library entry they do not know, and the whole backup with it. `saveSkills()` keeps entries it cannot read, and a damaged skill never blocks restoring notes. Never write over skills that could not be read.
+- A saved skill adds instructions only. Folio's own rules come first in `skillTask()`, and the request limit, exact text, reply shape, value check and review are enforced in code. An imported file is text: never run a script, follow a link or load a file it names.
+- New text is checked only for values that are not in the note. Say so next to it. `insertResult()` adds below a section in one undo step, replaces nothing and refuses if the note has changed. It keeps carried-forward status.
+- Every AI skill sends only after **Send**, only the text shown, and one request for each patient (capped by the user's **Max requests per run** limit). Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else, and `media-src blob:` only plays recordings back. Keep the key out of documents, backups, exports and logs.
+- A recording belongs to a document and a heading's `patientId`, never to a bed. `identify()` sets the ID outside undo history. If the heading or document is gone, ask. Never guess from the label. Stop recording when another patient is shown while rounding.
+- Recording sends nothing. Only **Transcribe**, **Transcribe all** and **Stop & transcribe** send audio, and only to OpenAI. **Sort into sections** sends the dictated text and nothing from the note. Keep recordings and transcripts out of documents, backups, exports, print and logs. Never raise the version of the `folio` database for them, since older copies could no longer open the notes.
+- `addToSections()` adds dictated and AI text below what a section holds, in one undo step, or in place of its single blank line. Delete a recording only after the note holding its text is saved. If that save fails, keep the recording and remove **Insert**, so the text cannot go in twice.
+- Recording a bedside conversation is not allowed by this design. It needs its own decision record first (part 4B of the plan).
+- Multi-patient runs enforce a per-request timeout, allow stopping remaining requests without discarding completed cards, and pause unstarted queued notes on `401`/`403` or `429` responses instead of hammering the API. The redacted **Run log** records only primitive status, timing, token and check counts — never note text, patient labels, bed numbers, comments or keys. A saved skill is logged as `skill`, without its name or instructions.
 - **Refine flagged sections** is strictly user-initiated, previews the exact payload before sending, sends only flagged or omitted non-locked sections (never clean, excluded or repeated sections), enforces a strict schema restricted to those keys, and caps refinement at 1 pass per patient card.
 - A reply is untrusted. Check its shape, add it as text only, and use nothing from a cut-off or declined one. `complete()` keeps the original text of a section that did not come back. `compareValues()` checks numbers, dose units, comparisons, checkboxes and `***`, not wording, so never describe a note as verified. A value found only in removed text is marked `earlier`, never treated as matching the note.
 - `replaceNote()` replaces only what differs, in one undo step. Keep repeated headings and excluded sections intact. The final preview, value checks, clipboard and replacement share one selection of drafts. Untouched headings keep their times. The `condensed` metadata keeps carried-forward status, since condensing is not a review.
@@ -110,6 +127,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | --- | --- |
 | `review` | Assign, relink, move, comment lifecycle, room changes, filtering, undo, reload and export boundaries |
 | `rounds_paste` | Plain text and rich lists, section recognition, sorting, duplicate beds, saved-note migration and recovery |
+| `smart_add` | Possible patients, rooms after names, ages, doses and results that are not rooms, more section names, one-line notes, typed lists, tidying without losing words, comments, links or times |
 | `timed_edits` | Time cutoffs, styling, timestamps, undo, history, hover and touch hints |
 | `workspace` | Compact history migration, open items, text search, backup round trip, malformed backups, two-tab updates and Keep both |
 | `saving` | Moving old notes, drafts after a closed tab, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
@@ -126,6 +144,8 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `section_review` | Local and AI review, privacy hints, excluded current and earlier text, swapped values, wording cues, partial edits, clipboard, undo and reload |
 | `ai_changes` | Which earlier version is used, removed and added lines, struck-out text, unclear matches, sending without changes, earlier values, updating Interval History alone, bold section names |
 | `ai_guardrails` | Request budget cap, token estimates, expanded privacy hints, stop remaining, auth/rate-limit circuit breaker, Retry-After, timeout, bounded 1-pass reflection and redacted run log |
+| `custom_skills` | Both kinds of result, import, exact text and rules sent, text in a note kept out of the rules, value check, copy all, insert and undo, repeated beds, unusable replies, backup and restore, deleted and damaged skills |
+| `audio_notes` | Dictation with a fake microphone (a stand-in in WebKit and on narrow screens): right patient with repeated beds, sorting and undo, reload in the middle, failures and retry, exact form sent, sorting into sections, insert and undo, deletion, missing patient or document, two tabs, full storage, nothing in print, download or backup |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
 | `dashboard` | Rounding dashboard, section folds, task completion and display preferences |
 | `library` | Search, templates, snippets, pins and library backup |

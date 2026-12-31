@@ -55,7 +55,7 @@ const titleFor = key => key==='ONE-LINER' ? 'Summary' : key==='INTERVAL HISTORY'
 
 // One independent working draft per patient. Only an explicit replacement writes
 // to the editor. Copy, value checks and replacement all use the same selection.
-export function reviewCard({card,top,source,reply,only,manual,canReplace,onReplace,onCopy,cancelCopy,onRefine,noteIndex,onChecked}) {
+export function reviewCard({card,top,source,reply,only,manual,canReplace,onReplace,onCopy,cancelCopy,onRefine,noteIndex,onChecked,partial=false}) {
   const original = new Map(source.sections.map(s=>[s.key,s.text]))
   const base = only ? {sections:[]} : source
   const proposal = manual ? {sections:source.sections,kept:[]} :
@@ -67,7 +67,8 @@ export function reviewCard({card,top,source,reply,only,manual,canReplace,onRepla
     const draft = locked || toPlain(before)===text ? before : text
     return {key,before,draft,initial:draft,locked,use:before!==draft}
   })
-  let missing = proposal.kept.filter(key=>!source.excluded.has(key))
+  // A skill returns only the sections it changes, so one that is not there was not lost.
+  let missing = partial ? [] : proposal.kept.filter(key=>!source.excluded.has(key))
   let refinementsUsed = 0, refining = false, refinementNote = '', previewOpen = false
   let metaUsage = reply.usage ? {inputTokens:reply.usage.inputTokens || 0,outputTokens:reply.usage.outputTokens || 0} : null
   let totalDurationMs = reply.durationMs || 0

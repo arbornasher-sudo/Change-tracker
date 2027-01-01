@@ -1,13 +1,17 @@
 """Run with python3 test_editor.py and Playwright browsers installed.
 
 Add chromium or webkit to run one browser, for example to run both at the same time.
+Name scenarios to run only those, such as `python3 test_editor.py webkit saving carried`.
+The suite goes on after a failure and lists every failed scenario at the end.
 """
 import json
 import re
 import sys
+import traceback
 from pathlib import Path
 from tempfile import mkdtemp
-from xml.etree import ElementTree
+# The hardened parser. The Word export test reads files Folio has just written.
+from defusedxml.ElementTree import fromstring, tostring
 from zipfile import ZipFile
 from playwright.sync_api import Error, sync_playwright, expect
 
@@ -47,6 +51,9 @@ def exercise(browser, width):
     page.set_default_timeout(10000 if width<1000 else 3000)
     page.goto(url)
     expect(page.locator('.tiptap')).to_be_visible()
+    # The hosted copy installs from its manifest and icon. The file alone still opens offline.
+    assert page.evaluate("[...document.querySelectorAll('link')].map(l => l.rel+' '+l.getAttribute('href')).sort()")==[
+        'apple-touch-icon icon-180.png','manifest manifest.webmanifest']
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
     body = page.locator('.tiptap')
@@ -1324,29 +1331,35 @@ def quiet_rounding(browser,width):
     expect(tools).to_be_hidden()
     # Every section of the first patient has text.
     expect(line).to_have_count(0)
-    # Mark seen leads, then the next unseen patient does.
-    expect(button('Mark seen')).to_have_class(primary)
+    # Seen, next leads while this patient is unseen and someone unseen remains. Then the next unseen patient does.
+    expect(button('Seen, next')).to_have_class(primary)
+    expect(button('Mark seen')).not_to_have_class(primary)
     expect(button('Next unseen patient')).not_to_have_class(primary)
     # The widest time still leaves room for every button on a phone.
     page.clock.set_fixed_time(page.evaluate('new Date(new Date().setHours(22,58,0,0)).toISOString()'))
-    button('Mark seen').click()
-    expect(button('Next unseen patient')).to_have_class(primary)
-    expect(button('Next unseen patient')).to_have_text('Next unseen')
-    expect(tools).to_be_hidden()
-    page.screenshot(path=artifacts / f'folio-next-unseen-{width}.png')
-    if width<1000:
+    def phones(label):
+        page.screenshot(path=artifacts / f'folio-{label}-{width}.png')
+        if width>=1000: return
         # Fonts differ between devices, so a wide one must fit too, down to the smallest phones.
         page.evaluate("() => { const wide = new CSSStyleSheet(); wide.replaceSync('.roundMain button{letter-spacing:.08em}'); document.adoptedStyleSheets = [wide] }")
         for phone in (390,360,320):
             page.set_viewport_size({'width':phone,'height':844})
-            assert page.evaluate('document.body.scrollWidth<=innerWidth')
+            assert page.evaluate('document.body.scrollWidth<=innerWidth'),(label,phone)
             buttons = bar.locator('.roundMain button')
             # Buttons in a row share a center. A label that wraps can make one a little taller.
             rows = buttons.evaluate_all('els => { const y = els.map(e => { const r = e.getBoundingClientRect(); return (r.top+r.bottom)/2 }).sort((a,b) => a-b); return 1+y.filter((c,i) => i && c-y[i-1]>10).length }')
-            assert rows==2,(phone,rows)
-            assert buttons.evaluate_all('els => els.every(e => e.scrollWidth<=e.clientWidth && e.offsetHeight>=44)'),phone
+            assert rows==2,(label,phone,rows)
+            assert buttons.evaluate_all('els => els.every(e => e.scrollWidth<=e.clientWidth && e.offsetHeight>=44)'),(label,phone)
         page.evaluate('() => { document.adoptedStyleSheets = [] }')
         page.set_viewport_size({'width':width,'height':940})
+    # Seen, next adds a labelled button to the bar while this patient is unseen.
+    expect(button('Seen, next')).to_be_visible()
+    phones('seen-next')
+    button('Mark seen').click()
+    expect(button('Next unseen patient')).to_have_class(primary)
+    expect(button('Next unseen patient')).to_have_text('Next unseen')
+    expect(tools).to_be_hidden()
+    phones('next-unseen')
     button('Next unseen patient').click()
     expect(body.locator('h1:visible')).to_contain_text('Bed 07')
     assert headings()==['Interval history','Neuro','Review flags'],headings()
@@ -2680,9 +2693,11 @@ def formatted(browser,width):
     def docx():
         with ZipFile(download('Word (.docx)')) as file:
             assert file.testzip() is None
-            for name in file.namelist():
-                ElementTree.fromstring(file.read(name))
-            return ElementTree.fromstring(file.read('word/document.xml'))
+            def well_formed(name):
+                # No part may carry a document type declaration, so no entity can be expanded.
+                return fromstring(file.read(name), forbid_dtd=True)
+            for name in file.namelist(): well_formed(name)
+            return well_formed('word/document.xml')
     def docx_lines(tree):
         return [''.join(t.text if t.tag==word+'t' else '\t' for t in p.iter() if t.tag in (word+'t',word+'tab')) for p in tree.iter(word+'p')]
     def rtf():
@@ -2872,7 +2887,7 @@ def formatted(browser,width):
     page.evaluate(watch)
     button('Copy formatted text',dialog).click()
     expect(button('Copied',dialog)).to_be_visible()
-    outputs = [preview.inner_html(),rtf()[0],download('Web page (.html)').read_text(encoding='utf-8'),ElementTree.tostring(docx(),'unicode'),
+    outputs = [preview.inner_html(),rtf()[0],download('Web page (.html)').read_text(encoding='utf-8'),tostring(docx(),'unicode'),
         *page.evaluate('window.sent').values()]
     for output in outputs:
         for private in ['Private remark','data-','<time','2026-01-01','rgb(255, 255, 255)','FFFFFF','ffffff']:
@@ -5513,15 +5528,350 @@ def attestations(browser, width):
     page.context.close()
     print(browser.browser_type.name,'attestations passed',flush=True)
 
-scenarios = (resilience,attestations,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows)
+def new_day(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, prompt, name = page.locator('#editor .tiptap'), page.locator('#dayPrompt'), page.locator('#name')
+    def button(title,on=page):
+        return on.get_by_role('button',name=title,exact=True)
+    def open(title):
+        if width<1000 and button('Open sidebar').is_visible(): button('Open sidebar').click()
+        page.locator('nav').get_by_role('button',name=title).first.click()
+        expect(name).to_have_text(title)
+    def load(*docs):
+        seed(page,json.dumps({'docs':list(docs)}))
+    note = ('<h1 data-band="patient">Bed 04 <strong>First</strong></h1><h2 data-band="1">Neuro</h2><p>Earlier note for bed 04.</p>'
+            '<h1 data-band="patient">Bed 07 <strong>Second</strong></h1><h2 data-band="1">Neuro</h2><p>Earlier note for bed 07.</p>')
+    day = 86400000
+    now = page.evaluate('Date.now()')
+    def rounds(id,title,at):
+        return {'id':id,'folder':'NICU','created':at,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':title,'at':at,'html':note},{'title':title,'at':at-1000,'html':'<p></p>'}]}
+
+    # A rounds note last changed yesterday offers to start today's list. One changed today does not.
+    load(rounds('old','Earlier list',now-day),rounds('new','Fresh list',now))
+    open('Earlier list')
+    expect(prompt).to_be_visible()
+    expect(prompt).to_contain_text('This list was last changed yesterday.')
+    expect(button('Copy for today')).to_be_visible()
+    expect(button('Not now')).to_be_visible()
+    open('Fresh list')
+    expect(prompt).to_be_hidden()
+    open('Earlier list')
+    expect(prompt).to_be_visible()
+    # It is a bar, not a dialog, and it stays out of print and downloads.
+    page.emulate_media(media='print')
+    expect(prompt).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert 'dayPrompt' not in exported and 'Copy for today' not in exported and 'Earlier note for bed 04.' in exported
+    # Not now puts it off for that note, for the day, until the page is opened again.
+    button('Not now').click()
+    expect(prompt).to_be_hidden()
+    open('Fresh list')
+    open('Earlier list')
+    expect(prompt).to_be_hidden()
+    page.reload()
+    expect(body).to_be_visible()
+    open('Earlier list')
+    expect(prompt).to_be_visible()
+    # A historical version or a comparison on screen leaves no list to copy.
+    button('History').click()
+    page.locator('.version').last.click()
+    expect(prompt).to_be_hidden()
+    button('Close history').click()
+    expect(prompt).to_be_visible()
+    button('Document options').click()
+    button('Show what changed').click()
+    expect(page.locator('#compareBar')).to_be_visible()
+    expect(prompt).to_be_hidden()
+    page.keyboard.press('Escape')
+    expect(page.locator('#compareBar')).to_be_hidden()
+    expect(prompt).to_be_visible()
+    # A note edited today is no longer offered: the work continued in it.
+    body.locator('p').first.click()
+    page.keyboard.press('End')
+    page.keyboard.insert_text(' Continued today.')
+    expect(prompt).to_be_hidden()
+    assert saved_notes(page)['docs'][0]['versions'][0]['html'].count('Continued today.')==1
+
+    # A new day while the file stays open offers the list on screen, without changing the note.
+    open('Fresh list')
+    expect(prompt).to_be_hidden()
+    page.clock.set_fixed_time((now+day)/1000)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(prompt).to_be_visible()
+    expect(prompt).to_contain_text('This list was last changed yesterday.')
+    today = 'Rounds · '+page.evaluate("new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})")
+    button('Copy for today').click()
+    expect(name).to_have_text(today)
+    expect(prompt).to_be_hidden()
+    expect(body.locator('h1')).to_have_count(2)
+    expect(page.locator('.carriedBadge')).to_have_count(2)
+    expect(page.locator('.carriedBadge').first).to_have_text(re.compile('Carried from '))
+    # The earlier list keeps its text and, last changed yesterday, is offered on this new day.
+    # The list that was copied is not offered again today.
+    open('Earlier list')
+    expect(body).to_contain_text('Continued today.')
+    expect(prompt).to_be_visible()
+    open('Fresh list')
+    expect(prompt).to_be_hidden()
+    # A writing document is never offered.
+    load({'id':'w','folder':'Personal','created':now,'versions':[{'title':'Writing','at':now-day,'html':'<p>Older writing.</p>'}]})
+    expect(name).to_have_text('Writing')
+    expect(prompt).to_be_hidden()
+    # On a small phone the bar keeps its buttons in view.
+    load(rounds('old','Earlier list',now-day))
+    expect(name).to_have_text('Earlier list')
+    page.set_viewport_size({'width':320,'height':750})
+    expect(prompt).to_be_visible()
+    assert page.evaluate('document.body.scrollWidth <= innerWidth')
+    expect(button('Copy for today')).to_be_visible()
+    page.screenshot(path=artifacts / f'folio-new-day-{width}.png')
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'new day and copy for today passed',flush=True)
+
+def seen_next(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, bar, dialog = page.locator('#editor .tiptap'), page.locator('#roundBar'), page.locator('dialog')
+    def button(title,on=page):
+        return on.get_by_role('button',name=title,exact=True)
+    def tab(label):
+        dialog.locator('.tabs button').filter(has_text=label).click()
+    shared = 'No acute events overnight. Family updated at bedside after the imaging report was reviewed together.'
+    now = page.evaluate('Date.now()')
+    workspace = json.dumps({'docs':[{'id':'test','folder':'NICU','created':now,'rounds':True,'roomsScanned':True,
+        'versions':[{'title':'Test list','at':now,'html':
+            f'<h1 data-band="patient">Bed 04 <strong>First</strong></h1><h2 data-band="1" data-carried="{now-4*86400000}">Neuro</h2><p>Carried note still waiting.</p><h2 data-band="3">Resp</h2><p>{shared}</p>'
+            f'<h1 data-band="patient">Bed 07 <strong>Second</strong></h1><h2 data-band="3">Resp</h2><p>{shared}</p>'
+            f'<h1 data-band="patient">Bed 09 <strong>Third</strong></h1><h2 data-band="3">Resp</h2><p>Own wording for the third patient here.</p>'}]}]})
+    seed(page,workspace)
+    results, tabs = dialog.locator('.taskResults'), dialog.locator('.tabs')
+    # The Task center lists text carried for days, and text that is also in another patient's note.
+    page.locator('#summary').get_by_role('button',name='Task center',exact=True).click()
+    expect(tabs.locator('button').nth(3)).to_have_text('Carried 3+ days (1)')
+    expect(tabs.locator('button').nth(4)).to_have_text('Repeated text (1)')
+    tab('Repeated text')
+    assert results.locator('.taskLine').count()==2
+    expect(results).to_contain_text('Bed 04 · First')
+    expect(results).to_contain_text('Also in bed 07')
+    expect(results).to_contain_text('Also in bed 04')
+    expect(results.locator('.taskLine button').filter(has_text=shared)).to_have_count(2)
+    expect(results.get_by_role('button',name='Show in bed 07',exact=True)).to_have_count(1)
+    page.screenshot(path=artifacts / f'folio-repeated-text-{width}.png')
+    tab('All')
+    assert results.locator('.taskLine').count()==3
+    tab('To review')
+    assert results.locator('.taskLine').count()==1
+    expect(results).to_contain_text('4 days')
+    button('Close',dialog).click()
+
+    button('Start rounding').click()
+    room = bar.locator('.roundName')
+    step, mark = bar.get_by_role('button',name='Seen, next',exact=True), bar.get_by_role('button',name='Mark seen',exact=True)
+    expect(room).to_contain_text('Bed 04')
+    expect(step).to_be_visible()
+    assert 'primary' not in mark.get_attribute('class')
+    aged = bar.get_by_role('button',name='1 section carried 3+ days',exact=True)
+    expect(aged).to_be_visible()
+    repeat = bar.get_by_role('button',name='Same text as bed 07',exact=True)
+    expect(repeat).to_be_visible()
+    page.screenshot(path=artifacts / f'folio-seen-next-{width}.png')
+    # One more button keeps its row on a small phone.
+    page.set_viewport_size({'width':390,'height':750})
+    expect(step).to_be_visible()
+    assert bar.evaluate('el=>el.scrollWidth<=el.clientWidth') and page.evaluate('document.body.scrollWidth <= innerWidth')
+    page.set_viewport_size({'width':width,'height':940})
+    # The chip opens that view for this patient, and reviewing there clears it here.
+    aged.click()
+    expect(tabs.locator('button').nth(3)).to_have_attribute('aria-pressed','true')
+    expect(results).to_contain_text('Neuro')
+    expect(results).to_contain_text('4 days')
+    button('Mark Neuro reviewed',dialog).click()
+    expect(dialog.locator('.taskMatches .taskCount')).to_have_text('No outstanding items in this view.')
+    expect(tabs.locator('button').nth(3)).to_have_text('Carried 3+ days (0)')
+    button('Close',dialog).click()
+    expect(aged).to_have_count(0)
+
+    # One tap marks this patient seen and brings the next unseen one on screen.
+    step.click()
+    expect(room).to_contain_text('Bed 07')
+    expect(room).to_contain_text('1 seen')
+    expect(body.locator('h1:visible')).to_contain_text('Bed 07')
+    # One undo step takes the mark back and, as for Mark seen, returns to the patient it was made on.
+    # The formatting bar stays away in this view until the note is edited, so the shortcut is used
+    # from the note. Redo brings the next patient back.
+    body.locator('p:visible').first.click()
+    page.keyboard.press('ControlOrMeta+z')
+    expect(room).to_contain_text('Bed 04')
+    expect(room).to_contain_text('0 seen')
+    page.keyboard.press('ControlOrMeta+Shift+z')
+    expect(room).to_contain_text('Bed 07')
+    expect(room).to_contain_text('1 seen')
+    step.click()
+    expect(room).to_contain_text('Bed 09')
+    expect(room).to_contain_text('2 seen')
+    # The last unseen patient has nowhere to go, so Mark seen leads and Seen, next is not offered.
+    expect(step).to_have_count(0)
+    assert 'primary' in mark.get_attribute('class')
+    mark.click()
+    expect(room).to_contain_text('3 seen')
+    expect(button('Next unseen patient')).to_be_disabled()
+    assert saved_notes(page)['docs'][0]['versions'][0]['html'].count('data-seen=')==3
+
+    # From the keyboard the same button stays focused for the next patient. A fresh list starts unseen.
+    seed(page,workspace)
+    button('Start rounding').click()
+    step.focus()
+    page.keyboard.press('Enter')
+    expect(room).to_contain_text('Bed 07')
+    expect(step).to_be_focused()
+    # The chip for repeated text leads to both copies. Neither is changed.
+    bar.get_by_role('button',name='Same text as bed 04',exact=True).click()
+    expect(tabs.locator('button').nth(4)).to_have_attribute('aria-pressed','true')
+    assert results.locator('.taskLine').count()==1
+    button('Show in bed 04',dialog).click()
+    expect(dialog).to_be_hidden()
+    expect(room).to_contain_text('Bed 04')
+    assert page.evaluate('getSelection().toString()')==shared
+    assert saved_notes(page)['docs'][0]['versions'][0]['html'].count(shared)==2
+    # None of it reaches print or a download.
+    page.emulate_media(media='print')
+    expect(bar).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert exported.count(shared)==2 and all(word not in exported for word in ['Seen, next','Same text as','carried 3+ days','Also in bed'])
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'seen, next, carried days and repeated text passed',flush=True)
+
+def privacy_hints(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog = page.locator('#editor .tiptap'), page.locator('dialog')
+    def button(title,on=page):
+        return on.get_by_role('button',name=title,exact=True)
+    def option(title):
+        button('Document options').click()
+        button(title).click()
+    def sidebar():
+        if width<1000 and button('Open sidebar').is_visible(): button('Open sidebar').click()
+    now = page.evaluate('Date.now()')
+    seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':now,'rounds':True,'roomsScanned':True,
+        'versions':[{'title':'Test list','at':now,'html':
+            '<h1 data-band="patient">Bed 04 <strong>First</strong></h1><h2 data-band="1">Neuro</h2><p>Family reached at 555-123-4567 this morning.</p>'
+            '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Call the family back at 555-123-4567 tomorrow.</p></li></ul>'
+            '<h1 data-band="patient">Bed 07 <strong>Second</strong></h1><h2 data-band="1">Neuro</h2><p>Awake and conversant. Nothing to check here.</p>'}]}]}))
+    hint = dialog.locator('.privacyHint')
+    # Formatted export: the hint names the kind of identifier, never the text, and follows the choice of patients.
+    option('Export formatted text')
+    expect(hint).to_have_text('Check for possible identifying information before copying or downloading (phone number).')
+    assert '555' not in hint.inner_text()
+    page.screenshot(path=artifacts / f'folio-privacy-hint-{width}.png')
+    dialog.locator('.condensedSettings summary').click()
+    dialog.get_by_label('Bed 04 · First',exact=True).uncheck()
+    expect(hint).to_be_hidden()
+    dialog.get_by_label('Bed 04 · First',exact=True).check()
+    expect(hint).to_be_visible()
+    button('Close',dialog).click()
+    # The condensed pages and the handoff sheet say the same for what they print or copy.
+    option('Condensed PDF')
+    expect(hint).to_have_text('Check for possible identifying information before printing or copying (phone number).')
+    button('Close',dialog).click()
+    option('Handoff sheet')
+    expect(hint).to_have_text('Check for possible identifying information before printing or copying (phone number).')
+    button('Close',dialog).click()
+
+    # Typed markdown markers stay as typed in a rounds note: "- fever" can mean "no fever".
+    lists, headings = body.locator('ul,ol,blockquote').count(), (body.locator('h1').count(),body.locator('h2').count())
+    body.locator('p',has_text='Awake and conversant').click()
+    page.keyboard.press('End')
+    for line in ['- fever','* cough','> 20 mmHg','# Problem']:
+        page.keyboard.press('Enter')
+        page.keyboard.type(line)
+    for line in ['- fever','* cough','> 20 mmHg','# Problem']:
+        expect(body.locator('p',has_text=line)).to_have_count(1)
+    assert body.locator('ul,ol,blockquote').count()==lists and (body.locator('h1').count(),body.locator('h2').count())==headings
+    # Insertion times may split a line into several time elements. The words are what matter.
+    html = re.sub(r'</?time[^>]*>','',saved_notes(page)['docs'][0]['versions'][0]['html'])
+    assert all(word in html for word in ['- fever','* cough','&gt; 20 mmHg','# Problem']),html[-900:]
+
+    # The Backup window gives the browser's own storage figures and the last backup.
+    sidebar()
+    page.locator('#backup').click()
+    use, last = page.locator('#storageUse'), page.locator('#backupTime')
+    expect(use).not_to_have_text('Checking…')
+    assert 'in use.' in use.inner_text() or 'cannot report' in use.inner_text(),use.inner_text()
+    expect(last).to_have_text('No backup yet.')
+    with page.expect_download() as capture:
+        button('Download backup').click()
+    expect(page.locator('#backupNote')).to_contain_text('Unencrypted JSON download started')
+    assert '&gt; 20 mmHg' in capture.value.path().read_text(encoding='utf-8')
+    button('Close',dialog).click()
+    sidebar()
+    page.locator('#backup').click()
+    expect(last).to_have_text('Today · nothing changed since')
+    page.set_viewport_size({'width':320,'height':750})
+    assert page.evaluate('document.body.scrollWidth <= innerWidth') and dialog.evaluate('el=>el.scrollWidth<=el.clientWidth')
+    page.screenshot(path=artifacts / f'folio-storage-readout-{width}.png')
+    button('Close',dialog).click()
+    # In the narrow layout the sidebar still covers the note.
+    if width<1000 and page.locator('#sidebar').is_visible(): page.keyboard.press('Escape')
+    page.set_viewport_size({'width':width,'height':940})
+    body.locator('p',has_text='Awake and conversant').click()
+    page.keyboard.press('End')
+    page.keyboard.insert_text(' More.')
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    sidebar()
+    page.locator('#backup').click()
+    expect(last).to_have_text('Today · 1 document changed since')
+    button('Close',dialog).click()
+    # Figures as a browser with, and one without, persistent storage gives them.
+    page.add_init_script("Object.defineProperty(navigator.storage,'estimate',{value:async () => ({usage:24000000,quota:120000000000})});"
+        "Object.defineProperty(navigator.storage,'persisted',{value:async () => sessionStorage.getItem('kept')==='1'})")
+    for kept,text in [(True,'The browser will not clear it to save space.'),(False,'The browser may clear it to save space, so download backups.')]:
+        page.evaluate("kept => sessionStorage.setItem('kept',kept?'1':'0')",kept)
+        page.reload()
+        expect(body).to_be_visible()
+        sidebar()
+        page.locator('#backup').click()
+        expect(use).to_have_text('About 23 MB of 112 GB available in use. '+text)
+        button('Close',dialog).click()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
+
+scenarios = (resilience,attestations,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+
+named = {scenario.__name__:scenario for scenario in scenarios}
 
 if __name__ == '__main__':
     chosen = sys.argv[1:] or ['chromium','webkit']
+    # A browser name runs its suite. Any other name runs only that scenario, in the browsers named.
+    unknown = [name for name in chosen if name not in named and name not in ('chromium','webkit')]
+    if unknown:
+        raise SystemExit('No scenario named '+', '.join(unknown)+'. Scenarios: '+', '.join(named))
+    picked = [named[name] for name in chosen if name in named] or list(scenarios)
     print('Test artifacts in',artifacts,flush=True)
     with sync_playwright() as pw:
+        failed = []
         def run(browser,width):
-            for scenario in scenarios:
-                scenario(browser,width)
+            # A failing scenario does not hide the result of the ones after it.
+            for scenario in picked:
+                try:
+                    scenario(browser,width)
+                except BaseException:
+                    failed.append(browser.browser_type.name+' '+scenario.__name__)
+                    traceback.print_exc()
+                    print(browser.browser_type.name,scenario.__name__,'FAILED',flush=True)
                 for context in browser.contexts:
                     context.close()
         if 'chromium' in chosen:
@@ -5533,3 +5883,5 @@ if __name__ == '__main__':
             fallback = not Path(pw.webkit.executable_path).is_file() and webkit_exe.is_file()
             with pw.webkit.launch(executable_path=str(webkit_exe) if fallback else None) as webkit:
                 run(webkit,820)
+        if failed:
+            raise SystemExit('Failed: '+', '.join(failed))

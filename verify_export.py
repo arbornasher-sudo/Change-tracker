@@ -24,7 +24,8 @@ def check_files():
             if entry != 'Folio/THIRD_PARTY_NOTICES.txt':
                 assert bundle.read(entry) == (root / name.relative_to('Folio')).read_bytes(), entry
         for source in ('index.html','editor.js','backup.js','find.js','snippets.js','test_editor.py','PROGRESS.md',
-                       'THIRD_PARTY_NOTICES.txt','package-lock.json','AGENTS.md','README.md','verify_export.py'):
+                       'THIRD_PARTY_NOTICES.txt','package-lock.json','AGENTS.md','README.md','verify_export.py',
+                       'duplicates.js','manifest.webmanifest','icon-512.png','tests/node/helpers.js','tests/node/workspace.test.js'):
             assert bundle.read('Folio/'+source)
     print('Standalone build, ZIP integrity and source contents passed', flush=True)
 

@@ -7,10 +7,23 @@ The version is set in `package.json` and shown at the bottom of the **Backup** w
 ### Added
 
 - A checkbox for each patient, in the sidebar and in **Patient list**, to track which attestations are done in Epic.
+- A bar above a rounds note offers **Copy for today** when the note was last changed on an earlier day, also when the day changes while Folio stays open. **Not now** puts it off for that note for the day. Nothing is copied until you choose it.
+- **Seen, next** in the rounding bar marks the patient on screen as seen and brings the next unseen one in one tap. One Undo takes the mark back.
+- **Task center** has two more views. **Carried 3+ days** lists sections brought forward three or more days ago that still wait for review. **Repeated text** lists a block of text that appears word for word under two or more patients, and opens either copy. While rounding, amber lines lead to both from the patient on screen.
+- The **Handoff sheet**, **Condensed PDF** and **Export formatted text** windows name the kinds of direct identifiers found in the text on screen, such as a phone number or a birth date, before you copy, print or download. The check runs on the device and never shows the matching text.
+- The **Backup** window shows how much storage is in use and available, whether the browser may clear it to save space, and when the last backup was made with how many documents changed since.
+- The hosted copy can be added to an iPad home screen from Safari and then opens full screen with its own icon. The local file is unchanged.
+- Unit tests for the modules that need no page, run by `npm test` with Node's own test runner and no new dependency. A test holds every field a backup must carry.
+- The test suite can run one browser or a few scenarios by name, goes on after a failure and lists every failed scenario. GitHub Actions runs Chromium and WebKit in parallel.
 
 ### Fixed
 
 - **Resume rounding** is still there after you open another document and come back.
+- Typing `- `, `* `, `> ` or `# ` at the start of a line in a rounds note stays as typed, like a pasted dash. A test now holds this, since it depends on the insertion-time mark.
+
+### Project
+
+- The browser suite reads the Word file it exports with `defusedxml`, which refuses entity declarations. It is pinned in `requirements-dev.txt` as a second dev dependency.
 
 ## 1.0.0-rc.1 (2026-12-31)
 

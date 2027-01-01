@@ -1,6 +1,7 @@
 import { readFormatted, faithful, clean } from './formatted.js'
 import { toHtml, toClip, toPage, toRtf, toDocx, toText } from './formatted-files.js'
 import { element, action, checkbox, group, patientChoice } from './condensed-view.js'
+import { privacyKinds } from './ai-agent.js'
 
 const files = [
   ['Word (.docx)','.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',toDocx],
@@ -13,6 +14,7 @@ export function formattedForm({doc,title,onCopy,onFile}) {
   const full = readFormatted(doc), short = readFormatted(doc,true), {general,patients} = full, chosen = new Set(patients.keys())
   const form = element('div','','condensedForm'), controls = element('div','','condensedSettings')
   const problem = element('p','','condensedProblem'), preview = element('div','','condensedPreview formattedPreview')
+  const privacy = element('p','','privacyHint')
   const buttons = element('div','','formattedActions'), syncs = []
   let above = !!general.blocks.length, brief = false, blocks = []
   title = clean(title)
@@ -42,7 +44,7 @@ export function formattedForm({doc,title,onCopy,onFile}) {
       onFile(write(blocks,title+part),type,part+ending)
     }))))
 
-  controls.append(element('small','Section titles are in bold, underlined capitals. Text is joined into paragraphs, except Neuro. Check it before use.','formattedNote'))
+  controls.append(element('small','Section titles are in bold, underlined capitals. Text is joined into paragraphs, except Neuro. Check it before use.','formattedNote'),privacy)
   if (patients.length) {
     controls.append(group('Contents',...[['Full note',false],[briefName,true]].map(([name,value]) => {
       const el = action(name,() => { brief = value; update() })
@@ -71,6 +73,10 @@ export function formattedForm({doc,title,onCopy,onFile}) {
     if (!blocks.length) return show(patients.length ? 'Choose at least one patient.' : 'There is nothing to export yet.')
     show('')
     if (!entries.every(faithful)) attempt(() => { throw new Error('Text is missing') })
+    // Local hints only, on what is about to leave. Never record matches or claim that an export is de-identified.
+    const kinds = privacyKinds(toText(blocks))
+    privacy.hidden = !kinds.length
+    privacy.textContent = kinds.length ? 'Check for possible identifying information before copying or downloading ('+kinds.join(', ')+').' : ''
   }
   return {element:form,update}
 }

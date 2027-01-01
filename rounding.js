@@ -34,6 +34,10 @@ export function carryForward(tr,at) {
 export const seenToday = at => !!at && new Date(at).toDateString() === new Date().toDateString()
 const shortDate = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'})
 export const carriedLabel = at => 'Carried from '+shortDate.format(at)
+// Whole local days a carried date is behind. Sections this old are listed together in the Task center.
+export const staleAfter = 3
+export const daysCarried = (at,now=Date.now()) => Math.round((new Date(now).setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000)
+export const staleSections = (doc,now=Date.now()) => carriedSections(doc).filter(s => daysCarried(s.node.attrs.carried,now)>=staleAfter)
 
 const time = name => ({
   default:null,keepOnSplit:false,

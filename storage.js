@@ -12,6 +12,28 @@ export const local = {
   remove(key) { try { localStorage.removeItem(key) } catch { /* Nothing to remove. */ } },
   keys() { try { return Object.keys(localStorage) } catch { return [] } },
 }
+// Figures for the Backup window. The browser's numbers are rough, so they are rounded.
+export const sizeText = bytes => {
+  const units = ['B','KB','MB','GB','TB']
+  let size = Math.max(0,bytes), unit = 0
+  while (size>=1024 && unit<units.length-1) { size /= 1024; unit++ }
+  return (unit && size<10 ? size.toFixed(1) : Math.round(size))+' '+units[unit]
+}
+export function storageText({usage,quota,persisted},limited=false) {
+  if (limited) return 'Space in this browser is limited. Download backups often.'
+  if (!Number.isFinite(usage)) return 'This browser cannot report its storage use.'
+  const room = Number.isFinite(quota) && quota>0 ? ' of '+sizeText(quota)+' available' : ''
+  return 'About '+sizeText(usage)+room+' in use. '+(persisted ?
+    'The browser will not clear it to save space.' : 'The browser may clear it to save space, so download backups.')
+}
+export function backupLine({at,changed=0},limited=false,now=Date.now()) {
+  if (limited) return 'Not kept in this browser.'
+  if (!at) return 'No backup yet.'
+  const days = Math.round((new Date(now).setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000)
+  const when = days<1 ? 'Today' : days===1 ? 'Yesterday' : days+' days ago'
+  const since = changed ? (changed===1 ? '1 document' : changed+' documents')+' changed since' : 'nothing changed since'
+  return when+' · '+since
+}
 const wait = request => new Promise((resolve,reject) => {
   request.onsuccess = () => resolve(request.result)
   request.onerror = () => reject(request.error)

@@ -4,6 +4,7 @@ import { roster, matching, handoffPages } from './handoff.js'
 import { preferences, choices, bands, sectionNames, categories, fields, keys } from './export-options.js'
 import { byRoom } from './rounds-paste.js'
 import { countOf } from './compare-view.js'
+import { privacyKinds } from './ai-agent.js'
 
 function box(className,...children) {
   const node = element('div','',className)
@@ -40,6 +41,7 @@ export function exportForm({handoff,doc,byPos,onPatient,title,date,time,containe
   const controls = box('exportControls'), preview = box('exportPreview'), paper = element('style')
   const status = element('strong'), summary = element('span'), problem = element('div','','condensedProblem')
   const notice = element('div','','exportNotice'), syncs = [], compare = box('layoutResults')
+  const privacy = element('p','','privacyHint')
   const print = action('Print / Save as PDF',() => { if (valid()) window.print(); else fail() },'primary')
   const whole = action('Print full notes',onFull,'primary')
   const copy = action('Copy',() => copyTo(false),'primary'), plain = action('Copy plain text',() => copyTo(true))
@@ -433,7 +435,7 @@ export function exportForm({handoff,doc,byPos,onPatient,title,date,time,containe
     review.ariaExpanded = String(!omissions.hidden)
   })
   const footer = box('exportFooter',row(reset,status,summary,review),actions)
-  const form = box('exportForm',controls,box('exportCanvas',toolbar,notice,omissions,problem,preview),footer)
+  const form = box('exportForm',controls,box('exportCanvas',toolbar,notice,omissions,problem,privacy,preview),footer)
   document.head.append(paper)
 
   function clear() {
@@ -446,7 +448,7 @@ export function exportForm({handoff,doc,byPos,onPatient,title,date,time,containe
     status.textContent = zoomLabel.textContent = ''
     copy.textContent = 'Copy'
     plain.textContent = 'Copy plain text'
-    print.hidden = copy.hidden = plain.hidden = whole.hidden = true
+    print.hidden = copy.hidden = plain.hidden = whole.hidden = privacy.hidden = true
     locate()
   }
   function showProblem(text) {
@@ -556,6 +558,10 @@ export function exportForm({handoff,doc,byPos,onPatient,title,date,time,containe
       }
       if (!verify()) return fail()
       snapshot = container.innerHTML
+      // Local hints only, on the pages as drawn. Never record matches or claim that an export is de-identified.
+      const kinds = privacyKinds(container.textContent)
+      privacy.hidden = !kinds.length
+      privacy.textContent = kinds.length ? 'Check for possible identifying information before printing or copying ('+kinds.join(', ')+').' : ''
       status.textContent = countOf(container.children.length,'page')
       print.hidden = false
       if (handoff) copy.hidden = plain.hidden = false

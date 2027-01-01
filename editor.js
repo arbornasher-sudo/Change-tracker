@@ -21,6 +21,7 @@ import {
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
   ChevronLeft, CircleCheck, Circle, LockKeyhole, ChevronUp, TextSelect, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles, Mic,
+  Hourglass,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections, sectionOrder } from './samples.js'
@@ -28,7 +29,7 @@ import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './works
 import { protect, unlock, isProtected } from './backup.js'
 import { insertSnippet as previewSnippet } from './snippets.js'
 import { matches, noteFinder } from './find.js'
-import { createStore } from './storage.js'
+import { createStore, storageText, backupLine } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline, bandName } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
@@ -41,7 +42,8 @@ import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
 import { patientList, trackPatient } from './patient-list.js'
-import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound } from './rounding.js'
+import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
+import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
@@ -409,6 +411,7 @@ function showPage(index=0) {
   })
   syncRounds()
   updateCensus()
+  offerToday()
   dictation.follow()
   renderComments()
   refreshTools(editor)
@@ -973,11 +976,13 @@ function progress() {
   if (census?.doc===doc && census.day===day) return census
   const physical = roomRanges(doc), rows = [...physical].sort(byRoom)
   const general = {issue:'General'}, groups = [general,...rows]
-  const items = openItems(), waiting = carriedSections(doc)
+  const items = openItems(), waiting = carriedSections(doc), stale = staleSections(doc), repeats = repeatedBlocks(doc)
   const byPos = new Map()
   for (const room of groups) {
     room.items = []
     room.waiting = []
+    room.stale = []
+    room.repeats = repeatsIn(repeats,room.pos)
     room.name = room===general ? 'General' : 'Bed '+room.bed+' · '+room.issue
     byPos.set(room.pos,room)
   }
@@ -990,8 +995,9 @@ function progress() {
     owner.items.push(item)
   }
   for (const section of waiting) byPos.get(section.bed)?.waiting.push(section)
+  for (const section of stale) byPos.get(section.bed)?.stale.push(section)
   const seen = rows.filter(p=>seenToday(p.seen)).length
-  census = {doc,day,rows,physical,groups,items,waiting,seen,byPos}
+  census = {doc,day,rows,physical,groups,items,waiting,stale,repeats,seen,byPos}
   return census
 }
 function resumeRoom() {
@@ -1044,6 +1050,7 @@ function attestBox({pos,bed,issue,label,attested}) {
 }
 function updateCensus() {
   if (!rounds) return
+  offerToday()
   const {rows,physical,items,waiting} = progress()
   $('#tag').replaceChildren(icon(ClipboardList),'Patient list ('+rows.length+')',icon(ChevronDown))
   const count = items.length
@@ -1142,6 +1149,30 @@ window.addEventListener('focus',checkDay)
 document.addEventListener('visibilitychange',checkDay)
 setInterval(checkDay,30000)
 
+// A rounds note last changed on an earlier day can start today's list. The choice is offered
+// once a day for each note, when it opens and when the day changes. Nothing is copied until it is made.
+const dayOffered = new Set()
+function offerToday() {
+  const prompt = $('#dayPrompt'), day = new Date().toDateString()
+  const at = current && rounds && !preview && !comparing ? latest(current).at : 0
+  const key = current?.id+' '+day
+  const earlier = !!at && at<new Date().setHours(0,0,0,0) && !dayOffered.has(key)
+  prompt.hidden = !earlier
+  if (!earlier || prompt.dataset.for===key) return
+  prompt.dataset.for = key
+  prompt.replaceChildren(element('span','This list was last changed '+daysAgo(at)+'. Copy it to start today’s rounds.'),
+    button('Copy for today',Copy,() => { dayOffered.add(key); copyRounds() }),
+    button('Not now',null,() => { dayOffered.add(key); offerToday() }))
+}
+function copyRounds() {
+  const {tr,schema} = editor.state
+  // The Carried from date is the day of this note's last change.
+  const html = getHTMLFromFragment(carryForward(tr,latest(current).at).doc.content,schema)
+  const copy = makeDoc(current.folder,roundsName(),html,true)
+  if (current.layout) copy.layout = current.layout.slice()
+  newDoc(current.folder,copy)
+}
+
 // Unchecked tasks, *** placeholders and review flags, in room order.
 function openItems() { return collectItems(editor.state.doc) }
 function tabRow(entries,selected,change) {
@@ -1232,9 +1263,10 @@ function newTask(only=null,back) {
 function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
   const snapshot = progress()
   const groups = only===null ? snapshot.groups : [snapshot.byPos.get(only)].filter(Boolean)
-  const {items,waiting} = only===null ? snapshot : groups[0] || {items:[],waiting:[]}
+  const {items,waiting,stale,repeats} = only===null ? snapshot : groups[0] || {items:[],waiting:[],stale:[],repeats:[]}
   const refresh = ()=>taskCenter(mode,only,filter)
-  const tabs = tabRow([['all','All'],['open','Open items ('+items.length+')'],['review','To review ('+waiting.length+')']],
+  const tabs = tabRow([['all','All'],['open','Open items ('+items.length+')'],['review','To review ('+waiting.length+')'],
+    ['stale','Carried '+staleAfter+'+ days ('+stale.length+')'],['repeats','Repeated text ('+repeats.length+')']],
     mode,key=>taskCenter(key,only,{query:filter.query,kind:''}))
   const controls = element('div','','taskFilters')
   const query = element('input',''), kind = element('select','')
@@ -1246,7 +1278,7 @@ function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
   for (const [key,label] of [['','All types'],['task','Checklist tasks'],['placeholder','Placeholders'],['flag','Review flags']])
     kind.add(new Option(label,key))
   kind.value = filter.kind
-  kind.hidden = mode==='review'
+  kind.hidden = !['all','open'].includes(mode)
   controls.append(query,kind)
   if (!preview && snapshot.rows.length) controls.append(button('Add task',Plus,()=>newTask(only,refresh)))
   const results = element('div','','taskResults')
@@ -1269,11 +1301,14 @@ function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
     let total = 0
     for (const room of groups) {
       const matches = text=>(room.name+' '+text).toLowerCase().includes(term)
-      const open = mode==='review' ? [] : room.items.filter(item=>
+      const lists = {open:['items'],review:['waiting'],stale:['stale'],repeats:['repeats']}[mode] || ['items','waiting','repeats']
+      const open = !lists.includes('items') ? [] : room.items.filter(item=>
         (!kind.value || item.types.includes(kind.value)) && matches(bandName(item.band)+' '+item.text))
-      const pending = mode==='open' || kind.value ? [] : room.waiting.filter(s=>matches(s.name))
-      if (!open.length && !pending.length) continue
-      total += open.length+pending.length
+      const pending = !lists.includes('waiting') || kind.value ? [] : room.waiting.filter(s=>matches(s.name))
+      const aged = lists.includes('stale') && !kind.value ? room.stale.filter(s=>matches(s.name)) : []
+      const again = lists.includes('repeats') && !kind.value ? room.repeats.filter(g=>matches(g.text)) : []
+      if (!open.length && !pending.length && !aged.length && !again.length) continue
+      total += open.length+pending.length+aged.length+again.length
       const group = element('section','','openGroup')
       group.append(element('h3',room.name))
       for (const item of open) {
@@ -1297,10 +1332,12 @@ function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
         row.append(label)
         group.append(row)
       }
-      for (const s of pending) {
+      const carried = [...pending,...aged]
+      for (const s of carried) {
         const row = element('div','','taskLine')
-        const link = button(s.name,ChevronRight,()=>jump(s.pos))
-        link.append(element('small',carriedLabel(s.node.attrs.carried)))
+        const link = button(s.name,ChevronRight,() => jump(s.pos))
+        const days = daysCarried(s.node.attrs.carried)
+        link.append(element('small',carriedLabel(s.node.attrs.carried)+(days>=staleAfter ? ' · '+countOf(days,'day') : '')))
         row.append(link)
         if (!preview) row.append(button('Mark '+s.name+' reviewed',Check,()=>{
           showRoom(s.pos)
@@ -1309,14 +1346,29 @@ function taskCenter(mode='all',only=null,filter={query:'',kind:''}) {
         },true))
         group.append(row)
       }
-      if (pending.length && !preview && clear.hidden) {
+      if (carried.length && !preview && clear.hidden) {
         const all = button('Mark all reviewed',Check,()=>{
-          showRoom(pending[0].pos)
-          markReviewed(pending.map(s=>s.pos))
+          showRoom(carried[0].pos)
+          markReviewed(carried.map(s => s.pos))
         })
         all.ariaLabel = 'Mark all reviewed for '+room.name
         all.className = 'reviewAll'
         group.append(all)
+      }
+      // The same text in another patient's note. Both copies can be opened from here; neither is changed.
+      for (const g of again) {
+        const row = element('div','','taskLine')
+        const mine = g.blocks.find(b => b.pos===room.pos), others = elsewhere(g,room.pos)
+        const link = button(g.text.replace(/\s+/g,' ').slice(0,160),ChevronRight,() => reveal(mine))
+        link.title = 'Go to this text'
+        link.append(element('small','Also in '+[...new Set(others.map(b => 'bed '+b.bed))].join(', ')))
+        row.append(link)
+        for (const other of others) if (!preview) {
+          const show = button('Show in bed '+other.bed,BedDouble,() => reveal(other),true)
+          show.title = 'Show the copy in the other note'
+          row.append(show)
+        }
+        group.append(row)
       }
       results.append(group)
     }
@@ -1425,6 +1477,18 @@ function renderRound() {
   talk.disabled = !!dictation.clip
   const main = element('div','','roundMain')
   const unseen = [...rows.slice(at+1),...rows.slice(0,at)].find(p=>!seenToday(p.seen))
+  // One tap marks this patient seen and brings the next unseen one on screen.
+  const step = !seen && unseen ? action('Seen, next',CircleCheck,() => {
+    const keyboard = roundBar.contains(document.activeElement)
+    commitReview(editor.state.tr.setNodeAttribute(room.pos,'seen',Date.now()).setMeta('seenMark',true))
+    moveRound(unseen.pos)
+    // Back to the same button for the next patient, or to Mark seen when it is the last unseen one.
+    if (keyboard) (roundBar.querySelector('[data-action="seenNext"]') || roundBar.querySelector('[data-action="seen"]'))?.focus()
+  },'seenNext') : null
+  if (step) {
+    step.className = 'primary nextUnseen'
+    mark.className = 'seenButton'
+  }
   // Once this patient is seen, the way to the next unseen one leads.
   const skip = action('Next unseen patient',SkipForward,()=>moveRound(unseen.pos),'unseen',true)
   skip.disabled = !unseen
@@ -1432,7 +1496,7 @@ function renderRound() {
     skip.className = 'primary nextUnseen'
     skip.append(element('span','Next unseen'))
   }
-  main.append(back,name,next,talk,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),mark,skip,
+  main.append(back,name,next,talk,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),mark,skip,...(step ? [step] : []),
     action('End rounding',X,()=>{ ended=true; moveRound(null) },'end',true))
   const items = element('div','','roundItems')
   for (const item of room.items) {
@@ -1446,11 +1510,23 @@ function renderRound() {
       () => markReviewed(waiting.map(s => s.pos)))
     items.append(review)
   }
+  if (room.stale.length) {
+    const aged = button(countOf(room.stale.length,'section')+' carried '+staleAfter+'+ days',Hourglass,() => taskCenter('stale',room.pos))
+    aged.title = 'Sections carried from '+staleAfter+' or more days ago that are still waiting for review'
+    items.append(aged)
+  }
+  for (const group of room.repeats.slice(0,2)) {
+    const again = button('Same text as '+[...new Set(elsewhere(group,room.pos).map(b => 'bed '+b.bed))].join(', '),Copy,
+      () => taskCenter('repeats',room.pos))
+    again.title = 'This text is also in another patient’s note. Check that it is in the right place.'
+    items.append(again)
+  }
+  if (room.repeats.length>2) items.append(button((room.repeats.length-2)+' more repeated',Copy,() => taskCenter('repeats',room.pos)))
   const recordings = dictation.waiting()
   if (recordings) items.append(button(countOf(recordings,'recording')+' waiting',Mic,() => dictation.review()))
   roundBar.replaceChildren(main)
   if (items.childElementCount) roundBar.append(items)
-  if (focus) roundBar.querySelector(`[data-action="${focus}"]`)?.focus()
+  if (focus) (roundBar.querySelector(`[data-action="${focus}"]`) || (focus==='seenNext' && roundBar.querySelector('[data-action="seen"]')))?.focus()
 }
 $('#round').prepend(icon(Stethoscope))
 $('#round').onclick = () => startRound()
@@ -2148,6 +2224,14 @@ $('#backup').onclick = () => {
   const panel = $('#backupPanel').content.firstElementChild.cloneNode(true)
   const choices = panel.querySelector('.backupChoices'), form = panel.querySelector('form')
   const picker = choices.querySelector('input'), note = panel.querySelector('#backupNote')
+  const use = panel.querySelector('#storageUse'), last = panel.querySelector('#backupTime')
+  // The browser's own figures, so that a full or cleared store is no surprise.
+  last.textContent = backupLine({at:store.lastBackup,changed:workspace.docs.filter(d => store.lastBackup && latest(d).at > store.lastBackup).length},
+    store.limited)
+  use.textContent = storageText({},store.limited)
+  if (!store.limited) Promise.all([navigator.storage?.estimate?.(),navigator.storage?.persisted?.().catch(() => false)])
+    .then(([estimate,persisted]) => { if (active()) use.textContent = storageText({usage:estimate?.usage,quota:estimate?.quota,persisted}) })
+    .catch(() => { if (active()) use.textContent = storageText({}) })
   const [password,confirm] = form.querySelectorAll('input')
   const [back,submit] = form.querySelectorAll('button')
   const protectButton = panel.querySelector('#protectBackup'), plain = panel.querySelector('#plainBackup')
@@ -2412,12 +2496,8 @@ $('#more').onclick = e => {
       },
     })),
     option(rounds ? 'Copy rounds for today' : 'Duplicate document',Copy,() => {
-      const name = rounds ? roundsName() : nameOf(latest(current))+' copy'
-      const {tr,schema} = editor.state
-      const html = rounds ? getHTMLFromFragment(carryForward(tr,latest(current).at).doc.content,schema) : editor.getHTML()
-      const copy = makeDoc(current.folder,name,html,rounds)
-      if (rounds && current.layout) copy.layout = current.layout.slice()
-      newDoc(current.folder,copy)
+      if (rounds) return copyRounds()
+      newDoc(current.folder,makeDoc(current.folder,nameOf(latest(current))+' copy',editor.getHTML()))
     }),
     option('Move to '+(current.folder==='NICU'?'Personal':'NICU'),FolderInput,() => {
       current.folder = current.folder==='NICU'?'Personal':'NICU'

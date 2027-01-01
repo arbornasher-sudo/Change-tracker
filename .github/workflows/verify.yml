@@ -9,10 +9,41 @@ on:
 permissions:
   contents: read
 
+# One browser per runner, so the two suites run at the same time and report separately.
+# A failing scenario is named in the summary, and can be run alone with
+# `python3 test_editor.py <browser> <scenario>`.
 jobs:
-  standalone:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python3 -m pip install -r requirements-dev.txt
+      - run: python3 -m playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run test:unit
+      - run: npm run build
+      - run: python3 test_editor.py ${{ matrix.browser }}
+      - name: Check that the committed standalone build is current
+        run: git diff --exit-code --stat -- index.html
+
+  # The handoff files, once both suites pass.
+  standalone:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +57,4 @@ jobs:
       - run: npm ci
       - run: python3 -m pip install -r requirements-dev.txt
       - run: python3 -m playwright install --with-deps chromium webkit
-      - run: npm run release:check
-      - name: Check that the committed standalone build is current
-        run: git diff --exit-code --stat -- index.html
+      - run: npm run export && python3 verify_export.py

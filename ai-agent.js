@@ -1,11 +1,12 @@
-import { intervalKey } from './ai-notes.js'
-
 // Hard guardrails for AI runs: bounded steps, request caps, timeouts and redacted telemetry.
+// This module needs no page, so it is checked by the Node tests.
 export const MAX_REFINEMENTS = 1
 export const DEFAULT_MAX_REQUESTS = 10
 export const REQUEST_LIMITS = [1, 3, 5, 10, 20, 50]
 export const HIGH_TOKEN_WARN = 6000
 export const REQUEST_TIMEOUT_MS = 90000
+// The one section a refinement may change together with the lines that changed since the earlier note.
+export const intervalKey = 'INTERVAL HISTORY'
 
 // Fast offline approximation (~4 chars/token) used before sending.
 export const estimateTokens = text => (text ? Math.ceil(text.length / 4) : 0)

@@ -3,12 +3,13 @@ import { dispoLabel, outline, pairNotes, lineRuns } from './compare.js'
 import { noteParts } from './condensed.js'
 import { linesOf, cut, layout } from './formatted.js'
 import { section } from './rounds-paste.js'
+import { intervalKey } from './ai-agent.js'
 
 // Section names used in requests, with the band each one has in the note.
 const bands = new Map([['ONE-LINER',null],...['INTERVAL HISTORY','NEURO','CV','RESP','RENAL/GU','GI','ENDO','HEME','ID','L/D/A']
   .map((key,i) => [key,String(i)]),['DISPO','dispo'],['REVIEW FLAGS','flags']])
 export const sectionKeys = [...bands.keys()]
-export const intervalKey = 'INTERVAL HISTORY'
+export { intervalKey }
 export const changesTitle = 'CHANGES SINCE EARLIER NOTE'
 // The kind of section a name in a reply stands for, as in statusSections().
 export const bandOf = key => bands.get(key) ?? 'patient'

@@ -186,7 +186,7 @@ dialog::backdrop{background:#1628224d}
   :root{background:white}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   html,body,main,#work,#scroll,article{display:block!important;overflow:visible!important;height:auto;min-height:0;padding:0!important;margin:0!important;background:white;border:0;box-shadow:none;max-width:none}
-  #sidebar,#shade,header,#banner,#tools,#versions,#toast,#tag,#openItems,#carried,#recordings,#round,#roundBar,#recordBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
+  #sidebar,#shade,header,#banner,#tools,#versions,#toast,#tag,#openItems,#carried,#recordings,#round,#roundBar,#dayPrompt,#recordBar,dialog,#popup,#printList td:nth-child(3),#printList svg{display:none!important}
   .rounds #printList{display:block}
   .rounds .metadata{border-bottom:2px solid #ffd966;margin-bottom:10px;padding-bottom:8px}
   #title{font:700 18pt Arial;letter-spacing:0}
@@ -593,6 +593,10 @@ dialog.condensed{width:min(1100px,95vw)}
 #banner span:first-child{flex:1 1 260px}
 #banner button{background:white;border:1px solid #d9d2b4;font-weight:550}
 #lastBackup{flex:none;color:var(--muted);font-size:12px;padding:0 9px 6px 36px}
+/* A rounds note from an earlier day can start today's list */
+#dayPrompt{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;flex:none;padding:8px 28px;background:#eef6f1;border-bottom:1px solid #d5e7db;color:#375649;font-size:13.5px;line-height:1.45}
+#dayPrompt span:first-child{flex:1 1 240px}
+#dayPrompt button{background:white;border:1px solid #cadfd1;font-weight:550}
 #oldCopy{border-top:1px solid var(--line);margin-top:16px}
 #oldCopy:empty{display:none}
 @media(max-width:1020px){#banner{padding:8px 16px}#banner button{min-height:41px}}
@@ -695,7 +699,7 @@ dialog.overview{width:min(660px,96vw)}
 }
 @media screen and (max-width:1020px),screen and (pointer:coarse){
   #sidebar{overflow:auto}
-  #sidebar button,header button,#tools button,#contents button,#popup button,#summary button,.metadata button,#banner button,.roundItems button,.blankLine button{min-height:44px!important}
+  #sidebar button,header button,#tools button,#contents button,#popup button,#summary button,.metadata button,#banner button,#dayPrompt button,.roundItems button,.blankLine button{min-height:44px!important}
   #tools button,header button{min-width:44px;padding:0 6px}
   #tools{gap:1px;height:54px;padding:0 6px}
   #tools i{margin:0 2px}
@@ -719,6 +723,8 @@ dialog.overview{width:min(660px,96vw)}
   #status{margin-right:auto}
   #banner{padding:7px 10px;line-height:1.35;font-size:12px}
   #banner span:first-child{flex-basis:100%}
+  #dayPrompt{padding:7px 10px;font-size:12px}
+  #dayPrompt span:first-child{flex-basis:100%}
   .rounds .metadata #date{flex-basis:100%}
   #summary,.rounds .metadata{gap:4px}
   #summary{padding:5px 0 10px}
@@ -755,7 +761,7 @@ dialog.overview{width:min(660px,96vw)}
   .dark :is(header,#tools,#sidebar,article,#popup,dialog,#roundBar,#compareBar,#versions,#comments,.outlined,.search,.aiPreview,.aiNote,.commentCard,.version){background:#1c2825;color:var(--ink);border-color:var(--line)}
   .dark :is(#tools button,.folder button,#carried,.version small,.rounds .tiptap p[data-band=dispo],.rounds .tiptap [data-band=flags]+p){color:var(--ink)}
   .dark :is(button.primary,#exports,.metadata #round,#commentsToggle b){background:#196b55;color:white}
-  .dark :is(.beds b,#banner,#banner button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.addRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
+  .dark :is(.beds b,#banner,#banner button,#dayPrompt,#dayPrompt button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.addRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
   .dark #contents :is(input,textarea,select,.linkedPassage){background:#17221f;color:var(--ink);border-color:var(--line)}
   .dark #contents :is(.attention,small.duplicate),.dark #status.warning,.dark #contents [role=alert]{color:#ffba97}
   .dark .rounds .tiptap h2[data-band]{color:var(--ink);background:color-mix(in srgb,var(--band) 22%,#314039);border-left-color:color-mix(in srgb,var(--band) 60%,white)}
@@ -874,6 +880,7 @@ dialog.exportDialog{width:min(1320px,97vw);max-width:97vw;max-height:96dvh;paddi
 .exportPreview{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px}
 .exportPreview .previewPage{max-width:none}
 .exportNotice:not(:empty),.omittedList,#contents .exportCanvas .condensedProblem:not([hidden]){padding:10px 14px;line-height:1.5;background:#fff8e5;overflow:auto;max-height:30%}
+#contents .exportCanvas .privacyHint:not([hidden]){flex:none;margin:0;padding:10px 14px;border-radius:0}
 .exportFooter{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--line)}
 .exportFooter strong{margin:0 5px}
 .exportFooter .exportRow:last-child{margin-left:auto}
@@ -1196,6 +1203,9 @@ dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dv
 .backupPanel .outlined{color:var(--green)}
 .backupChoices>button+button{margin:10px 0 6px}
 .restoreBlock{border-top:1px solid var(--line);padding-top:16px}
+.storageReadout{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:16px 0 0;font-size:13px}
+.storageReadout dt{color:var(--muted);font-weight:600}
+.storageReadout dd{margin:0;overflow-wrap:anywhere}
 .backupPanel label{font-weight:600;font-size:13px}
 .backupPanel label input{font-weight:400}
 .backupActions{display:grid;grid-template-columns:auto 1fr;gap:10px}

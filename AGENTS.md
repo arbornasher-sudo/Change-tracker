@@ -22,12 +22,15 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Rebuilds and runs thirty-three scenarios in each of Chromium and WebKit |
-| Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. |
+| Run the complete suite | `npm test` | Runs the unit tests, rebuilds, then runs thirty-six scenarios in each of Chromium and WebKit |
+| Run the unit tests alone | `npm run test:unit` | Node's own test runner over the modules that need no page, in `tests/node/`. No browser and no new dependency |
+| Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. Name scenarios to run only those, as in `python3 test_editor.py webkit saving carried`. The suite goes on after a failure and names every failed scenario at the end. |
 | Verify handoff files | `python3 verify_export.py` after export | Checks packaged source and offline editing in two clean browser profiles |
 | Produce handoff files | `npm run export` | Rebuilds and writes `exports/Folio.html` and `exports/Folio-source.zip` |
 
 The export command does not run the tests. Run them separately. The standalone file appends third-party notices to the generated app. The ZIP supplies those notices in a text file. If a source or fixture is added, update the explicit file list in `export.py`. The export stops if an imported source is missing from it.
+
+The unit tests in `tests/node/` import the page-free modules directly and build notes with the editor's schema from `helpers.js`. A module that needs `document` when it loads cannot be tested there, which is why `formatted.js` is not. Keep a constant that both a page module and a guardrail need in a page-free module, as `intervalKey` lives in `ai-agent.js`.
 
 ## Find the owning code
 
@@ -63,6 +66,7 @@ The export command does not run the tests. Run them separately. The standalone f
 | `audio-view.js` | Recording bar and **Recordings** window: transcribing, sorting into sections, insert and deletion |
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view, its line of blank sections and its edit guard |
+| `duplicates.js` | Blocks of 40 characters or more that appear word for word under two or more patients |
 | `workspace.js` | Compact version history, backup validation and merging |
 | `snippets.js` | Explicit reusable text, preview, safe inline insertion and Personal documents |
 | `find.js` | In-note search, scope, editor decorations and keyboard navigation |
@@ -73,6 +77,9 @@ The export command does not run the tests. Run them separately. The standalone f
 | `annotations.js` | Comment and room-link marks, range collection, room badges and clipboard filtering |
 | `build.js` | esbuild entry point and CSS/JS injection into the shell |
 | `test_editor.py` | Browser regressions, synthetic clipboard input, storage migration fixture and screenshots |
+| `tests/node/` | Unit tests for the modules that need no page. `helpers.js` builds notes with the editor's schema, and `workspace.test.js` holds every field a backup must carry |
+| `manifest.webmanifest`, `make_icons.py` | Let the hosted copy be added to a home screen. The script draws the three icons from the brand mark in `page.html` |
+| `vercel.json` | Hosted build: rebuilds, then copies the standalone file, manifest and icons into `dist/` |
 | `.superdesign/design-system.md` | Visual direction. Use the current CSS for exact values. |
 
 Edit the source files. A rebuild overwrites any direct changes to `index.html`. Keep runtime dependencies bundled, use Lucide icons already installed and preserve the content security policy in `page.html`. Keep `package.json` and `package-lock.json` in sync.
@@ -89,6 +96,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - The old `folio.workspace.1` value is copied and compared in one transaction, and never changed. Only the user removes it, after a backup. Never clear storage as a migration strategy. Exercise upgrades on synthetic old workspaces, retaining the original version.
 - After a move, never fall back to the old value: it would show stale notes as current. Browsers without IndexedDB stay on it, and `store.limited` is true.
 - Both backup formats go through the same `readBackup()` validation. Encrypted v1 fixes PBKDF2-SHA-256 at 600,000 iterations and AES-256-GCM with a fresh salt and IV. Never persist passwords or downgrade a failed encrypted download to a plain one. Use `restoreMissing()` for atomic, insert-only imports.
+- The **Backup** window reads its figures from `navigator.storage.estimate()` and `persisted()`, through `storageText()` and `backupLine()` in `storage.js`. It measures nothing itself and says so when the browser cannot report. The last-backup time is this browser's own, so a backup made elsewhere does not count.
 - `readBackup()` treats a backup file as untrusted and copies known fields only. It skips an entry it cannot read and counts it in `unreadable`, and the count is always shown. Add any new document field there. `mergeDocs()` must never replace a local document.
 - Use ProseMirror transactions for content changes. Preserve selection across toolbar and dialog actions, keep a user action undoable in one step and check redo. Document positions are transient. Recalculate them after sorting or replacing text.
 
@@ -102,6 +110,9 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
 - `attestBox()` stores a tick in the patient heading's `data-attested` as the bed and issue it was made on. `roomRanges()` counts it only while that text still matches, so a tick cannot pass to another patient. `carryForward()` clears it for a new day. Strip it on copy, paste and download, like seen status.
+- **Seen, next** shows only while the patient on screen is unseen and an unseen patient remains. It is Mark seen's transaction followed by a move, so the mark is one undo step, and undo returns to the patient whose mark was undone. The `seenNext` and `seen` `data-action` keys bring focus back to the same button for the next patient, or to Mark seen on the last unseen one.
+- `offerToday()` offers **Copy for today** once a day for each rounds note whose newest version is from an earlier day: when the note opens, when the census updates and when `checkDay()` sees a new day. It needs a list on screen, so a historical version or a comparison shows nothing. Nothing is copied until the user chooses it. `copyRounds()` writes a new document with `carryForward()` on the day of that note's last change and leaves the old one in place.
+- `staleSections()` counts whole local days from `data-carried`. `repeatedBlocks()` in `duplicates.js` compares blocks of 40 characters or more across patients, list items one by one, and ignores headings and text repeated inside one note. Both are listed in the Task center and as chips while rounding. Both only point at text; neither changes it.
 - The one-patient view hides other notes with decorations. `filterTransaction` rejects edits that reach them. An intentional change elsewhere needs `sortRooms`, `patientTemplate` or `wholeRooms` metadata.
 - Blank sections are hidden on screen only while rounding, and the same guard rejects edits that reach them. They are chosen when a patient opens. After that they only come back, so a section emptied while someone works in it stays. Call `unfoldAt()` before putting the caret or new text in a section. Leave the `blankLine` widget and `blankSection` class out of print and downloads.
 - `compareNotes()` pairs patients on room and heading together, or on the same stable ID with the same heading. A room alone, a retyped heading and repeated entries must be confirmed by the user. `suggestMatches()` suggests only room and name together. Never remove a note because it is missing from a pasted list.
@@ -109,10 +120,12 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 - Export patient keys are document indices, since beds repeat. Start with all patients, all PDF sections and the standard handoff fields. Apply section filters to the source before computing check text. Never persist selections, overrides, temporary titles or patient information in preferences. Keep added page labels and clipboard markup separate from the note.
 - Condensed pages must pass `complete()` before they print. It compares them with text read from the document, not from the drawn blocks. If it fails, remove `printCondensed` so any print command gives the full notes. Never clip or shrink text to fit. Everything Folio adds to a page has the class `added`.
 - The formatted export must pass `faithful()`, and each writer must pass `check()` on its finished output, before anything is copied or downloaded. Text Folio adds is marked `added`. Note text it leaves out, such as a typed bullet, is marked `dropped`, so neither can hide a lost word. Never remove a typed dash, since it can mean minus or "negative for". Only the Neuro section keeps its own layout. **Summary and interval history** leaves parts out before the check text is read, says so in the title and file name, and is never the starting choice.
+- `privacyKinds()` names the kinds of direct identifiers found in the text on screen of the three export windows, never the matching text. It is read again when the patient choice changes. It is a reminder to check, not proof that a note is de-identified, so never describe a note as de-identified because of it.
 - Skills live under `folio.skills.1` and in the `skills` field of a backup, never in the library: older copies reject a library entry they do not know, and the whole backup with it. `saveSkills()` keeps entries it cannot read, and a damaged skill never blocks restoring notes. Never write over skills that could not be read.
 - A saved skill adds instructions only. Folio's own rules come first in `skillTask()`, and the request limit, exact text, reply shape, value check and review are enforced in code. An imported file is text: never run a script, follow a link or load a file it names.
 - New text is checked only for values that are not in the note. Say so next to it. `insertResult()` adds below a section in one undo step, replaces nothing and refuses if the note has changed. It keeps carried-forward status.
 - Every AI skill sends only after **Send**, only the text shown, and one request for each patient (capped by the user's **Max requests per run** limit). Keep comments, headings, bed numbers, room labels and times out of it. The only history sent is the lines `readChanges()` finds between the note and `noteADayAgo()` in `editor.js`. A patient without a clear pair gets none, and the dialog says so. Filter both current and earlier text by section before rendering the request. Local review never contacts a service. `connect-src` in `page.html` lists the two services and nothing else, and `media-src blob:` only plays recordings back. Keep the key out of documents, backups, exports and logs.
+- `manifest-src 'self'` and `img-src 'self'` in `page.html` exist only for `manifest.webmanifest` and its icons. Add nothing else to them. A missing manifest or icon only removes installation, so the standalone file must still open on its own without them.
 - A recording belongs to a document and a heading's `patientId`, never to a bed. `identify()` sets the ID outside undo history. If the heading or document is gone, ask. Never guess from the label. Stop recording when another patient is shown while rounding.
 - Recording sends nothing. Only **Transcribe**, **Transcribe all** and **Stop & transcribe** send audio, and only to OpenAI. **Sort into sections** sends the dictated text and nothing from the note. Keep recordings and transcripts out of documents, backups, exports, print and logs. Never raise the version of the `folio` database for them, since older copies could no longer open the notes.
 - `addToSections()` adds dictated and AI text below what a section holds, in one undo step, or in place of its single blank line. Delete a recording only after the note holding its text is saved. If that save fails, keep the recording and remove **Insert**, so the text cannot go in twice.
@@ -125,6 +138,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 **Time and annotation behavior.** The `Added` mark stores an ISO datetime on a time element. Timed styling uses the insertion time. The timestamp plugin runs before room sorting. Preserve the `patientTemplate`, `sortRooms` and `organizeRooms` transaction metadata so templates, moves, undo and redo do not restamp existing passages.
 
+- A typed `- `, `* `, `> ` or `# ` at the start of a line stays as typed, like a pasted dash. This holds because the timestamp plugin changes every transaction that inserts text, which makes Tiptap's input rules decline. Keep the `privacy_hints` regression that holds it.
 - `assignRoom()` links by a stable heading ID. Room labels can change. Removed destinations must offer reassignment. Restrict moves that would split a comment or swallow headings and tables.
 - `commitReview()` separates undo steps. Comment text is stored in mark attributes. Keep annotations through formatting and local reload. Preserve `withoutAnnotations()` on copy and paste. Keep private comments out of print and downloaded HTML. Inspect the actual HTML for attributes as well as the visible output.
 - Treat pasted text as untrusted input. Use schema parsing, DOM text nodes and escaped template values. Keep client data local. Use fictional examples for tests, screenshots and verbose diagnostics. Avoid logging note text, patient labels, comments or the storage payload.
@@ -146,7 +160,7 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `saving` | Moving old notes, drafts after one or more closed tabs, retries, older copies of Folio, backup reminders, damaged or cleared storage, limited storage |
 | `carried` | Section status after copying, editing, undo, sorting, a second copy and download |
 | `typed_patients` | Text typed in Patient list is kept when another form opens, and one button leads |
-| `quiet_rounding` | Blank sections on one line, their edit protection, print and download, the formatting bar, Mark seen and Next unseen |
+| `quiet_rounding` | Blank sections on one line, their edit protection, print and download, the formatting bar, Mark seen, Seen, next and Next unseen, two rows of whole buttons with wide fonts down to 320 px |
 | `rounding` | Hidden-patient protection, seen status, adding and removing patients, printing and a new day |
 | `patient_navigation` | Reading position, keyboard and filtered navigation, skipping seen patients, day rollover, repeated beds and status after undo |
 | `changes` | Marks in the note, Changes only, patient pairing, default earlier note, tables, checkboxes, failure message, clean storage, print and download |
@@ -161,14 +175,17 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `ai_guardrails` | Request budget cap, token estimates, expanded privacy hints, stop remaining, auth/rate-limit circuit breaker, Retry-After, timeout, bounded 1-pass reflection and redacted run log |
 | `custom_skills` | Both kinds of result, import, exact text and rules sent, text in a note kept out of the rules, value check, copy all, insert and undo, repeated beds, unusable replies, backup and restore, deleted and damaged skills |
 | `audio_notes` | Dictation with a fake microphone (a stand-in in WebKit and on narrow screens): right patient with repeated beds, sorting and undo, reload in the middle, failures and retry, exact form sent, sorting into sections, insert and undo, deletion, missing patient or document, two tabs, full storage, nothing in print, download or backup |
-| `exercise` | Editing, version restore, document isolation, patient creation and removal, download and trash |
+| `exercise` | Editing, version restore, document isolation, patient creation and removal, download, trash, and the manifest and icon links |
 | `dashboard` | Rounding dashboard, section folds, task completion and display preferences |
 | `library` | Search, templates, snippets, pins and library backup |
 | `customization` | Appearance reset, print isolation, section order, template editing and fill-in snippets |
 | `task_workflows` | Repeated beds, task insertion, filtering, review and saved section choices |
+| `new_day` | The **Copy for today** bar: a note from an earlier day, a note changed today, **Not now**, a reload, History, a comparison, a new day while the app stays open, the copy itself, a writing document and a 320 px layout |
+| `seen_next` | **Seen, next** by pointer and keyboard, the last unseen patient, undo and redo, the chips for sections carried 3+ days and for repeated text, both Task center views, print and download |
+| `privacy_hints` | Identifier hints in the three export windows and under the patient choice, typed markers that stay text, the storage and backup readout with the browser's own figures and with fixed ones, a 320 px layout |
 
 Add a focused regression for changed behavior. Check 1440 px Chromium and 820 px touch-enabled WebKit. For layout work, inspect the screenshots and Chromium PDF in the printed artifacts directory. Browser simulation leaves physical tablet behavior unverified.
 
-GitHub Actions runs the suite on every pull request and checks that the committed `index.html` matches its sources. For a release, follow [docs/RELEASE.md](docs/RELEASE.md) and update [CHANGELOG.md](CHANGELOG.md). The version in `package.json` is built into the app.
+GitHub Actions runs the unit tests and the suite on every pull request, with Chromium and WebKit as separate jobs, and checks that the committed `index.html` matches its sources. A job that fails lists every failed scenario at its end. For a release, follow [docs/RELEASE.md](docs/RELEASE.md) and update [CHANGELOG.md](CHANGELOG.md). The version in `package.json` is built into the app.
 
 Rebuild, run the suite, export, then open the exported file in a clean profile. Deliver the updated source ZIP and standalone HTML with a short summary of changes, test results and any limits. Keep browser profiles, original clinical documents, personal configuration, generated test outputs and installed packages outside the handoff.

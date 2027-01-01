@@ -6,7 +6,7 @@ Use fictional text only. A release needs every item below, including the ones a 
 
 1. Set the version with `npm version <version> --no-git-tag-version` and add it to `CHANGELOG.md`.
 2. Run `npm ci` and `npm audit`.
-3. Run `npm run release:check`. It runs every scenario in both browsers, exports, and opens the exported file offline in clean profiles.
+3. Run `npm run release:check`. It runs the unit tests, every browser scenario in both browsers, exports, and opens the exported file offline in clean profiles.
 4. Open `exports/Folio.html` in a clean browser profile.
 5. Check that `git diff --exit-code index.html` is clean after the build is committed.
 
@@ -17,6 +17,7 @@ Use fictional text only. A release needs every item below, including the ones a 
 These cannot be checked by the test suite.
 
 - [ ] **iPad, Safari:** type, round through a list, dictate from the hosted address, then print the condensed PDF and check its margins.
+- [ ] **iPad, home screen:** open the hosted address in Safari, use **Add to Home Screen**, then open Folio from the home screen. It opens without Safari's bars, under its own name and icon, with the same notes.
 - [ ] **Windows, Edge or Chrome:** paste a list copied from Word, save an encrypted backup and restore it in another browser.
 - [ ] **Mac, Safari:** open `Folio.html` as a file, then type, reload and confirm the text is still there.
 - [ ] **AI skills:** send one fictional note with a real key to Claude and one to OpenAI. The suite uses intercepted replies, so only this shows that the services still accept the requests.

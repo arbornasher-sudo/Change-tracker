@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.anthropic.com https://api.openai.com; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.anthropic.com https://api.openai.com; media-src blob:; manifest-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Folio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#126452">
 <style>/* styles */</style>
 </head>
 <body>
@@ -52,6 +57,7 @@
   <div id="tools" role="group" aria-label="Formatting"></div>
   <div id="results" hidden></div>
   <div id="roundBar" role="region" aria-label="Rounding" hidden></div>
+  <div id="dayPrompt" role="status" hidden></div>
   <div id="recordBar" role="region" aria-label="Dictation" hidden></div>
   <div id="findBar" role="search" aria-label="Note text" hidden>
     <div class="findRow">
@@ -121,6 +127,10 @@
         <button class="outlined" id="restoreBackup">Restore from backup</button>
         <input type="file" accept=".json,.folio,application/json,application/octet-stream" aria-label="Backup file" hidden>
       </div>
+      <dl class="storageReadout">
+        <dt>Storage</dt><dd id="storageUse">Checking…</dd>
+        <dt>Last backup</dt><dd id="backupTime"></dd>
+      </dl>
     </div>
     <form hidden autocomplete="off">
       <p></p>

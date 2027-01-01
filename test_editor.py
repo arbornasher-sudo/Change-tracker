@@ -5835,8 +5835,11 @@ def privacy_hints(browser,width):
     expect(last).to_have_text('Today · 1 document changed since')
     button('Close',dialog).click()
     # Figures as a browser with, and one without, persistent storage gives them.
-    page.add_init_script("Object.defineProperty(navigator.storage,'estimate',{value:async () => ({usage:24000000,quota:120000000000})});"
-        "Object.defineProperty(navigator.storage,'persisted',{value:async () => sessionStorage.getItem('kept')==='1'})")
+    # WebKit on Linux has no navigator.storage for a local file, so the stub defines the whole object.
+    page.add_init_script("(() => { const figures = {estimate: async () => ({usage:24000000,quota:120000000000}),"
+        "persisted: async () => sessionStorage.getItem('kept')==='1'};"
+        "try { Object.defineProperty(navigator,'storage',{value:figures,configurable:true}) }"
+        "catch (error) { if (navigator.storage) Object.assign(navigator.storage,figures) } })()")
     for kept,text in [(True,'The browser will not clear it to save space.'),(False,'The browser may clear it to save space, so download backups.')]:
         page.evaluate("kept => sessionStorage.setItem('kept',kept?'1':'0')",kept)
         page.reload()

@@ -41,7 +41,7 @@ import { replaceNote, replaceBlocks, blocksFrom } from './ai-notes.js'
 import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
-import { setupImages } from './images-view.js'
+import { setupImages, imagesIn } from './images-view.js'
 import { patientList, trackPatient } from './patient-list.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
 import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
@@ -617,6 +617,14 @@ function pasteRounds(view,event,slice,plain) {
   if (preview || comparing || !event.clipboardData) return false
   const {doc,schema,selection} = view.state
   const outside = dialog.open || event.target === title
+  // Cells copied from a spreadsheet come with a picture of themselves. Their text is what was meant.
+  if (!outside && !event.clipboardData.getData('text/plain')) {
+    const files = imagesIn(event.clipboardData)
+    if (files.length) {
+      imageAt(files,selection.head,'Click in a patient’s note first, then paste the image.')
+      return true
+    }
+  }
   const replace = editor.isEmpty || (!outside && selection.from <= 1 && selection.to >= doc.content.size-1)
   if (!rounds && !replace && outside) return false
   const parsed = parseRounds(schema,event.clipboardData,slice,plain,rounds,event.target.matches('.patientPaste'),current.layout)
@@ -2085,7 +2093,62 @@ const images = setupImages({panel:$('#images'),toggle:$('#imagesToggle'),notify,
     const doc = workspace.docs.find(d => d.id===id)
     if (doc) save(doc)
   }})
-const imagePatients = () => progress().physical.map(room => ({docId:current.id,pos:room.pos,id:room.id,label:roomLabel(room),readOnly:!!preview}))
+// Images for the patient at a place in the note. The caret and the panel go to that patient.
+function imageAt(files,pos,hint) {
+  if (!rounds) return notify('Images can be added to patients in a rounds note.')
+  const only = roundPosition(editor.state)
+  const to = imagePatients().find(p => only===null ? pos>=p.pos && pos<p.to : p.pos===only)
+  if (!to) return notify(hint)
+  const {tr} = editor.state
+  if (tr.selection.head!==pos) tr.setSelection(TextSelection.near(tr.doc.resolve(pos)))
+  editor.view.dispatch(tr.scrollIntoView())
+  editor.view.focus()
+  images.add(files,to)
+}
+const imagesPanel = $('#images')
+document.addEventListener('paste',event => {
+  // In the panel, or with the focus nowhere while the panel is open.
+  if (dialog.open || !images.open || !(imagesPanel.contains(event.target) || event.target===document.body)) return
+  const files = imagesIn(event.clipboardData)
+  if (!files.length) return
+  event.preventDefault()
+  const to = images.target()
+  if (to) images.add(files,to)
+  else notify('Click in a patient’s note first, then paste the image.')
+})
+// Where files are being dragged: the panel, the note or somewhere that takes none.
+function dropPlace({target}) {
+  if (dialog.open || comparing || preview) return
+  if (images.open && imagesPanel.contains(target)) return 'panel'
+  if (editor?.view.dom.contains(target)) return 'note'
+}
+const carriesFiles = event => event.dataTransfer?.types.includes('Files') && !event.target.closest?.('input[type=file]')
+// A file dropped beside its place must not replace Folio with that file, so every drop of files is stopped.
+document.addEventListener('dragover',event => {
+  if (!carriesFiles(event)) return
+  event.preventDefault()
+  const place = dropPlace(event)
+  event.dataTransfer.dropEffect = place ? 'copy' : 'none'
+  imagesPanel.classList.toggle('dropping',place==='panel')
+})
+document.addEventListener('dragleave',event => { if (!event.relatedTarget) imagesPanel.classList.remove('dropping') })
+document.addEventListener('drop',event => {
+  imagesPanel.classList.remove('dropping')
+  if (!carriesFiles(event)) return
+  // Before the editor sees it, since a dragged web image also carries its address as text.
+  event.preventDefault()
+  event.stopPropagation()
+  const place = dropPlace(event), files = imagesIn(event.dataTransfer)
+  if (!place || !files.length) return
+  if (place==='note') {
+    const at = editor.view.posAtCoords({left:event.clientX,top:event.clientY})
+    return imageAt(files,at ? at.pos : 0,'Drop the image on a patient’s note.')
+  }
+  const to = images.target()
+  if (to) images.add(files,to)
+  else notify('Click in a patient’s note first, then drop the image.')
+},true)
+const imagePatients = () => progress().physical.map(room => ({docId:current.id,pos:room.pos,to:room.to,id:room.id,label:roomLabel(room),readOnly:!!preview}))
 const roomLabel = ({bed,issue}) => 'Bed '+bed+' · '+issue
 // Two headings with one ID could be two patients, so neither is used.
 function spokenRoom(id) {

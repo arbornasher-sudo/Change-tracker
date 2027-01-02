@@ -5,6 +5,10 @@ import { element } from './condensed-view.js'
 
 const added = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
 
+// The images in a paste or a drop, as files.
+export const imagesIn = data => [...data?.files || []].filter(({type,name}) =>
+  (type.startsWith('image/') && type!=='image/svg+xml') || /\.hei[cf]$/i.test(name))
+
 // The panel of images beside a rounds note. The editor supplies what is on the page:
 // target() is the current patient as {docId, pos, id, label, readOnly}, patients() the same for every patient in the
 // open note, identify(pos) gives a heading its lasting ID, show() opens the panel and changed(docId) saves that note.
@@ -85,7 +89,8 @@ export function setupImages({panel,toggle,notify,show,target,patients,identify,c
 
   // `to` was read when the person acted. The note may have changed since, for example while a camera was open.
   async function add(files,to) {
-    if (!files.length || !to || to.readOnly) return
+    if (!files.length || !to) return
+    if (to.readOnly) return notify('Go back to the current version to add images.')
     const room = patients().find(p => p.docId===to.docId && p.pos===to.pos && p.label===to.label)
     if (!room) return notify('The patient list changed, so nothing was added. Try again.')
     // The patient is settled before anything is waited for.
@@ -131,5 +136,5 @@ export function setupImages({panel,toggle,notify,show,target,patients,identify,c
   // Another tab may have added or deleted images.
   window.addEventListener('focus',refresh)
   refresh()
-  return {toggle:open,refresh,follow,add,get open() { return !panel.hidden }}
+  return {toggle:open,refresh,follow,add,target,get open() { return !panel.hidden }}
 }

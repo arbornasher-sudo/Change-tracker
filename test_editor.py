@@ -8,7 +8,7 @@ import json
 import re
 import sys
 import traceback
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from pathlib import Path
 from tempfile import mkdtemp
 # The hardened parser. The Word export test reads files Folio has just written.
@@ -3869,6 +3869,115 @@ def patient_images(browser,width):
     expect(thumbs).to_have_count(4)
     page.evaluate('() => { IDBObjectStore.prototype.put = realPut; IDBObjectStore.prototype.add = realAdd }')
     assert len(stored()['images'])==4
+
+    # Paste and drop. Two patients: Bed 04 Secondname comes first now, then Bed 12 Firstname.
+    def send(kind,on,files=(),text='',html=''):
+        """A paste, or a drop in the middle of the element. Returns whether the browser's own action was stopped."""
+        files = [[f['name'],b64encode(f['buffer']).decode(),f['mimeType']] for f in files]
+        return on.evaluate("""(el,[kind,files,text,html]) => {
+            const data = new DataTransfer()
+            for (const [name,bytes,type] of files) data.items.add(new File([Uint8Array.from(atob(bytes),c => c.charCodeAt(0))],name,{type}))
+            if (text) data.setData('text/plain',text)
+            if (html) data.setData('text/html',html)
+            const {left,top,width,height} = el.getBoundingClientRect()
+            const about = {bubbles:true,cancelable:true,clientX:left+width/2,clientY:top+height/2}
+            const event = kind==='paste' ? new ClipboardEvent('paste',{...about,clipboardData:data}) : new DragEvent(kind,{...about,dataTransfer:data})
+            el.dispatchEvent(event)
+            return event.defaultPrevented }""",[kind,files,text,html])
+    def owners():
+        ids = {h['id']:h['name'] for h in body.locator('h1').evaluate_all(
+            "els => els.map(e => ({id:e.dataset.patientId || '',name:e.textContent}))")}
+        return [ids.get(i['patientId'],'?').split(' ')[-1] for i in stored()['images']]
+    shot = png(60,40,'#8040c0')
+    button('Close images').click()
+    awake = body.get_by_text('Awake.')
+    awake.click()
+    note_text = body.inner_text()
+    assert send('paste',awake,[shot])
+    expect(toast).to_have_text('Image added to Bed 04 · Secondname')
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(1)
+    near(pixel(),[128,64,192])
+    assert body.inner_text()==note_text
+    # A browser also puts an image's HTML on the clipboard. That is still only an image.
+    assert send('paste',awake,[shot],html='<img src="https://example.com/x.png">')
+    expect(thumbs).to_have_count(2)
+    assert body.inner_text()==note_text
+    # Cells from a spreadsheet come as text and a picture of themselves. The text is meant.
+    send('paste',awake,[shot],text='Fictional cell')
+    expect(body).to_contain_text('Fictional cell')
+    page.wait_for_timeout(200)
+    assert owners()[4:]==['Secondname']*2
+    button('Undo').click()
+    # On the panel, by paste or drop, an image goes to the patient it names.
+    panel.click(position={'x':5,'y':5})
+    assert send('paste',panel,[shot])
+    expect(thumbs).to_have_count(3)
+    assert send('dragover',panel,[shot])
+    expect(panel).to_have_class(re.compile('dropping'))
+    assert send('drop',panel,[shot])
+    expect(panel).not_to_have_class(re.compile('dropping'))
+    expect(thumbs).to_have_count(4)
+    # A drop on the note goes to the patient under the pointer, wherever the caret is.
+    awake.click()
+    assert send('drop',body.get_by_text('62F with SAH.'),[shot])
+    expect(toast).to_have_text('Image added to Bed 12 · Firstname')
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(5)
+    assert owners()[4:]==['Secondname']*4+['Firstname']
+    # Above the first patient there is nobody to add it to.
+    top_line = body.get_by_text('Team notes.')
+    top_line.click()
+    assert send('paste',top_line,[shot])
+    expect(toast).to_have_text('Click in a patient’s note first, then paste the image.')
+    assert send('drop',top_line,[shot])
+    expect(toast).to_have_text('Drop the image on a patient’s note.')
+    # Other places take no image, and the page never leaves to open the file.
+    before_title = page.locator('#title').input_value()
+    send('paste',page.locator('#title'),[shot])
+    assert page.locator('#title').input_value()==before_title
+    for place in (page.locator('header'),page.locator('#sidebar')):
+        assert send('dragover',place,[shot]) and send('drop',place,[shot])
+    assert send('drop',awake,[{'name':'report.pdf','mimeType':'application/pdf','buffer':b'%PDF-'}])
+    button('Patient list (2)').click()
+    send('paste',dialog.locator('.patientPaste'),[shot])
+    assert send('drop',dialog.locator('.patientPaste'),[shot])
+    button('Close',dialog).click()
+    # Dragging text inside a note is left to the editor.
+    assert not send('dragover',page.locator('header'),text='Some text')
+    page.wait_for_timeout(200)
+    assert len(stored()['images'])==9
+    assert body.inner_text()==note_text
+
+    # The patient is fixed at once. Moving to another patient and another document cannot change it.
+    page.evaluate("""() => { const real = createImageBitmap
+        window.createImageBitmap = async (...args) => {
+            if (args[0] instanceof File) await new Promise(y => window.release = () => { window.createImageBitmap = real; y() })
+            return real(...args) } }""")
+    awake.click()
+    assert send('paste',awake,[shot])
+    expect(panel).to_contain_text('Adding…')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(panel).not_to_contain_text('Adding…')
+    open_note('Essay')
+    page.evaluate('release()')
+    expect(toast).to_have_text('Image added to Bed 04 · Secondname')
+    plain = body.locator('p').first
+    plain.click()
+    assert send('paste',plain,[shot])
+    expect(toast).to_have_text('Images can be added to patients in a rounds note.')
+    open_note('List')
+    assert owners()[9:]==['Secondname']
+    # An earlier version takes no images.
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    expect(body).to_have_attribute('contenteditable','false')
+    send('paste',awake,[shot])
+    send('drop',awake,[shot])
+    page.wait_for_timeout(200)
+    assert len(stored()['images'])==10
+    button('Close history').click()
 
     # Without this storage the panel says so.
     limited = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000)

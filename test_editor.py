@@ -5809,12 +5809,14 @@ def privacy_hints(browser,width):
     page.locator('#backup').click()
     use, last = page.locator('#storageUse'), page.locator('#backupTime')
     expect(use).not_to_have_text('Checking…')
-    assert 'in use.' in use.inner_text() or 'cannot report' in use.inner_text(),use.inner_text()
+    # The figures can arrive between two reads, so read the line once.
+    shown = use.inner_text()
+    assert 'in use.' in shown or 'cannot report' in shown,shown
     expect(last).to_have_text('No backup yet.')
     with page.expect_download() as capture:
         button('Download backup').click()
     expect(page.locator('#backupNote')).to_contain_text('Unencrypted JSON download started')
-    assert '&gt; 20 mmHg' in capture.value.path().read_text(encoding='utf-8')
+    assert '&gt; 20 mmHg' in re.sub(r'</?time[^>]*>','',capture.value.path().read_text(encoding='utf-8'))
     button('Close',dialog).click()
     sidebar()
     page.locator('#backup').click()

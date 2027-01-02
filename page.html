@@ -47,6 +47,7 @@
     <div id="status" role="status" data-icon="CloudCheck"><span>Opening notes…</span></div>
     <button id="findNote" aria-label="Find in note" aria-expanded="false" aria-controls="findBar" aria-keyshortcuts="Control+f Meta+f" data-icon="Search"></button>
     <button id="commentsToggle" data-icon="MessageSquare" class="outlined" aria-label="Comments" aria-controls="comments" aria-expanded="false"><span>Comments</span><b hidden></b></button>
+    <button id="imagesToggle" data-icon="Image" class="outlined" aria-label="Images" aria-controls="images" aria-expanded="false" hidden><span>Images</span><b hidden></b></button>
     <button id="timed" data-icon="Clock3" class="outlined" aria-label="Timed edits" aria-haspopup="dialog"><span>Timed edits</span></button>
     <button id="history" data-icon="History" class="outlined" aria-label="History"><span>History</span></button>
     <button id="exports" class="outlined" aria-label="Export" data-icon="Download" aria-haspopup="true"><span>Export</span></button>
@@ -89,6 +90,13 @@
         <button id="closedThreads" aria-pressed="false">Resolved</button>
       </div>
       <div id="commentCards"></div>
+    </aside>
+    <aside id="images" aria-label="Images" tabindex="-1" hidden>
+      <div class="heading"><strong>Images</strong><button id="closeImages" data-icon="X" aria-label="Close images"></button></div>
+      <button id="addImages" class="primary" data-icon="ImagePlus">Add images</button>
+      <input type="file" accept="image/*" multiple hidden aria-label="Image files">
+      <p>Use de-identified images only. Check for names, dates and MRNs. Folio cannot detect them in an image.</p>
+      <div id="imageCards"></div>
     </aside>
     <aside id="versions" aria-label="Version history" hidden>
       <div class="heading">Version history<button id="closeHistory" data-icon="X" aria-label="Close history"></button></div>

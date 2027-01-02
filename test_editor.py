@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import traceback
+from base64 import b64decode
 from pathlib import Path
 from tempfile import mkdtemp
 # The hardened parser. The Word export test reads files Folio has just written.
@@ -3609,6 +3610,284 @@ def ai_changes(browser,width):
     page.context.close()
     print(browser.browser_type.name,'recent changes for AI passed',flush=True)
 
+IMAGES = """async () => {
+    const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+    const db = await wait(indexedDB.open('folio-images')), tx = db.transaction(['images','data'])
+    const [images,keys,data] = await Promise.all([wait(tx.objectStore('images').getAll()),
+        wait(tx.objectStore('data').getAllKeys()),wait(tx.objectStore('data').getAll())])
+    db.close()
+    const starts = Object.fromEntries(keys.map((key,i) => [key,[...data[i].slice(0,3)]]))
+    return {images:images.sort((a,b) => a.at-b.at),starts,sizes:Object.fromEntries(keys.map((key,i) => [key,data[i].length]))}
+}"""
+
+def patient_images(browser,width):
+    errors, web = [], []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    page.on('request',lambda r:web.append(r.url) if r.url.startswith('http') else None)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle = page.locator('#images'), page.locator('#imagesToggle')
+    thumbs, heading = panel.locator('.imageThumb canvas'), panel.locator('.heading strong')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def open_note(name):
+        if page.locator('#expand').is_visible(): button('Open sidebar').click()
+        page.locator('nav').get_by_role('button',name=name,exact=True).click()
+    def stored(on=page):
+        return on.evaluate(IMAGES)
+    def png(w,h,color=None,name='scan.png'):
+        """A picture drawn in the page. Without a color it stays transparent."""
+        data = page.evaluate("""([w,h,color]) => {
+            const canvas = Object.assign(document.createElement('canvas'),{width:w,height:h}), draw = canvas.getContext('2d')
+            if (color) { draw.fillStyle = color; draw.fillRect(0,0,w,h) }
+            return canvas.toDataURL('image/png').split(',')[1] }""",[w,h,color])
+        return {'name':name,'mimeType':'image/png','buffer':b64decode(data)}
+    def choose(*files):
+        panel.locator('input[type=file]').set_input_files(list(files))
+    def pixel(x=5,y=5,thumb=0):
+        return thumbs.nth(thumb).evaluate('(c,[x,y]) => [...c.getContext("2d").getImageData(x,y,1,1).data]',[x,y])
+    def near(found,wanted):
+        assert all(abs(a-b)<8 for a,b in zip(found,wanted)),(found,wanted)
+    first = ('<h1 data-band="patient">Bed 04 <strong>Firstname</strong></h1><p>62F with SAH.</p>'
+        '<h2 data-band="0">Interval history</h2><p>Quiet night.</p>')
+    second = '<h1 data-band="patient">Bed 04 <strong>Secondname</strong></h1><p>Potassium 4.1.</p><h2 data-band="1">Neuro</h2><p>Awake.</p>'
+    seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':'List','at':1,'html':'<p>Team notes.</p>'+first+second}]},
+        {'id':'prose','folder':'Personal','created':1,'rounds':False,'versions':[{'title':'Essay','at':1,'html':'<p>Plain text</p>'}]}]}))
+
+    # Only rounds have patients, so only rounds have images.
+    open_note('Essay')
+    expect(toggle).to_be_hidden()
+    open_note('List')
+    expect(toggle).to_be_visible()
+    body.get_by_text('Team notes.').click()
+    toggle.click()
+    expect(toggle).to_have_attribute('aria-expanded','true')
+    expect(panel).to_contain_text('Click in a patient’s note to see their images.')
+    expect(button('Add images',panel)).to_be_disabled()
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(panel).to_contain_text('Use de-identified images only. Check for names, dates and MRNs. Folio cannot detect them in an image.')
+    expect(button('Add images',panel)).to_be_enabled()
+    expect(panel).to_contain_text('No images yet.')
+
+    # A large image is reduced and saved as a JPEG under this patient's lasting ID.
+    choose(png(3000,1500,'#c03020'))
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname')
+    expect(thumbs).to_have_count(1)
+    expect(toggle.locator('b')).to_have_text('1')
+    near(pixel(),[192,48,32])
+    data = stored()
+    image, = data['images']
+    owner = body.locator('h1').first.get_attribute('data-patient-id')
+    assert owner and image['patientId']==owner and image['docId']=='test'
+    assert image['label']=='Bed 04 · Firstname' and (image['width'],image['height'])==(2000,1000)
+    assert data['starts'][image['id']]==[255,216,255] and data['sizes'][image['id']]==image['size']
+    # A transparent background becomes white, never black.
+    choose(png(40,30))
+    expect(thumbs).to_have_count(2)
+    near(pixel(),[255,255,255])
+    near(pixel(thumb=1),[192,48,32])
+    assert [(i['width'],i['height']) for i in stored()['images']][1]==(40,30)
+    page.screenshot(path=artifacts/f'folio-images-{width}.png')
+    page.set_viewport_size({'width':390,'height':844})
+    page.screenshot(path=artifacts/f'folio-images-390-{width}.png')
+    for narrow in (390,320):
+        page.set_viewport_size({'width':narrow,'height':844})
+        assert page.evaluate('document.body.scrollWidth<=innerWidth'),narrow
+        box = toggle.bounding_box()
+        assert box['x']>=0 and box['x']+box['width']<=narrow,box
+        last = button('Document options').bounding_box()
+        # The header keeps its buttons in one row, with the count in place.
+        assert last['x']+last['width']<=narrow and abs(last['y']-box['y'])<4,(narrow,box,last)
+    page.set_viewport_size({'width':width,'height':940})
+
+    # One file that cannot be used does not stop the others.
+    choose({'name':'broken.png','mimeType':'image/png','buffer':b'Not an image'},png(20,20,'#2050c0'))
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname. broken.png could not be read as an image.')
+    expect(thumbs).to_have_count(3)
+    choose({'name':'drawing.svg','mimeType':'image/svg+xml','buffer':b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'})
+    expect(toast).to_have_text('drawing.svg could not be read as an image.')
+    panel.locator('input[type=file]').evaluate("""input => {
+        const data = new DataTransfer()
+        data.items.add(new File([new Uint8Array(30*1024*1024+1)],'large.png',{type:'image/png'}))
+        input.files = data.files
+        input.dispatchEvent(new Event('change',{bubbles:true}))
+    }""")
+    expect(toast).to_have_text('large.png is over 30 MB.')
+    assert len(stored()['images'])==3
+
+    # The panel follows the patient, by caret and while rounding. Beds repeat, so the heading decides.
+    body.get_by_text('Potassium 4.1.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(0)
+    expect(toggle.locator('b')).to_be_hidden()
+    body.get_by_text('62F with SAH.').click()
+    expect(thumbs).to_have_count(3)
+    # Using the panel does not change whose images it shows.
+    button('Add images',panel).focus()
+    page.wait_for_timeout(200)
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    button('Start rounding').click()
+    expect(panel).to_be_visible()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(3)
+    button('Next patient').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(0)
+    button('Previous patient').click()
+    expect(thumbs).to_have_count(3)
+    page.screenshot(path=artifacts/f'folio-images-rounding-{width}.png')
+    button('End rounding').click()
+    html = saved_notes(page)['docs'][0]['versions'][0]['html']
+    assert 'canvas' not in html and 'data:' not in html and '<img' not in html
+
+    # One side panel at a time.
+    button('Comments').click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute('aria-expanded','false')
+    toggle.click()
+    expect(page.locator('#comments')).to_be_hidden()
+    button('History').click()
+    expect(panel).to_be_hidden()
+    toggle.click()
+    expect(page.locator('#versions')).to_be_hidden()
+    expect(panel).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(panel).to_be_hidden()
+    toggle.click()
+    button('Close images').click()
+    expect(panel).to_be_hidden()
+
+    # An earlier version shows the images and cannot change them. Closing the panel returns to History.
+    button('History').click()
+    button('Save version').click()
+    button('Close history').click()
+    body.get_by_text('Quiet night.').click()
+    page.keyboard.press('End')
+    page.keyboard.type(' Later.')
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    expect(page.locator('.version').nth(1)).to_have_attribute('aria-pressed','true')
+    toggle.click()
+    expect(body).to_have_attribute('contenteditable','false')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(3)
+    expect(button('Add images',panel)).to_be_disabled()
+    button('Close images').click()
+    expect(page.locator('#versions')).to_be_visible()
+    button('Close history').click()
+    expect(body).to_have_attribute('contenteditable','true')
+
+    # Nothing of it in print, a copy, a download, the handoff sheet or an AI request.
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    page.emulate_media(media='print')
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text(encoding='utf-8').split('<body>')[-1]
+    assert 'Potassium 4.1.' in exported
+    for trace in ('canvas','imageThumb','data:',owner,'de-identified images'):
+        assert trace not in exported,trace
+    # The editor ends some lines with an empty marker of its own.
+    assert re.sub(r'<img class="ProseMirror-separator"[^>]*>','',exported).count('<img')==0
+    if browser.browser_type.name=='chromium':
+        body.get_by_text('62F with SAH.').click()
+        page.keyboard.press('ControlOrMeta+a')
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert 'Potassium 4.1.' in copied and owner not in copied and 'canvas' not in copied
+    option('Handoff sheet')
+    expect(dialog.locator('.handoff')).to_contain_text('Firstname')
+    expect(dialog.locator('canvas')).to_have_count(0)
+    assert owner not in dialog.inner_html()
+    button('Close',dialog).click()
+    option('AI skills')
+    expect(dialog.locator('.aiOutgoing').first).to_contain_text('62F with SAH.')
+    expect(dialog.locator('canvas')).to_have_count(0)
+    assert owner not in dialog.inner_html() and 'scan.png' not in dialog.inner_html()
+    button('Close',dialog).click()
+
+    # The images stay through a bed change, a reload and the next day's copy. All days share one set.
+    body.locator('h1').first.click()
+    page.keyboard.press('Home')
+    for _ in range(4): page.keyboard.press('ArrowRight')
+    for _ in range(2): page.keyboard.press('Shift+ArrowRight')
+    page.keyboard.type('12')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(3)
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    page.reload()
+    body.get_by_text('62F with SAH.').click()
+    expect(toggle.locator('b')).to_have_text('3')
+    option('Copy rounds for today')
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(3)
+    choose(png(30,30,'#20a040'))
+    expect(thumbs).to_have_count(4)
+    near(pixel(),[32,160,64])
+    open_note('List')
+    expect(panel).to_be_hidden()
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(thumbs).to_have_count(4)
+    assert len(stored()['images'])==4
+
+    # A comparison has no current patient, so the panel and its button are off.
+    option('Show what changed')
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_disabled()
+    button('Done').click()
+    expect(toggle).to_be_enabled()
+
+    # An image that could not be stored is not shown.
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(thumbs).to_have_count(4)
+    page.evaluate("""() => { window.realPut = IDBObjectStore.prototype.put
+        window.realAdd = IDBObjectStore.prototype.add
+        for (const name of ['put','add']) { const real = IDBObjectStore.prototype[name]
+            IDBObjectStore.prototype[name] = function(...args) {
+                if (this.transaction.db.name==='folio-images') throw new DOMException('Full','QuotaExceededError')
+                return real.apply(this,args) } } }""")
+    choose(png(10,10,'#000000'),png(11,11,'#000000'))
+    expect(toast).to_have_text('The image was not saved. Check available space.')
+    expect(thumbs).to_have_count(4)
+    page.evaluate('() => { IDBObjectStore.prototype.put = realPut; IDBObjectStore.prototype.add = realAdd }')
+    assert len(stored()['images'])==4
+
+    # Without this storage the panel says so.
+    limited = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000)
+    limited.add_init_script("IDBFactory.prototype.open = () => { throw new Error('Fictional failure') }")
+    limited.add_init_script("localStorage.getItem('folio.workspace.1') || localStorage.setItem('folio.workspace.1',"+json.dumps(json.dumps(
+        {'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':'List','at':1,'html':first}]}]}))+')')
+    other = limited.new_page()
+    other.on('pageerror',lambda e:errors.append(str(e)))
+    other.goto(url)
+    other.get_by_text('62F with SAH.').click()
+    other.locator('#imagesToggle').click()
+    expect(other.locator('#images')).to_contain_text('Images are not available because this browser limits storage.')
+    expect(button('Add images',other)).to_be_disabled()
+    limited.close()
+    assert not web,web
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'patient images passed',flush=True)
+
 def dashboard(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -5997,7 +6276,7 @@ def privacy_hints(browser,width):
     page.context.close()
     print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
 
-scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
 
 named = {scenario.__name__:scenario for scenario in scenarios}
 

@@ -4,8 +4,13 @@ import { countOf } from './compare-view.js'
 
 // Keep the document title at the top of a note. Further down, show the
 // patient at the visible caret, or at the top of the viewport while reading.
-export function trackPatient({scroll,control,view,open}) {
-  let rows = [], active, frame
+// onSelect() follows a change. While held() is true, for example with the focus in the images
+// panel, only scrolling changes the patient.
+export function trackPatient({scroll,control,view,open,onSelect,held}) {
+  let rows = [], active, frame, scrolled = false, pointed = false
+  // Rows are made again after each edit. This is the same heading among the new ones.
+  const sameRow = () => active && (rows.includes(active) ? active :
+    rows.find(row => row.pos===active.pos && row.bed===active.bed && row.issue===active.issue))
   const title = control.querySelector('span')
   function select(row) {
     if (active===row && (!row?.link || row.link.hasAttribute('aria-current'))) return
@@ -15,11 +20,17 @@ export function trackPatient({scroll,control,view,open}) {
     control.hidden = !row
     title.textContent = row ? 'Bed '+row.bed+' · '+row.issue : ''
     control.title = row ? title.textContent+' · Open patient list' : ''
+    onSelect()
   }
   function update() {
     frame = null
     if (!rows.length) return select(null)
-    const editor = view(), box = scroll.getBoundingClientRect()
+    const editor = view(), box = scroll.getBoundingClientRect(), same = !scrolled && (held() || (pointed && !editor.hasFocus())) && sameRow()
+    scrolled = pointed = false
+    if (same) {
+      pointed = !held()
+      return select(same)
+    }
     if (editor.hasFocus()) {
       const pos = editor.state.selection.head
       const caret = editor.coordsAtPos(pos)
@@ -44,11 +55,17 @@ export function trackPatient({scroll,control,view,open}) {
     // Ignore a click between replacing the document and the next paint.
     if (active && rows.includes(active)) open(active.pos)
   }
-  scroll.addEventListener('scroll',schedule,{passive:true})
+  scroll.addEventListener('scroll',() => { scrolled = true; schedule() },{passive:true})
   const observer = new ResizeObserver(schedule)
   observer.observe(scroll)
   return {
     schedule,
+    get active() { return sameRow() },
+    // An earlier version has no caret, so a click names the patient until the note is scrolled.
+    point(pos) {
+      pointed = true
+      select(rows.find(row => pos>=row.pos && pos<row.to))
+    },
     reset(notes) {
       rows = notes
       if (rows.length) schedule()

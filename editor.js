@@ -21,7 +21,7 @@ import {
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
   ChevronLeft, CircleCheck, Circle, LockKeyhole, ChevronUp, TextSelect, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles, Mic,
-  Hourglass,
+  Hourglass, Image, ImagePlus,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections, sectionOrder } from './samples.js'
@@ -41,6 +41,7 @@ import { replaceNote, replaceBlocks, blocksFrom } from './ai-notes.js'
 import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
+import { setupImages } from './images-view.js'
 import { patientList, trackPatient } from './patient-list.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
 import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
@@ -48,7 +49,7 @@ import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
 const icons = { BedDouble, Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
-  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download, ChevronDown, ChevronUp, TextSelect }
+  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download, ChevronDown, ChevronUp, TextSelect, Image, ImagePlus }
 for (const el of document.querySelectorAll('[data-icon]')) {
   el.prepend(icon(icons[el.dataset.icon]))
   if (el.ariaLabel) el.title = el.ariaLabel
@@ -73,6 +74,7 @@ const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
 $('#currentPatient').append(icon(ChevronDown))
 const context = trackPatient({
   scroll:$('#scroll'), control:$('#currentPatient'), view:() => editor.view, open:showPatientList,
+  onSelect:() => images.follow(), held:() => !!document.activeElement?.closest('#images'),
 })
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
@@ -310,11 +312,12 @@ function syncRounds() {
   if (active === rounds) return
   rounds = active
   $('article').classList.toggle('rounds',rounds)
-  $('#summary').hidden = $('#tag').hidden = $('#round').hidden = !rounds
+  $('#summary').hidden = $('#tag').hidden = $('#round').hidden = $('#imagesToggle').hidden = !rounds
   if (!rounds) {
     $('#openItems').hidden = $('#carried').hidden = $('#recordings').hidden = roundBar.hidden = true
     document.body.classList.remove('rounding')
     context.reset([])
+    if (images.open) images.toggle(false)
   }
   renderNav()
 }
@@ -427,6 +430,7 @@ function openDoc(doc, focusTitle=false) {
   search.value = folderFilter.value = typeFilter.value = ''
   folded.delete('Pinned')
   toggleComments(false)
+  images.toggle(false)
   showResolved = false
   versions.hidden = true
   if (narrow.matches) setSidebar(false)
@@ -594,6 +598,7 @@ function closeHistory() {
 $('#history').onclick = () => {
   if (!versions.hidden) return closeHistory()
   toggleComments(false)
+  images.toggle(false)
   editingSince = 0
   versions.hidden = false
   renderHistory()
@@ -765,13 +770,32 @@ function commitReview(tr) {
 const comments = $('#comments'), commentsToggle = $('#commentsToggle')
 let showResolved = false
 function toggleComments(open) {
-  if (open && !versions.hidden) closeHistory()
+  if (open) {
+    images.toggle(false)
+    if (!versions.hidden) closeHistory()
+  }
   comments.hidden = !open
   commentsToggle.ariaExpanded = String(open)
   if (open) renderComments()
 }
 commentsToggle.onclick = () => toggleComments(comments.hidden)
 $('#closeComments').onclick = () => toggleComments(false)
+// Images of the current patient. An earlier version stays on screen, and closing the panel returns to its History.
+function toggleImages(open) {
+  const back = !open && images.open && preview
+  if (open) {
+    toggleComments(false)
+    if (!versions.hidden) preview ? versions.hidden = true : closeHistory()
+  }
+  images.toggle(open)
+  if (back) {
+    versions.hidden = false
+    renderHistory()
+  }
+  resizeTitle()
+}
+$('#imagesToggle').onclick = () => toggleImages(!images.open)
+$('#closeImages').onclick = () => toggleImages(false)
 $('#openThreads').onclick = () => { showResolved = false; renderComments() }
 $('#closedThreads').onclick = () => { showResolved = true; renderComments() }
 
@@ -1087,6 +1111,7 @@ function updateCensus() {
   $('#round').disabled = !!preview || !rows.length
   renderRound()
   context.reset(comparing || isRounding() ? [] : physical)
+  images.follow()
   const group = $('.beds')
   if (!group) return
   group.replaceChildren()
@@ -1703,12 +1728,13 @@ function showChanges() {
 
   editingSince = 0
   toggleComments(false)
-  comparing = {top:scroll.scrollTop,history:!versions.hidden}
+  comparing = {top:scroll.scrollTop,history:!versions.hidden || !!(preview && images.open)}
+  images.toggle(false)
   versions.hidden = true
   bar.hidden = container.hidden = false
   document.body.classList.add('comparing')
   title.readOnly = true
-  for (const control of [commentsToggle,timedButton,$('#history')]) control.disabled = true
+  for (const control of [commentsToggle,$('#imagesToggle'),timedButton,$('#history')]) control.disabled = true
   render()
   updateCensus()
   resizeTitle()
@@ -1726,7 +1752,7 @@ function stopComparing() {
   document.body.classList.remove('comparing')
   title.readOnly = !!preview
   commentsToggle.disabled = !!preview
-  $('#history').disabled = false
+  $('#history').disabled = $('#imagesToggle').disabled = false
   updateTimedButton()
   return state
 }
@@ -2043,6 +2069,23 @@ const dictation = setupDictation({bar:$('#recordBar'),dialog,button,openDialog,n
   },
   openDocument:id => openDoc(workspace.docs.find(d => d.id===id))})
 $('#recordings').onclick = () => dictation.review()
+$('#editor').addEventListener('click',({clientX:left,clientY:top}) => {
+  const at = preview && !comparing && editor.view.posAtCoords({left,top})
+  if (at) context.point(at.pos)
+})
+// Images belong to the same lasting ID.
+const images = setupImages({panel:$('#images'),toggle:$('#imagesToggle'),notify,identify,show:() => images.open || toggleImages(true),
+  target() {
+    if (!rounds || comparing) return
+    const pos = roundPosition(editor.state) ?? context.active?.pos
+    return imagePatients().find(p => p.pos===pos)
+  },
+  patients:() => !rounds || comparing ? [] : imagePatients(),
+  changed(id) {
+    const doc = workspace.docs.find(d => d.id===id)
+    if (doc) save(doc)
+  }})
+const imagePatients = () => progress().physical.map(room => ({docId:current.id,pos:room.pos,id:room.id,label:roomLabel(room),readOnly:!!preview}))
 const roomLabel = ({bed,issue}) => 'Bed '+bed+' · '+issue
 // Two headings with one ID could be two patients, so neither is used.
 function spokenRoom(id) {
@@ -2817,6 +2860,7 @@ $('#focusMode').onclick = () => {
   $('#focusMode').ariaPressed = String(on)
   if (on) {
     toggleComments(false)
+    if (images.open) toggleImages(false)
     if (!versions.hidden && !preview) closeHistory()
     if (narrow.matches) setSidebar(false)
   }
@@ -2954,6 +2998,7 @@ document.addEventListener('keydown',event => {
     else if (comparing) leaveComparison()
     else if (!versions.hidden) closeHistory()
     else if (!comments.hidden) toggleComments(false)
+    else if (images.open) toggleImages(false)
     else if (narrow.matches) setSidebar(false)
   }
   if (!event.metaKey && !event.ctrlKey) return

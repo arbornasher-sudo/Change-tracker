@@ -241,13 +241,13 @@ textarea.patientPaste::placeholder{color:#65716b;opacity:1}
 .tiptap [data-band]{scroll-margin-top:16px}
 
 /* Selection tools and margin comments */
-#commentsToggle{gap:6px;font-size:13.5px;padding:0 10px}
-#commentsToggle[aria-expanded=true]{background:var(--mint);color:var(--green)}
-#commentsToggle b{font-size:11.5px;border-radius:12px;color:white;background:var(--green);min-width:19px;padding:3px 5px;text-align:center}
+:is(#commentsToggle,#imagesToggle){gap:6px;font-size:13.5px;padding:0 10px}
+:is(#commentsToggle,#imagesToggle)[aria-expanded=true]{background:var(--mint);color:var(--green)}
+:is(#commentsToggle,#imagesToggle) b{font-size:11.5px;border-radius:12px;color:white;background:var(--green);min-width:19px;padding:3px 5px;text-align:center}
 #tools .reviewTool{font-size:13px;font-weight:550;color:var(--green)}
 #tools .reviewTool.ready{background:var(--mint)}
 #tools .reviewTool.ready:hover{background:#cbe6da}
-#comments{background:white;border-left:1px solid var(--line);width:310px;padding:18px;overflow:auto;flex:none}
+:is(#comments,#images){background:white;border-left:1px solid var(--line);width:310px;padding:18px;overflow:auto;flex:none}
 #comments .timeChoice{margin:14px 0}
 .commentCard{border:1px solid var(--line);border-radius:9px;padding:9px 12px 14px;margin:10px 0;overflow-wrap:anywhere}
 .commentCard.active{border-color:#c29633;box-shadow:0 0 0 2px #f3d48144}
@@ -282,22 +282,22 @@ dialog:has(#roomChoice) blockquote{background:#eff7f3;border-color:#66a593;color
 }
 @media(max-width:1190px){
   #tools .reviewTool span{display:none}
-  #commentsToggle span{display:none}
-  #comments{width:265px;padding:14px}
+  :is(#commentsToggle,#imagesToggle) span{display:none}
+  :is(#comments,#images){width:265px;padding:14px}
 }
 @media(max-width:1020px){
-  #commentsToggle{min-height:41px}
+  :is(#commentsToggle,#imagesToggle){min-height:41px}
   #tools .format{width:102px}
 }
 @media(max-width:760px){
-  #comments{width:100%;height:40%;border-top:1px solid var(--line);padding:10px 15px}
+  :is(#comments,#images){width:100%;height:40%;border-top:1px solid var(--line);padding:10px 15px}
   #comments .timeChoice{margin:6px 0}
   header{gap:5px;padding:0 7px}
   #more{margin-left:0}
 }
 .linkedRoom{font-weight:600;font-size:.9em}
 @media print{
-  #comments{display:none!important}
+  :is(#comments,#images){display:none!important}
   .tiptap .roomBadge{display:inline;padding:0 3px;font-size:8pt;font-weight:600;border:1px solid currentColor;border-radius:3px;min-height:0}
 }
 
@@ -679,7 +679,7 @@ dialog.overview{width:min(660px,96vw)}
   .foldToggle{position:absolute;left:1px;top:0;bottom:0;width:32px;min-height:0;padding:0;color:inherit}
   .foldToggle:before{content:"";width:6px;height:6px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg) translate(-1px,-1px)}
   .foldToggle[aria-expanded=false]:before{transform:rotate(-45deg)}
-  .foldedBlock,.rounding #summary,.comparing #summary,.focused :is(#sidebar,#tools,#shade,#expand,#timed,#history,#commentsToggle){display:none!important}
+  .foldedBlock,.rounding #summary,.comparing #summary,.focused :is(#sidebar,#tools,#shade,#expand,#timed,#history,#commentsToggle,#imagesToggle){display:none!important}
   .compact article{padding:20px 28px}
   .compact .rounds .tiptap{font-size:15px;line-height:1.36}
   .compact .tiptap p{margin-top:2px;margin-bottom:2px;line-height:1.36}
@@ -747,7 +747,7 @@ dialog.overview{width:min(660px,96vw)}
 }
 @media screen and (max-width:460px){
   #status.warning{font-size:11px}
-  header:has(.warning) #timed,header:has(.warning) #commentsToggle{display:none}
+  header:has(.warning) #timed,header:has(.warning) :is(#commentsToggle,#imagesToggle){display:none}
   #more{margin:0}
   #exports{padding:0 6px}
   .roundMain{gap:1px}
@@ -758,9 +758,9 @@ dialog.overview{width:min(660px,96vw)}
 @media print{#summary,#results,.foldToggle,.blankLine{display:none!important}}
 @media screen{
   :root.dark{color-scheme:dark;--green:#95dfc6;--ink:#e7f0ed;--muted:#b1c3bc;--mint:#214b41;--line:#384b45;--hover:#2b3b37;background:#111916}
-  .dark :is(header,#tools,#sidebar,article,#popup,dialog,#roundBar,#compareBar,#versions,#comments,.outlined,.search,.aiPreview,.aiNote,.commentCard,.version){background:#1c2825;color:var(--ink);border-color:var(--line)}
+  .dark :is(header,#tools,#sidebar,article,#popup,dialog,#roundBar,#compareBar,#versions,#comments,#images,.outlined,.search,.aiPreview,.aiNote,.commentCard,.version){background:#1c2825;color:var(--ink);border-color:var(--line)}
   .dark :is(#tools button,.folder button,#carried,.version small,.rounds .tiptap p[data-band=dispo],.rounds .tiptap [data-band=flags]+p){color:var(--ink)}
-  .dark :is(button.primary,#exports,.metadata #round,#commentsToggle b){background:#196b55;color:white}
+  .dark :is(button.primary,#exports,.metadata #round,#commentsToggle b,#imagesToggle b){background:#196b55;color:white}
   .dark :is(.beds b,#banner,#banner button,#dayPrompt,#dayPrompt button,.roundItems button,.carriedBadge,.commentCard>button,.reviewForm blockquote,.aiOutgoing,.aiFlags,.aiField select,.timeChoice,.timeChoice button,.patientPaste,.condensedSettings select,.listRow.unsure,.addRow.unsure,.linkedPassage,#editSample,#compareBar select,.version:hover){background:#2c403a;color:var(--ink);border-color:#486358}
   .dark #contents :is(input,textarea,select,.linkedPassage){background:#17221f;color:var(--ink);border-color:var(--line)}
   .dark #contents :is(.attention,small.duplicate),.dark #status.warning,.dark #contents [role=alert]{color:#ffba97}
@@ -923,7 +923,7 @@ dialog.exportDialog{width:min(1320px,97vw);max-width:97vw;max-height:96dvh;paddi
     --green:var(--soft);--mint:color-mix(in srgb,var(--accent) 48%,#182120);
     --hover:color-mix(in srgb,var(--accent) 30%,#182120)
   }
-  :root[data-accent]:not([data-accent=forest]) :is(button.primary,#exports,.metadata #round,#commentsToggle b){
+  :root[data-accent]:not([data-accent=forest]) :is(button.primary,#exports,.metadata #round,#commentsToggle b,#imagesToggle b){
     background:var(--accent);color:white
   }
   :root[data-accent]:not([data-accent=forest]) :is(button.primary,#exports,.metadata #round):hover{background:color-mix(in srgb,var(--accent) 85%,black)}
@@ -1126,7 +1126,7 @@ dialog:has(.appearancePanel){width:min(560px,96vw)}
 }
 @media(max-width:480px){
   #currentPatient{font-size:13px;gap:2px}
-  #history,#timed,#commentsToggle{padding:0 7px}
+  #history,#timed,:is(#commentsToggle,#imagesToggle){padding:0 7px}
   .documentContext:has(#currentPatient:not([hidden])) .crumb{display:none}
   #currentPatient{min-height:42px}
   #currentPatient span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
@@ -1255,3 +1255,27 @@ dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dv
 @media print{.consultTag{display:none}}
 @media screen{.dark .roundItems .consultToggle{background:var(--hover);color:var(--ink)}
 .dark .beds em,.dark #contents .patientStats .consultToggle.consultTag,.dark .roundItems .consultToggle.consultTag{background:#3b3560;color:#dcd7ff}}
+
+/* Images of the current patient, beside the note and never part of it. */
+#images:focus{outline:none}
+#images .heading{align-items:flex-start;justify-content:space-between}
+#images .heading strong{font-size:15px;line-height:1.4;overflow-wrap:anywhere;min-width:0;padding-top:5px}
+#images>p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:10px 0 14px}
+#addImages{width:100%;margin-top:12px}
+.imageCard{margin:0 0 16px}
+.imageCard small{display:block;font-size:12px;color:var(--muted);margin-top:5px}
+.imageThumb{display:block;width:100%;max-height:260px;padding:0;min-height:44px;overflow:hidden;background:var(--hover);border:1px solid var(--line)}
+.imageThumb canvas{display:block;width:100%;height:100%;object-fit:contain}
+.imageMissing{margin:0;padding:12px;border:1px dashed var(--line);border-radius:7px;color:var(--muted);font-size:13px}
+@media(max-width:760px){
+  #images>p{margin:8px 0 10px}
+  #imageCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+  #imageCards .emptyComments{grid-column:1/-1}
+  .imageCard{margin:0}
+}
+/* One more header button on a phone. Counts sit on the icons, and Focus mode is in Commands. */
+@media screen and (max-width:460px){
+  :is(#commentsToggle,#imagesToggle){position:relative}
+  :is(#commentsToggle,#imagesToggle) b{position:absolute;top:1px;right:1px;min-width:16px;padding:2px 3px;font-size:10px}
+  header:has(#imagesToggle:not([hidden])) #focusMode:not([aria-pressed=true]){display:none}
+}

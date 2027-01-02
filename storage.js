@@ -26,14 +26,14 @@ export function storageText({usage,quota,persisted},limited=false) {
   return 'About '+sizeText(usage)+room+' in use. '+(persisted ?
     'The browser will not clear it to save space.' : 'The browser may clear it to save space, so download backups.')
 }
-export function backupLine({at,changed=0,images=0},limited=false,now=Date.now()) {
+export function backupLine({at,changed=0,images=0,leftOut=false},limited=false,now=Date.now()) {
   if (limited) return 'Not kept in this browser.'
   if (!at) return 'No backup yet.'
   const days = Math.round((new Date(now).setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000)
   const when = days<1 ? 'Today' : days===1 ? 'Yesterday' : days+' days ago'
   const counted = [[changed,'document'],[images,'image']].filter(([n]) => n).map(([n,word]) => n+' '+word+(n===1 ? '' : 's'))
   const since = (counted.join(' and ') || 'nothing')+' changed since'
-  return when+' · '+since
+  return when+(leftOut ? ', without images' : '')+' · '+since
 }
 const wait = request => new Promise((resolve,reject) => {
   request.onsuccess = () => resolve(request.result)
@@ -577,6 +577,8 @@ export function createStore({documents,onStatus,onRemote}) {
     // Unsaved text that would be lost if the page closed now.
     get atRisk() { return failed || conflicts.size>0 || [...dirty.keys()].some(id => !drafted.has(id) && !uncounted.has(id)) },
     get lastBackup() { return backup.at },
+    // The images it held, null if they were left out, or undefined if that was not kept.
+    get backedImages() { return backup.images },
     get backupDue() { return !!backup.since && Date.now()-backup.since >= 3*day && !(backup.snooze > Date.now()) },
     // The old copy can go once a backup has been made since the move.
     get oldCopy() {
@@ -588,14 +590,14 @@ export function createStore({documents,onStatus,onRemote}) {
       await transact('readwrite',async ({meta}) => { meta.put(moved,'legacy') })
       local.remove(legacyKey)
     },
-    async backedUp() {
+    async backedUp(images) {
       if (!await flush()) return
       // A backup made from this tab cannot cover a newer revision in another.
       const revisions = new Map(known)
       await updateBackup(async (info,heads) => {
         const [keys,rows] = await Promise.all([wait(heads.getAllKeys()),wait(heads.getAll())])
         if (keys.some((id,i) => revisions.get(id)!==rows[i].rev)) return info
-        return {at:Date.now()}
+        return {at:Date.now(),images}
       })
     },
     snooze:() => updateBackup(info => ({...info,snooze:Date.now()+day})),

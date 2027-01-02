@@ -13,7 +13,7 @@ The version is set in `package.json` and shown at the bottom of the **Backup** w
 - **Seen, next** in the rounding bar marks the patient on screen as seen and brings the next unseen one in one tap. One Undo takes the mark back.
 - **Task center** has two more views. **Carried 3+ days** lists sections brought forward three or more days ago that still wait for review. **Repeated text** lists a block of text that appears word for word under two or more patients, and opens either copy. While rounding, amber lines lead to both from the patient on screen.
 - The **Handoff sheet**, **Condensed PDF** and **Export formatted text** windows name the kinds of direct identifiers found in the text on screen, such as a phone number or a birth date, before you copy, print or download. The check runs on the device and never shows the matching text.
-- The **Backup** window shows how much storage is in use and available, whether the browser may clear it to save space, and when the last backup was made with how many documents changed since.
+- The **Backup** window shows how much storage is in use and available, whether the browser may clear it to save space, and when the last backup was made, whether it left images out, and how many documents and images changed since.
 - The hosted copy can be added to an iPad home screen from Safari and then opens full screen with its own icon. The local file is unchanged.
 - Unit tests for the modules that need no page, run by `npm test` with Node's own test runner and no new dependency. A test holds every field a backup must carry.
 - The test suite can run one browser or a few scenarios by name, goes on after a failure and lists every failed scenario. GitHub Actions runs Chromium and WebKit in parallel.

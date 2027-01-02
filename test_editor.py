@@ -4080,6 +4080,12 @@ def image_viewer(browser,width):
     expect(dialog.locator('.actualSize')).to_have_count(0)
     page.keyboard.press('ArrowLeft')
     expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    # An arrow key in the list of patients to move to does not change the image.
+    button('Move to another patient',dialog).click()
+    page.keyboard.press('ArrowRight')
+    expect(dialog.locator('.imageTargets button').first).to_be_focused()
+    expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    button('Cancel',dialog).click()
     button('Next image',dialog).click()
     expect(title).to_have_text('Bed 04 · Firstname · 2 of 2')
     for narrow in (390,320):
@@ -4322,6 +4328,17 @@ def image_viewer(browser,width):
     expect(toast).to_have_text('Images of Bed 04 · Early are no longer with this note. They were not deleted.')
     expect(loose).to_be_visible()
 
+    # Restyled, the heading starts no patient. Their images are listed until it is a heading again.
+    show('Ninth text')
+    body.get_by_text('Nine').click()
+    page.locator('#tools .format').click()
+    page.locator('#popup').get_by_role('button',name='Heading 2').click()
+    expect(panel.locator('.unlinkedImages summary')).to_have_text('Not linked to a patient (2)')
+    page.locator('#tools .format').click()
+    page.locator('#popup').get_by_role('button',name='Patient heading').click()
+    same_patient()
+    expect(panel.locator('.unlinkedImages summary')).to_have_text('Not linked to a patient (1)')
+
     # An assignment gives a heading its ID, and undoing the assignment leaves it there.
     open_note('Assigned')
     body.get_by_text('Twelfth text').dblclick()
@@ -4336,6 +4353,16 @@ def image_viewer(browser,width):
     expect(body.locator('[data-room-link]')).to_have_count(0)
     show('Ninth text')
     same_patient()
+
+    # A version from before the first image cannot tell which images are whose, and says what to do.
+    button('History').click()
+    page.locator('.version').last.click()
+    toggle.click()
+    body.get_by_text('Ninth text').click()
+    expect(panel).to_contain_text('Images added after this version was saved are not shown here. Go back to the current version to see them.')
+    expect(panel).not_to_contain_text('No images yet.')
+    button('Close images').click()
+    button('Close history').click()
 
     # A paste goes to the patient the open panel names, also when the cursor is with someone out of view.
     open_note('Long')
@@ -4421,6 +4448,9 @@ def image_backup(browser,width):
         button('Download backup',dialog).click()
     assert 'images' not in json.loads(capture.value.path().read_text(encoding='utf-8'))
     expect(note).to_contain_text('Images are not included.')
+    button('Close',dialog).click()
+    open_backup(page)
+    expect(page.locator('#backupTime')).to_have_text('Today, without images · nothing changed since')
 
     # A file too large to build is never replaced by a smaller one without a word.
     include.check()
@@ -4455,6 +4485,17 @@ def image_backup(browser,width):
     open_backup(page)
     expect(page.locator('#backupTime')).to_have_text('Today · 1 image changed since')
     button('Close',dialog).click()
+    # Without it, all is as it was in the backup. An image that the backup holds and Folio no longer does is a change.
+    for line in ('nothing','1 image'):
+        show(page,'62F with SAH.')
+        page.locator('#images .patientImages .imageThumb').first.click()
+        page.once('dialog',lambda d:d.accept())
+        button('Delete',dialog).click()
+        expect(toast).to_have_text('Image deleted')
+        expect(dialog).to_be_hidden()
+        open_backup(page)
+        expect(page.locator('#backupTime')).to_have_text('Today · '+line+' changed since')
+        button('Close',dialog).click()
 
     # In another browser the notes and their images come back together, each image with its patient.
     page = fresh([other])

@@ -4,8 +4,13 @@ import { countOf } from './compare-view.js'
 
 // Keep the document title at the top of a note. Further down, show the
 // patient at the visible caret, or at the top of the viewport while reading.
-export function trackPatient({scroll,control,view,open}) {
-  let rows = [], active, frame
+// onSelect() follows a change. While held() is true, for example with the focus in the images
+// panel, only scrolling changes the patient.
+export function trackPatient({scroll,control,view,open,onSelect,held}) {
+  let rows = [], active, frame, scrolled = false, pointed = false
+  // Rows are made again after each edit. This is the same heading among the new ones.
+  const sameRow = () => active && (rows.includes(active) ? active :
+    rows.find(row => row.pos===active.pos && row.bed===active.bed && row.issue===active.issue))
   const title = control.querySelector('span')
   function select(row) {
     if (active===row && (!row?.link || row.link.hasAttribute('aria-current'))) return
@@ -15,11 +20,17 @@ export function trackPatient({scroll,control,view,open}) {
     control.hidden = !row
     title.textContent = row ? 'Bed '+row.bed+' · '+row.issue : ''
     control.title = row ? title.textContent+' · Open patient list' : ''
+    onSelect()
   }
   function update() {
     frame = null
     if (!rows.length) return select(null)
-    const editor = view(), box = scroll.getBoundingClientRect()
+    const editor = view(), box = scroll.getBoundingClientRect(), same = !scrolled && (held() || (pointed && !editor.hasFocus())) && sameRow()
+    scrolled = pointed = false
+    if (same) {
+      pointed = !held()
+      return select(same)
+    }
     if (editor.hasFocus()) {
       const pos = editor.state.selection.head
       const caret = editor.coordsAtPos(pos)
@@ -44,11 +55,17 @@ export function trackPatient({scroll,control,view,open}) {
     // Ignore a click between replacing the document and the next paint.
     if (active && rows.includes(active)) open(active.pos)
   }
-  scroll.addEventListener('scroll',schedule,{passive:true})
+  scroll.addEventListener('scroll',() => { scrolled = true; schedule() },{passive:true})
   const observer = new ResizeObserver(schedule)
   observer.observe(scroll)
   return {
     schedule,
+    get active() { return sameRow() },
+    // An earlier version has no caret, so a click names the patient until the note is scrolled.
+    point(pos) {
+      pointed = true
+      select(rows.find(row => pos>=row.pos && pos<row.to))
+    },
     reset(notes) {
       rows = notes
       if (rows.length) schedule()
@@ -57,7 +74,7 @@ export function trackPatient({scroll,control,view,open}) {
   }
 }
 
-export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,attestBox,element,button,icon,seenLabel}) {
+export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,attestBox,consultButton,element,button,icon,seenLabel}) {
   const panel = element('div','','patientPanel')
   const search = element('label','','patientSearch'), input = element('input','')
   input.type = 'search'
@@ -118,6 +135,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
       status.append(toggle)
       detail.append(group)
     }
+    status.append(consultButton(row,() => updateConsults(name)))
     for (const [list,title,mode,symbol] of [[items,'open','open',ListTodo],[waiting,'to review','review',ClipboardCheck]]) {
       const count = button(list.length+' '+title,symbol,() => taskCenter(mode,pos))
       count.disabled = !list.length
@@ -157,7 +175,8 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
   panel.append(progress,search,filters,result,region)
   const all = () => true
   const unseen = ({row}) => !seenToday(row.seen)
-  const choices = [['All',all],['Unseen',unseen],
+  const consults = ({row}) => row.consult
+  const choices = [['All',all],['Unseen',unseen],['Consults',consults],
     ['Open items',({row}) => row.items.length],['To review',({row}) => row.waiting.length],
     ['Repeated beds',entry => entry.duplicate]]
   let selected, visible
@@ -176,15 +195,29 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
     region.scrollTop = 0
   }
   const buttons = new Map()
+  function recount(test) {
+    const control = buttons.get(test), count = entries.filter(test).length
+    control.querySelector('b').textContent = count
+    control.title = countOf(count,'patient')
+    control.disabled = !count
+    if (test===consults) control.hidden = !count
+    return count
+  }
+  // Under the filter, a patient who is no longer a consult leaves the list, and focus moves to what is left.
+  function updateConsults(name) {
+    const count = recount(consults)
+    if (selected!==consults) return
+    choose(count ? consults : all)
+    if (count && !visible.some(entry => entry.name===name)) buttons.get(consults).focus()
+  }
   for (const [label,test] of choices) {
     const count = entries.filter(test).length
     if (!count && label==='Repeated beds') continue
     const control = button(label,null,() => choose(test))
     control.ariaLabel = label
-    control.append(element('b',String(count)))
-    control.title = countOf(count,'patient')
-    control.disabled = count===0
+    control.append(element('b',''))
     buttons.set(test,control)
+    recount(test)
     filters.append(control)
   }
   search.hidden = filters.hidden = !entries.length
@@ -203,10 +236,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
   function newDay() {
     for (const entry of entries) entry.updateSeen()
     updateProgress()
-    const control = buttons.get(unseen), count = entries.filter(unseen).length
-    control.querySelector('b').textContent = count
-    control.title = countOf(count,'patient')
-    control.disabled = !count
+    const count = recount(unseen)
     if (selected===unseen) choose(count ? unseen : all)
   }
   return {panel,newDay,show() {

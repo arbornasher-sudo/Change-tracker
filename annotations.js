@@ -31,9 +31,9 @@ export const RoomLink = Mark.create({
 // Rich copy and paste carry the visible note only. Patient IDs and review status belong to one document.
 export function withoutAnnotations(slice) {
   function clean(node) {
-    const {patientId,carried,seen,attested} = node.attrs
-    if (patientId || carried || seen || attested) {
-      node = node.type.create({...node.attrs,patientId:null,carried:null,seen:null,attested:null},node.content,node.marks)
+    const {patientId,carried,seen,attested,consult} = node.attrs
+    if (patientId || carried || seen || attested || consult) {
+      node = node.type.create({...node.attrs,patientId:null,carried:null,seen:null,attested:null,consult:false},node.content,node.marks)
     }
     if (node.isInline) return node.mark(node.marks.filter(m => !['comment','roomLink'].includes(m.type.name)))
     return node.copy(Fragment.fromArray(node.children.map(clean)))

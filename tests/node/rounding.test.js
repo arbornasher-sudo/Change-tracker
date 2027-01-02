@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { schema, note, patient, section, line, dispo } from './helpers.js'
 import { headingRoom } from '../../rounds-paste.js'
+import { withoutAnnotations } from '../../annotations.js'
 import { statusSections, carriedSections, carryForward, seenToday, carriedLabel, roomRanges,
-  daysCarried, staleAfter, staleSections } from '../../rounding.js'
+  daysCarried, staleAfter, staleSections, lostIds } from '../../rounding.js'
 
 const day = 86400000
 const today = new Date(2026,11,31,9).getTime()
@@ -99,4 +100,43 @@ test('a section carried for three whole days or more is listed as waiting too lo
   assert.deepEqual(named(staleSections(list(),today),list()),['04 Neuro'])
   assert.deepEqual(named(staleSections(list(),today+2*day),list()).sort(),['04 Neuro','04 Resp'])
   assert.deepEqual(staleSections(note(patient('04','X','p4',[section('Neuro','1','Text')])),today),[])
+})
+
+// The first patient of a list, marked as a consult as the button leaves it.
+const consulted = () => {
+  const document = list(), heading = document.child(1)
+  return document.copy(document.content.replaceChild(1,heading.type.create({...heading.attrs,consult:true},heading.content)))
+}
+test('roomRanges reports consults',() => {
+  assert.deepEqual(roomRanges(consulted()).map(r => r.consult),[true,false])
+})
+test('carryForward keeps the consult mark',() => {
+  const marks = [], marked = consulted()
+  assert.equal(marked.child(1).attrs.consult,true)
+  const tr = {doc:marked,setNodeAttribute(pos,name,value) { marks.push([pos,name,value]); return this }}
+  carryForward(tr,today)
+  assert.ok(marks.length && marks.every(m => m[1]!=='consult'))
+})
+test('withoutAnnotations removes the consult mark',() => {
+  const document = note(patient('04','Example',null,[]))
+  const heading = document.child(0)
+  const marked = document.copy(document.content.replaceChild(0,heading.type.create({...heading.attrs,consult:true},heading.content)))
+  assert.equal(marked.child(0).attrs.consult,true)
+  assert.equal(withoutAnnotations(marked.slice(0,marked.content.size)).content.child(0).attrs.consult,false)
+})
+
+test('lostIds finds the headings that undo left without their ID, and never guesses',() => {
+  const at = (document,n) => roomRanges(document)[n].pos
+  const old = note(patient('04','Early','a'),patient('09','Nine','b'),patient('12','Twelve',null))
+  const back = note(patient('09','Nine',null),patient('12','Twelve',null))
+  assert.deepEqual(lostIds(old,back),[{pos:at(back,0),id:'b'}])
+  // The same problem in another bed can be another patient.
+  assert.deepEqual(lostIds(old,note(patient('07','Nine',null),patient('12','Twelve',null))),[])
+  // Nothing was lost, or the patient is gone.
+  assert.deepEqual(lostIds(old,old),[])
+  assert.deepEqual(lostIds(old,note(patient('12','Twelve',null))),[])
+  // The same bed and name twice is never told apart.
+  assert.deepEqual(lostIds(note(patient('09','Nine','a'),patient('09','Nine',null)),note(patient('09','Nine',null),patient('09','Nine',null))),[])
+  // An ID that is still in the note is not given out again.
+  assert.deepEqual(lostIds(old,note(patient('09','Nine',null),patient('20','Other','b'))),[])
 })

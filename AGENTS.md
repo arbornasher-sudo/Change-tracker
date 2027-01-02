@@ -22,7 +22,7 @@ On a minimal Linux runner, Playwright may also need system libraries. Use a runn
 | Task | Command | Result |
 | --- | --- | --- |
 | Rebuild after any source change | `npm run build` | Replaces generated `index.html` |
-| Run the complete suite | `npm test` | Runs the unit tests, rebuilds, then runs thirty-six scenarios in each of Chromium and WebKit |
+| Run the complete suite | `npm test` | Runs the unit tests, rebuilds, then runs forty scenarios in each of Chromium and WebKit |
 | Run the unit tests alone | `npm run test:unit` | Node's own test runner over the modules that need no page, in `tests/node/`. No browser and no new dependency |
 | Test an already built file | `python3 test_editor.py` | Uses the adjacent `index.html` and prints its temporary artifacts directory. Add `chromium` or `webkit` to run one browser. The two can run at the same time. Name scenarios to run only those, as in `python3 test_editor.py webkit saving carried`. The suite goes on after a failure and names every failed scenario at the end. |
 | Verify handoff files | `python3 verify_export.py` after export | Checks packaged source and offline editing in two clean browser profiles |
@@ -64,6 +64,10 @@ The unit tests in `tests/node/` import the page-free modules directly and build 
 | `audio-store.js` | Recordings in their own IndexedDB database, `folio-audio`, written in parts |
 | `audio-notes.js` | Microphone recorder: permission, one tab at a time, the 10 minute limit, storage failures and recovery after a reload |
 | `audio-view.js` | Recording bar and **Recordings** window: transcribing, sorting into sections, insert and deletion |
+| `patient-images.js` | Patient image rules that need no page: sizes, which patients the notes name, and reading and writing backup entries |
+| `image-store.js` | Patient images in their own IndexedDB database, `folio-images` |
+| `image-file.js` | A file as a reduced JPEG, and stored bytes drawn on a canvas |
+| `images-view.js` | **Images** panel, full-screen viewer, adding, moving, deleting, and images in backups |
 | `patient-list.js` | Patient context in the header, filters, keyboard navigation and section links |
 | `rounding.js` | Carried-forward and seen status, one-patient view, its line of blank sections and its edit guard |
 | `duplicates.js` | Blocks of 40 characters or more that appear word for word under two or more patients |
@@ -110,6 +114,14 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 
 - Carried-forward and seen status are millisecond attributes (`data-carried`, `data-seen`) on headings and dispo lines, so they follow sorting, undo, History and backups. Strip them on copy, paste and download. An edit clears `carried` in the same undo step. Formatting, sorting and heading edits do not.
 - `attestBox()` stores a tick in the patient heading's `data-attested` as the bed and issue it was made on. `roomRanges()` counts it only while that text still matches, so a tick cannot pass to another patient. `carryForward()` clears it for a new day. Strip it on copy, paste and download, like seen status.
+- `consult` (`data-consult`) is a true or false attribute on the patient heading. Each change is one undo step. `carryForward()` keeps it, and copy, paste and download strip it. Show it as the word **Consult**, never as a color alone.
+- A patient image belongs to a heading's `patientId`, never to a bed, and every note with that ID shows the same set. `add()` settles the patient before it waits for anything, so a slow file cannot reach another patient. If two headings in a note share an ID that has images, show neither and ask. Never guess.
+- Keep image data out of the note HTML, print, copy, download, exports, AI requests, preferences and logs. Never raise the version of the `folio` database for images. Draw them on canvases, and never add a source to `img-src` for them.
+- `imagesIn()` decides what counts as an image in a paste or a drop. In the note, text on the clipboard wins over an image. Every drop of files is stopped, since the browser would otherwise leave Folio to open the file.
+- Undo can put back a heading from before it had its ID. `lostIds()` returns the ID only to the same bed and name, once in the note. Otherwise a message says the images are still there.
+- While the panel is open, a pasted image goes to the patient it names, not to a caret that may be out of view. A copied file's own name on the clipboard does not count as text (`onlyNames()`).
+- Nothing deletes an image without a question that says it cannot be undone. Deleting a document for good removes only the images of patients in no other document, Trash included, and none while a note could not be read. Other images without a patient are listed under **Not linked to a patient**.
+- Images in a backup are a top-level `images` field, which older copies ignore. `readImages()` and `decodes()` check each one. Restore notes first, then images. Never leave images out of a backup without saying so, including when they cannot be read.
 - **Seen, next** shows only while the patient on screen is unseen and an unseen patient remains. It is Mark seen's transaction followed by a move, so the mark is one undo step, and undo returns to the patient whose mark was undone. The `seenNext` and `seen` `data-action` keys bring focus back to the same button for the next patient, or to Mark seen on the last unseen one.
 - `offerToday()` offers **Copy for today** once a day for each rounds note whose newest version is from an earlier day: when the note opens, when the census updates and when `checkDay()` sees a new day. It needs a list on screen, so a historical version or a comparison shows nothing. Nothing is copied until the user chooses it. `copyRounds()` writes a new document with `carryForward()` on the day of that note's last change and leaves the old one in place.
 - `staleSections()` counts whole local days from `data-carried`. `repeatedBlocks()` in `duplicates.js` compares blocks of 40 characters or more across patients, list items one by one, and ignores headings and text repeated inside one note. Both are listed in the Task center and as chips while rounding. Both only point at text; neither changes it.
@@ -175,6 +187,10 @@ Edit the source files. A rebuild overwrites any direct changes to `index.html`. 
 | `ai_guardrails` | Request budget cap, token estimates, expanded privacy hints, stop remaining, auth/rate-limit circuit breaker, Retry-After, timeout, bounded 1-pass reflection and redacted run log |
 | `custom_skills` | Both kinds of result, import, exact text and rules sent, text in a note kept out of the rules, value check, copy all, insert and undo, repeated beds, unusable replies, backup and restore, deleted and damaged skills |
 | `audio_notes` | Dictation with a fake microphone (a stand-in in WebKit and on narrow screens): right patient with repeated beds, sorting and undo, reload in the middle, failures and retry, exact form sent, sorting into sections, insert and undo, deletion, missing patient or document, two tabs, full storage, nothing in print, download or backup |
+| `consults` | The mark in both lists and the rounding bar, the filter, undo, sorting, a bed change, a new day, History, copy, download and exports |
+| `patient_images` | The panel for repeated beds, sizes and white backgrounds, unusable files, paste and drop, text that comes with an image, a slow file, a bed change, **Copy for today**, History, full storage, nothing in print, copy, download, handoff or AI text, a 320 px layout |
+| `image_viewer` | Full screen, arrow keys, actual size, focus, moving, deleting from every day, retyped headings, one ID on two headings, removed patients, Undo and redo of earlier steps, a paste while the caret is out of view, a copied file, deleted documents, unreadable images, two tabs |
+| `image_backup` | **Include images**, both formats, restoring twice, damaged entries, failed storage, images that cannot be read, a damaged note, a file too large to build, what changed since |
 | `exercise` | Editing, version restore, document isolation, patient creation and removal, download, trash, and the manifest and icon links |
 | `dashboard` | Rounding dashboard, section folds, task completion and display preferences |
 | `library` | Search, templates, snippets, pins and library backup |

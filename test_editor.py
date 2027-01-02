@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import traceback
+from base64 import b64decode, b64encode
 from pathlib import Path
 from tempfile import mkdtemp
 # The hardened parser. The Word export test reads files Folio has just written.
@@ -1441,7 +1442,7 @@ def rounding(browser,width):
     expect(bar).to_contain_text('1 of 3 · 0 seen')
     expect(body.locator('h1:visible')).to_have_count(1)
     expect(button('Previous patient')).to_be_disabled()
-    expect(bar.locator('.roundItems button')).to_have_count(1)
+    expect(bar.locator('.roundItems button:not(.consultToggle)')).to_have_count(1)
     assert page.evaluate('document.body.scrollWidth <= innerWidth')
     page.screenshot(path=artifacts / f'folio-rounding-{width}.png')
     button('Mark seen').click()
@@ -1485,7 +1486,7 @@ def rounding(browser,width):
     note.click()
     page.keyboard.press('End')
     page.keyboard.type(' *** Fictional task')
-    expect(bar.locator('.roundItems button')).to_have_count(2)
+    expect(bar.locator('.roundItems button:not(.consultToggle)')).to_have_count(2)
     # Adding a patient sorts it into place and shows it. Undo returns to a real patient.
     page.locator('.roundName').click()
     button('Add patient',page.locator('dialog')).click()
@@ -3609,6 +3610,940 @@ def ai_changes(browser,width):
     page.context.close()
     print(browser.browser_type.name,'recent changes for AI passed',flush=True)
 
+IMAGES = """async () => {
+    const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+    const db = await wait(indexedDB.open('folio-images')), tx = db.transaction(['images','data'])
+    const [images,keys,data] = await Promise.all([wait(tx.objectStore('images').getAll()),
+        wait(tx.objectStore('data').getAllKeys()),wait(tx.objectStore('data').getAll())])
+    db.close()
+    const starts = Object.fromEntries(keys.map((key,i) => [key,[...data[i].slice(0,3)]]))
+    return {images:images.sort((a,b) => a.at-b.at),starts,sizes:Object.fromEntries(keys.map((key,i) => [key,data[i].length]))}
+}"""
+
+def patient_images(browser,width):
+    errors, web = [], []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    page.on('request',lambda r:web.append(r.url) if r.url.startswith('http') else None)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle = page.locator('#images'), page.locator('#imagesToggle')
+    thumbs, heading = panel.locator('.imageThumb canvas'), panel.locator('.heading strong')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def option(name):
+        button('Document options').click()
+        button(name).click()
+    def open_note(name):
+        if page.locator('#expand').is_visible(): button('Open sidebar').click()
+        page.locator('nav').get_by_role('button',name=name,exact=True).click()
+    def stored(on=page):
+        return on.evaluate(IMAGES)
+    def png(w,h,color=None,name='scan.png'):
+        """A picture drawn in the page. Without a color it stays transparent."""
+        data = page.evaluate("""([w,h,color]) => {
+            const canvas = Object.assign(document.createElement('canvas'),{width:w,height:h}), draw = canvas.getContext('2d')
+            if (color) { draw.fillStyle = color; draw.fillRect(0,0,w,h) }
+            return canvas.toDataURL('image/png').split(',')[1] }""",[w,h,color])
+        return {'name':name,'mimeType':'image/png','buffer':b64decode(data)}
+    def choose(*files):
+        panel.locator('input[type=file]').set_input_files(list(files))
+    def pixel(x=5,y=5,thumb=0):
+        return thumbs.nth(thumb).evaluate('(c,[x,y]) => [...c.getContext("2d").getImageData(x,y,1,1).data]',[x,y])
+    def near(found,wanted):
+        assert all(abs(a-b)<8 for a,b in zip(found,wanted)),(found,wanted)
+    first = ('<h1 data-band="patient">Bed 04 <strong>Firstname</strong></h1><p>62F with SAH.</p>'
+        '<h2 data-band="0">Interval history</h2><p>Quiet night.</p>')
+    second = '<h1 data-band="patient">Bed 04 <strong>Secondname</strong></h1><p>Potassium 4.1.</p><h2 data-band="1">Neuro</h2><p>Awake.</p>'
+    seed(page,json.dumps({'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,
+            'versions':[{'title':'List','at':1,'html':'<p>Team notes.</p>'+first+second}]},
+        {'id':'prose','folder':'Personal','created':1,'rounds':False,'versions':[{'title':'Essay','at':1,'html':'<p>Plain text</p>'}]}]}))
+
+    # Only rounds have patients, so only rounds have images.
+    open_note('Essay')
+    expect(toggle).to_be_hidden()
+    open_note('List')
+    expect(toggle).to_be_visible()
+    body.get_by_text('Team notes.').click()
+    toggle.click()
+    expect(toggle).to_have_attribute('aria-expanded','true')
+    expect(panel).to_contain_text('Click in a patient’s note to see their images.')
+    expect(button('Add images',panel)).to_be_disabled()
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(panel).to_contain_text('Use de-identified images only. Check for names, dates and MRNs. Folio cannot detect them in an image.')
+    expect(button('Add images',panel)).to_be_enabled()
+    expect(panel).to_contain_text('No images yet.')
+
+    # A large image is reduced and saved as a JPEG under this patient's lasting ID.
+    choose(png(3000,1500,'#c03020'))
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname')
+    expect(thumbs).to_have_count(1)
+    expect(toggle.locator('b')).to_have_text('1')
+    near(pixel(),[192,48,32])
+    data = stored()
+    image, = data['images']
+    owner = body.locator('h1').first.get_attribute('data-patient-id')
+    assert owner and image['patientId']==owner and image['docId']=='test'
+    assert image['label']=='Bed 04 · Firstname' and (image['width'],image['height'])==(2000,1000)
+    assert data['starts'][image['id']]==[255,216,255] and data['sizes'][image['id']]==image['size']
+    # A transparent background becomes white, never black.
+    choose(png(40,30))
+    expect(thumbs).to_have_count(2)
+    near(pixel(),[255,255,255])
+    near(pixel(thumb=1),[192,48,32])
+    assert [(i['width'],i['height']) for i in stored()['images']][1]==(40,30)
+    page.screenshot(path=artifacts/f'folio-images-{width}.png')
+    page.set_viewport_size({'width':390,'height':844})
+    page.screenshot(path=artifacts/f'folio-images-390-{width}.png')
+    for narrow in (390,320):
+        page.set_viewport_size({'width':narrow,'height':844})
+        assert page.evaluate('document.body.scrollWidth<=innerWidth'),narrow
+        box = toggle.bounding_box()
+        assert box['x']>=0 and box['x']+box['width']<=narrow,box
+        last = button('Document options').bounding_box()
+        # The header keeps its buttons in one row, with the count in place.
+        assert last['x']+last['width']<=narrow and abs(last['y']-box['y'])<4,(narrow,box,last)
+    page.set_viewport_size({'width':width,'height':940})
+
+    # One file that cannot be used does not stop the others.
+    choose({'name':'broken.png','mimeType':'image/png','buffer':b'Not an image'},png(20,20,'#2050c0'))
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname. broken.png could not be read as an image.')
+    expect(thumbs).to_have_count(3)
+    choose({'name':'drawing.svg','mimeType':'image/svg+xml','buffer':b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'})
+    expect(toast).to_have_text('drawing.svg could not be read as an image.')
+    panel.locator('input[type=file]').evaluate("""input => {
+        const data = new DataTransfer()
+        data.items.add(new File([new Uint8Array(30*1024*1024+1)],'large.png',{type:'image/png'}))
+        input.files = data.files
+        input.dispatchEvent(new Event('change',{bubbles:true}))
+    }""")
+    expect(toast).to_have_text('large.png is over 30 MB.')
+    assert len(stored()['images'])==3
+
+    # The panel follows the patient, by caret and while rounding. Beds repeat, so the heading decides.
+    body.get_by_text('Potassium 4.1.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(0)
+    expect(toggle.locator('b')).to_be_hidden()
+    body.get_by_text('62F with SAH.').click()
+    expect(thumbs).to_have_count(3)
+    # Using the panel does not change whose images it shows.
+    button('Add images',panel).focus()
+    page.wait_for_timeout(200)
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    button('Start rounding').click()
+    expect(panel).to_be_visible()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(3)
+    button('Next patient').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(0)
+    button('Previous patient').click()
+    expect(thumbs).to_have_count(3)
+    page.screenshot(path=artifacts/f'folio-images-rounding-{width}.png')
+    button('End rounding').click()
+    html = saved_notes(page)['docs'][0]['versions'][0]['html']
+    assert 'canvas' not in html and 'data:' not in html and '<img' not in html
+
+    # One side panel at a time.
+    button('Comments').click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute('aria-expanded','false')
+    toggle.click()
+    expect(page.locator('#comments')).to_be_hidden()
+    button('History').click()
+    expect(panel).to_be_hidden()
+    toggle.click()
+    expect(page.locator('#versions')).to_be_hidden()
+    expect(panel).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(panel).to_be_hidden()
+    toggle.click()
+    button('Close images').click()
+    expect(panel).to_be_hidden()
+
+    # An earlier version shows the images and cannot change them. Closing the panel returns to History.
+    button('History').click()
+    button('Save version').click()
+    button('Close history').click()
+    body.get_by_text('Quiet night.').click()
+    page.keyboard.press('End')
+    page.keyboard.type(' Later.')
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    expect(page.locator('.version').nth(1)).to_have_attribute('aria-pressed','true')
+    toggle.click()
+    expect(body).to_have_attribute('contenteditable','false')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(3)
+    expect(button('Add images',panel)).to_be_disabled()
+    button('Close images').click()
+    expect(page.locator('#versions')).to_be_visible()
+    button('Close history').click()
+    expect(body).to_have_attribute('contenteditable','true')
+
+    # Nothing of it in print, a copy, a download, the handoff sheet or an AI request.
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    page.emulate_media(media='print')
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_hidden()
+    page.emulate_media(media='null')
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text(encoding='utf-8').split('<body>')[-1]
+    assert 'Potassium 4.1.' in exported
+    for trace in ('canvas','imageThumb','data:',owner,'de-identified images'):
+        assert trace not in exported,trace
+    # The editor ends some lines with an empty marker of its own.
+    assert re.sub(r'<img class="ProseMirror-separator"[^>]*>','',exported).count('<img')==0
+    if browser.browser_type.name=='chromium':
+        body.get_by_text('62F with SAH.').click()
+        page.keyboard.press('ControlOrMeta+a')
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert 'Potassium 4.1.' in copied and owner not in copied and 'canvas' not in copied
+    option('Handoff sheet')
+    expect(dialog.locator('.handoff')).to_contain_text('Firstname')
+    expect(dialog.locator('canvas')).to_have_count(0)
+    assert owner not in dialog.inner_html()
+    button('Close',dialog).click()
+    option('AI skills')
+    expect(dialog.locator('.aiOutgoing').first).to_contain_text('62F with SAH.')
+    expect(dialog.locator('canvas')).to_have_count(0)
+    assert owner not in dialog.inner_html() and 'scan.png' not in dialog.inner_html()
+    button('Close',dialog).click()
+
+    # The images stay through a bed change, a reload and the next day's copy. All days share one set.
+    body.locator('h1').first.click()
+    page.keyboard.press('Home')
+    for _ in range(4): page.keyboard.press('ArrowRight')
+    for _ in range(2): page.keyboard.press('Shift+ArrowRight')
+    page.keyboard.type('12')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(3)
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    page.reload()
+    body.get_by_text('62F with SAH.').click()
+    expect(toggle.locator('b')).to_have_text('3')
+    option('Copy rounds for today')
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(3)
+    choose(png(30,30,'#20a040'))
+    expect(thumbs).to_have_count(4)
+    near(pixel(),[32,160,64])
+    open_note('List')
+    expect(panel).to_be_hidden()
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(thumbs).to_have_count(4)
+    assert len(stored()['images'])==4
+
+    # A comparison has no current patient, so the panel and its button are off.
+    option('Show what changed')
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_disabled()
+    button('Done').click()
+    expect(toggle).to_be_enabled()
+
+    # An image that could not be stored is not shown.
+    body.get_by_text('62F with SAH.').click()
+    toggle.click()
+    expect(thumbs).to_have_count(4)
+    page.evaluate("""() => { window.realPut = IDBObjectStore.prototype.put
+        window.realAdd = IDBObjectStore.prototype.add
+        for (const name of ['put','add']) { const real = IDBObjectStore.prototype[name]
+            IDBObjectStore.prototype[name] = function(...args) {
+                if (this.transaction.db.name==='folio-images') throw new DOMException('Full','QuotaExceededError')
+                return real.apply(this,args) } } }""")
+    choose(png(10,10,'#000000'),png(11,11,'#000000'))
+    expect(toast).to_have_text('The image was not saved. Check available space.')
+    expect(thumbs).to_have_count(4)
+    page.evaluate('() => { IDBObjectStore.prototype.put = realPut; IDBObjectStore.prototype.add = realAdd }')
+    assert len(stored()['images'])==4
+
+    # Paste and drop. Two patients: Bed 04 Secondname comes first now, then Bed 12 Firstname.
+    def send(kind,on,files=(),text='',html=''):
+        """A paste, or a drop in the middle of the element. Returns whether the browser's own action was stopped."""
+        files = [[f['name'],b64encode(f['buffer']).decode(),f['mimeType']] for f in files]
+        return on.evaluate("""(el,[kind,files,text,html]) => {
+            const data = new DataTransfer()
+            for (const [name,bytes,type] of files) data.items.add(new File([Uint8Array.from(atob(bytes),c => c.charCodeAt(0))],name,{type}))
+            if (text) data.setData('text/plain',text)
+            if (html) data.setData('text/html',html)
+            const {left,top,width,height} = el.getBoundingClientRect()
+            const about = {bubbles:true,cancelable:true,clientX:left+width/2,clientY:top+height/2}
+            const event = kind==='paste' ? new ClipboardEvent('paste',{...about,clipboardData:data}) : new DragEvent(kind,{...about,dataTransfer:data})
+            el.dispatchEvent(event)
+            return event.defaultPrevented }""",[kind,files,text,html])
+    def owners():
+        ids = {h['id']:h['name'] for h in body.locator('h1').evaluate_all(
+            "els => els.map(e => ({id:e.dataset.patientId || '',name:e.textContent}))")}
+        return [ids.get(i['patientId'],'?').split(' ')[-1] for i in stored()['images']]
+    shot = png(60,40,'#8040c0')
+    button('Close images').click()
+    awake = body.get_by_text('Awake.')
+    awake.click()
+    note_text = body.inner_text()
+    assert send('paste',awake,[shot])
+    expect(toast).to_have_text('Image added to Bed 04 · Secondname')
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(1)
+    near(pixel(),[128,64,192])
+    assert body.inner_text()==note_text
+    # A browser also puts an image's HTML on the clipboard. That is still only an image.
+    assert send('paste',awake,[shot],html='<img src="https://example.com/x.png">')
+    expect(thumbs).to_have_count(2)
+    assert body.inner_text()==note_text
+    # Cells from a spreadsheet come as text and a picture of themselves. The text is meant.
+    send('paste',awake,[shot],text='Fictional cell')
+    expect(body).to_contain_text('Fictional cell')
+    page.wait_for_timeout(200)
+    assert owners()[4:]==['Secondname']*2
+    button('Undo').click()
+    # On the panel, by paste or drop, an image goes to the patient it names.
+    panel.click(position={'x':5,'y':5})
+    assert send('paste',panel,[shot])
+    expect(thumbs).to_have_count(3)
+    assert send('dragover',panel,[shot])
+    expect(panel).to_have_class(re.compile('dropping'))
+    assert send('drop',panel,[shot])
+    expect(panel).not_to_have_class(re.compile('dropping'))
+    expect(thumbs).to_have_count(4)
+    # A drop on the note goes to the patient under the pointer, wherever the caret is.
+    awake.click()
+    assert send('drop',body.get_by_text('62F with SAH.'),[shot])
+    expect(toast).to_have_text('Image added to Bed 12 · Firstname')
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(thumbs).to_have_count(5)
+    assert owners()[4:]==['Secondname']*4+['Firstname']
+    # Above the first patient there is nobody to add it to.
+    top_line = body.get_by_text('Team notes.')
+    top_line.click()
+    expect(heading).to_have_text('Images')
+    assert send('paste',top_line,[shot])
+    expect(toast).to_have_text('Click in a patient’s note first, then paste the image.')
+    assert send('drop',top_line,[shot])
+    expect(toast).to_have_text('Drop the image on a patient’s note.')
+    # Other places take no image, and the page never leaves to open the file.
+    before_title = page.locator('#title').input_value()
+    send('paste',page.locator('#title'),[shot])
+    assert page.locator('#title').input_value()==before_title
+    for place in (page.locator('header'),page.locator('#sidebar')):
+        assert send('dragover',place,[shot]) and send('drop',place,[shot])
+    assert send('drop',awake,[{'name':'report.pdf','mimeType':'application/pdf','buffer':b'%PDF-'}])
+    button('Patient list (2)').click()
+    send('paste',dialog.locator('.patientPaste'),[shot])
+    assert send('drop',dialog.locator('.patientPaste'),[shot])
+    button('Close',dialog).click()
+    # Dragging text inside a note is left to the editor.
+    assert not send('dragover',page.locator('header'),text='Some text')
+    page.wait_for_timeout(200)
+    assert len(stored()['images'])==9
+    assert body.inner_text()==note_text
+
+    # The patient is fixed at once. Moving to another patient and another document cannot change it.
+    page.evaluate("""() => { const real = createImageBitmap
+        window.createImageBitmap = async (...args) => {
+            if (args[0] instanceof File) await new Promise(y => window.release = () => { window.createImageBitmap = real; y() })
+            return real(...args) } }""")
+    awake.click()
+    assert send('paste',awake,[shot])
+    expect(panel).to_contain_text('Adding…')
+    body.get_by_text('62F with SAH.').click()
+    expect(heading).to_have_text('Images · Bed 12 · Firstname')
+    expect(panel).not_to_contain_text('Adding…')
+    open_note('Essay')
+    page.evaluate('release()')
+    expect(toast).to_have_text('Image added to Bed 04 · Secondname')
+    plain = body.locator('p').first
+    plain.click()
+    assert send('paste',plain,[shot])
+    expect(toast).to_have_text('Images can be added to patients in a rounds note.')
+    open_note('List')
+    assert owners()[9:]==['Secondname']
+    # An earlier version takes no images.
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    expect(body).to_have_attribute('contenteditable','false')
+    send('paste',awake,[shot])
+    send('drop',awake,[shot])
+    page.wait_for_timeout(200)
+    assert len(stored()['images'])==10
+    button('Close history').click()
+
+    # Without this storage the panel says so.
+    limited = browser.new_context(viewport={'width':width,'height':940},has_touch=width<1000)
+    limited.add_init_script("IDBFactory.prototype.open = () => { throw new Error('Fictional failure') }")
+    limited.add_init_script("localStorage.getItem('folio.workspace.1') || localStorage.setItem('folio.workspace.1',"+json.dumps(json.dumps(
+        {'docs':[{'id':'test','folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':'List','at':1,'html':first}]}]}))+')')
+    other = limited.new_page()
+    other.on('pageerror',lambda e:errors.append(str(e)))
+    other.goto(url)
+    other.get_by_text('62F with SAH.').click()
+    other.locator('#imagesToggle').click()
+    expect(other.locator('#images')).to_contain_text('Images are not available because this browser limits storage.')
+    expect(button('Add images',other)).to_be_disabled()
+    limited.close()
+    assert not web,web
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'patient images passed',flush=True)
+
+KEEP_IMAGES = """async entries => {
+    const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+    const db = await wait(indexedDB.open('folio-images'))
+    for (const {color,...image} of entries) {
+        const canvas = Object.assign(document.createElement('canvas'),{width:image.width,height:image.height}), draw = canvas.getContext('2d')
+        draw.fillStyle = color
+        draw.fillRect(0,0,image.width,image.height)
+        const blob = await new Promise(y => canvas.toBlob(y,'image/jpeg',.9)), bytes = new Uint8Array(await blob.arrayBuffer())
+        const tx = db.transaction(['images','data'],'readwrite')
+        tx.objectStore('images').put({...image,size:bytes.length})
+        tx.objectStore('data').put(bytes,image.id)
+        await new Promise((y,n) => { tx.oncomplete = y; tx.onabort = () => n(tx.error) })
+    }
+    db.close()
+}"""
+
+def image_viewer(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle, title = page.locator('#images'), page.locator('#imagesToggle'), page.locator('#dialogTitle')
+    thumbs, heading = panel.locator('.patientImages .imageThumb'), panel.locator('.heading strong')
+    loose, picture = panel.locator('.unlinkedImages'), dialog.locator('.imageStage canvas')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def open_note(name):
+        if page.locator('#expand').is_visible(): button('Open sidebar').click()
+        page.locator('nav').get_by_role('button',name=name,exact=True).click()
+    def stored():
+        return page.evaluate(IMAGES)
+    def show(text):
+        body.get_by_text(text).click()
+        if panel.is_hidden(): toggle.click()
+    def color(canvas,wanted):
+        expect(canvas).to_be_visible()
+        found = canvas.evaluate('c => [...c.getContext("2d").getImageData(3,3,1,1).data]')
+        assert all(abs(a-b)<8 for a,b in zip(found,wanted)),(found,wanted)
+    def answer(accept,seen):
+        def reply(d):
+            seen.append(d.message)
+            d.accept() if accept else d.dismiss()
+        page.once('dialog',reply)
+    def patient(key,name,text,bed='04'):
+        return f'<h1 data-band="patient" data-patient-id="{key}">Bed {bed} <strong>{name}</strong></h1><p>{text}</p>'
+    def image(key,owner,at,color,doc='first',label='Bed 04 · Firstname',size=(400,300)):
+        return {'id':key,'patientId':owner,'docId':doc,'label':label,'at':at,'width':size[0],'height':size[1],'color':color}
+    def document(key,name,at,html):
+        return {'id':key,'folder':'NICU','created':at,'rounds':True,'roomsScanned':True,'versions':[{'title':name,'at':at,'html':html}]}
+    shared = patient('one','Firstname','62F with SAH.')+patient('one','Secondname','Potassium 4.1.')
+    both = patient('one','Firstname','62F with SAH.')+patient('two','Secondname','Potassium 4.1.')
+    seed(page,json.dumps({'docs':[document('second','Today',2,both+patient('three','Thirdname','Extubated.','09')),document('first','Yesterday',1,both),document('shared','Shared',3,shared)]}))
+    page.evaluate(KEEP_IMAGES,[image('a','one',1000,'#c03020',size=(1800,1200)),image('b','one',2000,'#20a040'),image('c','three',3000,'#2050c0',doc='second',label='Bed 09 · Thirdname')])
+    page.reload()
+    open_note('Today')
+    show('62F with SAH.')
+    expect(thumbs.locator('canvas')).to_have_count(2)
+    # An unchanged heading needs no note of where an image came from.
+    expect(panel).not_to_contain_text('Added under')
+
+    # Full screen, with the newest image first.
+    thumbs.first.click()
+    expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    color(picture,[32,160,64])
+    expect(button('Previous image',dialog)).to_be_disabled()
+    page.keyboard.press('ArrowRight')
+    expect(title).to_have_text('Bed 04 · Firstname · 2 of 2')
+    expect(button('Next image',dialog)).to_be_disabled()
+    color(picture,[192,48,32])
+    page.screenshot(path=artifacts/f'folio-image-viewer-{width}.png')
+    # It fits the screen until it is chosen. Then it has its own size.
+    stage = dialog.locator('.imageStage')
+    def fits():
+        return picture.evaluate('c => { const r = c.getBoundingClientRect(), d = c.closest("dialog").getBoundingClientRect(); return r.right<=d.right && r.bottom<=d.bottom }')
+    assert fits()
+    stage.click()
+    expect(dialog.locator('.actualSize')).to_have_count(1)
+    assert round(picture.bounding_box()['width'])==1800
+    stage.click()
+    expect(dialog.locator('.actualSize')).to_have_count(0)
+    page.keyboard.press('ArrowLeft')
+    expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    button('Next image',dialog).click()
+    expect(title).to_have_text('Bed 04 · Firstname · 2 of 2')
+    for narrow in (390,320):
+        page.set_viewport_size({'width':narrow,'height':844})
+        assert fits() and dialog.evaluate('d => d.scrollWidth<=d.clientWidth'),narrow
+        for name in ('Previous image','Next image','Move to another patient','Delete','Close'):
+            box = button(name,dialog).bounding_box()
+            assert box['x']>=0 and box['x']+box['width']<=narrow and box['height']>=(43.5 if width<1000 else 30),(narrow,name,box)
+        page.screenshot(path=artifacts/f'folio-image-viewer-{narrow}-{width}.png')
+    page.set_viewport_size({'width':width,'height':940})
+    page.keyboard.press('Escape')
+    expect(dialog).to_be_hidden()
+    expect(thumbs.nth(1)).to_be_focused()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+
+    # Delete asks first, and then the image is gone from every day.
+    asked = []
+    thumbs.first.click()
+    answer(False,asked)
+    button('Delete',dialog).click()
+    assert asked==['Delete this image? It is removed from every day’s note and cannot be undone.']
+    assert len(stored()['images'])==3
+    answer(True,asked)
+    button('Delete',dialog).click()
+    expect(toast).to_have_text('Image deleted')
+    expect(dialog).to_be_hidden()
+    expect(thumbs).to_have_count(1)
+    left = stored()
+    assert [i['id'] for i in left['images']]==['a','c'] and sorted(left['starts'])==['a','c']
+    open_note('Yesterday')
+    show('62F with SAH.')
+    expect(thumbs).to_have_count(1)
+    open_note('Today')
+    show('62F with SAH.')
+
+    # Beds repeat, so a patient is chosen by heading.
+    thumbs.first.click()
+    button('Move to another patient',dialog).click()
+    expect(dialog.locator('.imageTargets button')).to_have_text(['Bed 04 · Secondname','Bed 09 · Thirdname','Cancel'])
+    button('Cancel',dialog).click()
+    expect(dialog.locator('.imageTargets')).to_be_hidden()
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Secondname',dialog).click()
+    expect(toast).to_have_text('Image moved to Bed 04 · Secondname')
+    expect(dialog).to_be_hidden()
+    expect(thumbs).to_have_count(0)
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(1)
+    moved = next(i for i in stored()['images'] if i['id']=='a')
+    assert (moved['patientId'],moved['docId'],moved['label'])==('two','second','Bed 04 · Secondname')
+    expect(panel).not_to_contain_text('Added under')
+
+    # A heading used for someone else keeps its images, so each says where it was added.
+    body.locator('h1 strong').nth(1).dblclick()
+    page.keyboard.type('Newname')
+    expect(heading).to_have_text('Images · Bed 04 · Newname')
+    expect(panel).to_contain_text('Added under Bed 04 · Secondname')
+    button('Undo').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(panel).not_to_contain_text('Added under')
+
+    # An earlier version shows images and changes none.
+    button('History').click()
+    button('Save version').click()
+    button('Close history').click()
+    show('Potassium 4.1.')
+    page.keyboard.press('End')
+    page.keyboard.type(' Later.')
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    show('Potassium 4.1.')
+    thumbs.first.click()
+    expect(button('Move to another patient',dialog)).to_be_disabled()
+    expect(button('Delete',dialog)).to_be_disabled()
+    button('Close',dialog).click()
+    button('Close images').click()
+    button('Close history').click()
+
+    # One image that cannot be read does not hide the others.
+    page.evaluate(KEEP_IMAGES,[image('d','two',4000,'#8040c0',label='Bed 04 · Secondname')])
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction('data','readwrite')
+        tx.objectStore('data').delete('a')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    page.reload()
+    open_note('Today')
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(2)
+    color(thumbs.first.locator('canvas'),[128,64,192])
+    expect(thumbs.nth(1)).to_have_text('This image could not be read.')
+    thumbs.nth(1).click()
+    expect(stage).to_have_text('This image could not be read.')
+    answer(True,asked)
+    button('Delete',dialog).click()
+    expect(thumbs).to_have_count(1)
+
+    # A removed patient's images wait below the others until someone decides.
+    expect(loose).to_be_hidden()
+    body.get_by_text('Extubated.').click()
+    expect(thumbs).to_have_count(1)
+    button('Patient list (3)').click()
+    answer(True,asked)
+    button('Remove bed 09',dialog).click()
+    show('62F with SAH.')
+    expect(loose.locator('summary')).to_have_text('Not linked to a patient (1)')
+    loose.locator('summary').click()
+    expect(loose.locator('canvas')).to_have_count(1)
+    expect(loose).to_contain_text('Added under Bed 09 · Thirdname')
+    expect(thumbs).to_have_count(0)
+    page.screenshot(path=artifacts/f'folio-images-unlinked-{width}.png')
+    loose.locator('.imageThumb').click()
+    expect(title).to_have_text('Not linked to a patient · 1 of 1')
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Firstname',dialog).click()
+    expect(loose).to_be_hidden()
+    expect(thumbs).to_have_count(1)
+    expect(thumbs.first.locator('canvas')).to_be_visible()
+
+    # One ID on two headings could be either patient, so neither shows the images until someone says.
+    open_note('Shared')
+    show('62F with SAH.')
+    expect(panel).to_contain_text('Two patients share these images. Whose are they?')
+    expect(thumbs).to_have_count(0)
+    expect(toggle.locator('b')).to_be_hidden()
+    expect(button('Add images',panel)).to_be_disabled()
+    button('Bed 04 · Secondname',panel).click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(0)
+    expect(panel).to_contain_text('No images yet.')
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(1)
+    keys = body.locator('h1').evaluate_all('els => els.map(e => e.dataset.patientId)')
+    assert keys[1]=='one' and keys[0]!='one' and len(keys[0])==36,keys
+    expect(page.locator('#status')).to_have_text('Saved locally')
+
+    # A document deleted for good takes the images of patients in no other document.
+    page.evaluate(KEEP_IMAGES,[image('e',keys[0],5000,'#804020',doc='shared'),image('f',keys[0],5001,'#804020',doc='shared')])
+    page.reload()
+    open_note('Shared')
+    show('62F with SAH.')
+    expect(thumbs).to_have_count(2)
+    button('Document options').click()
+    button('Move to Trash').click()
+    show('62F with SAH.')
+    # A note in Trash can come back, so its patients still have their images.
+    expect(loose).to_be_hidden()
+    if page.locator('#expand').is_visible(): button('Open sidebar').click()
+    button('Trash').click()
+    asked.clear()
+    answer(False,asked)
+    button('Delete permanently',dialog).click()
+    page.wait_for_timeout(200)
+    assert asked==['Permanently delete this document, all its versions, any recordings for it and 2 images? This cannot be undone.'],asked
+    assert len(stored()['images'])==4
+    answer(True,asked)
+    button('Delete permanently',dialog).click()
+    expect(dialog).to_be_hidden()
+    page.wait_for_function("""async () => { const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const r = db.transaction('data').objectStore('data').getAllKeys(); await new Promise(y => r.onsuccess = y); db.close(); return r.result.join()==='c,d' }""")
+    assert [i['id'] for i in stored()['images']]==['c','d']
+
+    # Two tabs. An image deleted in the other tab is gone here too, and choosing it before that breaks nothing.
+    page.evaluate(KEEP_IMAGES,[image('g','two',6000,'#804020',label='Bed 04 · Secondname')])
+    page.reload()
+    open_note('Today')
+    show('Potassium 4.1.')
+    expect(thumbs.locator('canvas')).to_have_count(2)
+    other = page.context.new_page()
+    other.on('pageerror',lambda e:errors.append(str(e)))
+    other.goto(url)
+    other.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['images','data'],'readwrite')
+        tx.objectStore('images').delete('g')
+        tx.objectStore('data').delete('g')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    other.close()
+    thumbs.first.click()
+    expect(stage).to_have_text('This image could not be read.')
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Firstname',dialog).click()
+    expect(toast).to_have_text('This image was deleted in another tab.')
+    expect(thumbs).to_have_count(1)
+    assert [i['id'] for i in stored()['images']]==['c','d']
+    page.evaluate(KEEP_IMAGES,[image('h','two',7000,'#804020',label='Bed 04 · Secondname')])
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(thumbs).to_have_count(2)
+    page.context.close()
+
+    # Undo belongs to the note. It can take back an earlier step, but never a patient's images.
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle = page.locator('#images'), page.locator('#imagesToggle')
+    thumbs, heading, loose = panel.locator('.patientImages .imageThumb'), panel.locator('.heading strong'), panel.locator('.unlinkedImages')
+    def button(name,on=None):
+        return (on or page).get_by_role('button',name=name,exact=True)
+    def bare(bed,name,text):
+        return f'<h1 data-band="patient">Bed {bed} <strong>{name}</strong></h1><p>{text}</p>'
+    filler = ''.join(f'<p>Line {n}</p>' for n in range(60))
+    seed(page,json.dumps({'docs':[document('undo','Undone',1,bare('09','Nine','Ninth text')+bare('12','Twelve','Twelfth text')),
+        document('assigned','Assigned',1,bare('09','Nine','Ninth text')+bare('12','Twelve','Twelfth text')),
+        document('long','Long',1,bare('04','Four','Fourth text')+filler+bare('09','Nine','Ninth text')+filler)]}))
+    data = page.evaluate("() => { const c = document.createElement('canvas'); c.width = c.height = 20; return c.toDataURL('image/png').split(',')[1] }")
+    def add(label='Bed 09 · Nine'):
+        expect(heading).to_have_text('Images · '+label)
+        panel.locator('input[type=file]').set_input_files({'name':'scan.png','mimeType':'image/png','buffer':b64decode(data)})
+        expect(toast).to_have_text('Image added to '+label)
+    def same_patient():
+        expect(heading).to_have_text('Images · Bed 09 · Nine')
+        expect(thumbs).to_have_count(1)
+    open_note('Undone')
+    button('Patient list (2)').click()
+    button('Add patient',dialog).click()
+    dialog.get_by_label('Bed',exact=True).fill('04')
+    dialog.get_by_label('Primary issue').fill('Early')
+    button('Add patient',dialog).click()
+    expect(body.locator('h1')).to_have_count(3)
+    show('Ninth text')
+    add()
+    same_patient()
+    button('Undo').click()
+    expect(body.locator('h1')).to_have_count(2)
+    show('Ninth text')
+    same_patient()
+    button('Redo').click()
+    expect(body.locator('h1')).to_have_count(3)
+    show('Ninth text')
+    same_patient()
+    expect(loose).to_be_hidden()
+    # When the undone step takes the patient away as well, a message says that the images are still there.
+    show('Early')
+    add('Bed 04 · Early')
+    button('Undo').click()
+    expect(toast).to_have_text('Images of Bed 04 · Early are no longer with this note. They were not deleted.')
+    expect(loose).to_be_visible()
+
+    # An assignment gives a heading its ID, and undoing the assignment leaves it there.
+    open_note('Assigned')
+    body.get_by_text('Twelfth text').dblclick()
+    button('Assign to room').click()
+    dialog.locator('#roomChoice').select_option('0')
+    dialog.locator('.primary').click()
+    expect(body.locator('[data-room-link]')).to_have_count(1)
+    show('Ninth text')
+    add()
+    same_patient()
+    button('Undo').click()
+    expect(body.locator('[data-room-link]')).to_have_count(0)
+    show('Ninth text')
+    same_patient()
+
+    # A paste goes to the patient the open panel names, also when the cursor is with someone out of view.
+    open_note('Long')
+    body.get_by_text('Fourth text').click()
+    body.get_by_text('Ninth text').evaluate('e => e.scrollIntoView({block:"start"})')
+    expect(page.locator('#currentPatient')).to_contain_text('Nine')
+    toggle.click()
+    expect(heading).to_have_text('Images · Bed 09 · Nine')
+    def paste(text=''):
+        page.evaluate("""([bytes,text]) => {
+            const data = new DataTransfer()
+            data.items.add(new File([Uint8Array.from(atob(bytes),c => c.charCodeAt(0))],'scan.png',{type:'image/png'}))
+            if (text) data.setData('text/plain',text)
+            document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}))
+        }""",[data,text])
+    paste()
+    expect(toast).to_have_text('Image added to Bed 09 · Nine')
+    same_patient()
+    # An image file copied in Finder brings its name as text. The image is meant.
+    written = body.inner_text()
+    paste('scan.png')
+    expect(thumbs).to_have_count(2)
+    assert body.inner_text()==written
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'image viewer passed',flush=True)
+
+def image_backup(browser,width):
+    errors, contexts = [], []
+    def fresh(docs):
+        page = start(browser,width,errors)
+        contexts.append(page.context)
+        page.set_default_timeout(10000)
+        seed(page,json.dumps({'docs':docs}))
+        return page
+    def button(name,on):
+        return on.get_by_role('button',name=name,exact=True)
+    def open_backup(page):
+        if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+        button('Backup',page).click()
+    def document(key,name,html):
+        return {'id':key,'folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':name,'at':1,'html':html}]}
+    def patient(key,name,text):
+        return f'<h1 data-band="patient" data-patient-id="{key}">Bed 04 <strong>{name}</strong></h1><p>{text}</p>'
+    def image(key,owner,color):
+        return {'id':key,'patientId':owner,'docId':'list','label':'Bed 04','at':1000,'width':400,'height':300,'color':color}
+    def choose(page,content,name='backup.json'):
+        page.locator('dialog').get_by_label('Backup file').set_input_files({'name':name,'mimeType':'application/json','buffer':content})
+    def show(page,text):
+        if page.locator('#shade').is_visible(): page.locator('#shade').click(position={'x':width-20,'y':500})
+        page.locator('#editor .tiptap').get_by_text(text).click()
+        if page.locator('#images').is_hidden(): page.locator('#imagesToggle').click()
+    notes = document('list','List',patient('one','Firstname','62F with SAH.')+patient('two','Secondname','Potassium 4.1.'))
+    other = document('mine','Mine','<p>Local text</p>')
+    page = fresh([notes])
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    include = dialog.get_by_role('checkbox',name=re.compile('^Include images'))
+
+    # Without images there is nothing to choose.
+    open_backup(page)
+    expect(dialog).to_contain_text('patient images')
+    page.wait_for_timeout(200)
+    expect(include).to_have_count(0)
+    button('Close',dialog).click()
+    page.evaluate(KEEP_IMAGES,[image('a','one','#c03020'),image('b','two','#20a040')])
+    page.reload()
+    open_backup(page)
+    expect(include).to_be_checked()
+    expect(include).to_have_accessible_name(re.compile(r'^Include images \(2 · [\d.]+ KB\)$'))
+    page.screenshot(path=artifacts/f'folio-image-backup-{width}.png')
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    plain = json.loads(capture.value.path().read_text(encoding='utf-8'))
+    assert [(i['id'],i['patientId']) for i in sorted(plain['images'],key=lambda i:i['id'])]==[('a','one'),('b','two')]
+    assert all(b64decode(i['data'])[:3]==b'\xff\xd8\xff' for i in plain['images'])
+    # Older copies of Folio read the notes as before, since images are beside them and not in them.
+    assert 'data' not in plain['docs'][0] and plain['docs'][0]['id']=='list'
+    expect(note).not_to_contain_text('Images are not included.')
+
+    # Left out only when asked, and said so.
+    include.uncheck()
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    assert 'images' not in json.loads(capture.value.path().read_text(encoding='utf-8'))
+    expect(note).to_contain_text('Images are not included.')
+
+    # A file too large to build is never replaced by a smaller one without a word.
+    include.check()
+    page.evaluate("""() => { const real = JSON.stringify
+        window.restoreJson = () => { JSON.stringify = real }
+        JSON.stringify = (value,...rest) => { if (value?.images?.length) throw new RangeError('Invalid string length'); return real(value,...rest) } }""")
+    downloads = []
+    page.on('download',lambda d:downloads.append(d))
+    button('Download backup',dialog).click()
+    expect(note).to_have_text('This backup is too large with its images. Clear Include images and try again.')
+    secret = 'fictional café example'
+    button('Create encrypted backup',dialog).click()
+    dialog.get_by_label('Backup password',exact=True).fill(secret)
+    dialog.get_by_label('Confirm password').fill(secret)
+    button('Download encrypted backup',dialog).click()
+    expect(note).to_have_text('This backup is too large with its images. Clear Include images and try again.')
+    page.wait_for_timeout(300)
+    assert not downloads
+    page.evaluate('() => restoreJson()')
+    with page.expect_download() as capture:
+        button('Download encrypted backup',dialog).click()
+    protected = capture.value.path().read_bytes()
+    expect(note).to_contain_text('Encrypted download started.')
+    expect(note).not_to_contain_text('Images are not included.')
+    button('Close',dialog).click()
+
+    # An image added later is not in that backup.
+    show(page,'62F with SAH.')
+    page.locator('#images input[type=file]').set_input_files({'name':'scan.png','mimeType':'image/png','buffer':b64decode(page.evaluate(
+        "() => { const c = document.createElement('canvas'); c.width = c.height = 20; return c.toDataURL('image/png').split(',')[1] }"))})
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname')
+    open_backup(page)
+    expect(page.locator('#backupTime')).to_have_text('Today · 1 image changed since')
+    button('Close',dialog).click()
+
+    # In another browser the notes and their images come back together, each image with its patient.
+    page = fresh([other])
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    def unlock():
+        open_backup(page)
+        choose(page,protected,'backup.folio')
+        dialog.get_by_label('Backup password',exact=True).fill(secret)
+        button('Unlock and restore',dialog).click()
+        expect(dialog).to_be_hidden()
+    unlock()
+    expect(toast).to_have_text('Restored 1 document and 2 images')
+    page.locator('nav').get_by_role('button',name='List',exact=True).evaluate('e => e.click()')
+    thumbs = page.locator('#images .patientImages canvas')
+    show(page,'62F with SAH.')
+    expect(thumbs).to_have_count(1)
+    assert thumbs.evaluate('c => c.getContext("2d").getImageData(3,3,1,1).data[0]')>150
+    show(page,'Potassium 4.1.')
+    expect(page.locator('#images .heading strong')).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(1)
+    unlock()
+    expect(toast).to_have_text('Everything in that backup is already here')
+    assert len(page.evaluate(IMAGES)['images'])==2
+
+    # One bad image does not stop the rest, and every one that is missing is counted.
+    def backup(key,images):
+        return json.dumps({'folio':1,'docs':[{**notes,'id':key}],'images':images}).encode()
+    good = plain['images'][0]
+    broken = {**good,'id':'broken','data':b64encode(b'\xff\xd8\xff'+b'Not a picture').decode()}
+    open_backup(page)
+    choose(page,backup('mixed',[{**good,'id':'new'},broken,{'id':'x'}]))
+    expect(toast).to_have_text('Restored 1 document and 1 image. 2 images could not be read')
+    assert sorted(i['id'] for i in page.evaluate(IMAGES)['images'])==['a','b','new']
+
+    # Notes come first. Images that cannot be saved are named, and the window stays open.
+    page.evaluate("""() => { const real = IDBObjectStore.prototype.add
+        IDBObjectStore.prototype.add = function(...args) {
+            if (this.transaction.db.name==='folio-images') throw new DOMException('Full','QuotaExceededError')
+            return real.apply(this,args) } }""")
+    open_backup(page)
+    choose(page,backup('kept',[{**good,'id':'late'}]))
+    expect(note).to_contain_text('The images could not be saved. Keep your backup.')
+    assert 'kept' in [d['id'] for d in saved_notes(page)['docs']]
+    assert len(page.evaluate(IMAGES)['images'])==3
+
+    # When the images cannot even be listed, the window and the download both say so, and the reminder stays.
+    page = fresh([notes])
+    page.context.add_init_script("const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function(name,...rest) { if (name==='folio-images') throw new Error('Fictional failure'); return open.call(this,name,...rest) }")
+    page.reload()
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    open_backup(page)
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    assert 'images' not in json.loads(capture.value.path().read_text(encoding='utf-8'))
+    expect(note).to_contain_text('Images could not be read and are not included.')
+    expect(toast).to_have_text('Notes downloaded. Could not read images.')
+    button('Close',dialog).click()
+    open_backup(page)
+    expect(page.locator('#backupTime')).to_have_text('No backup yet.')
+    button('Close',dialog).click()
+
+    # A note that could not be read may share a patient with one being deleted, so its images stay.
+    page = fresh([notes,other])
+    page.evaluate(KEEP_IMAGES,[image('a','one','#c03020')])
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['heads','docs'],'readwrite')
+        tx.objectStore('heads').put({rev:'x',tab:'x',order:-1},'damaged')
+        tx.objectStore('docs').put({id:'damaged',versions:[]},'damaged')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    page.reload()
+    if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+    page.locator('nav').get_by_role('button',name='List',exact=True).click()
+    button('Document options',page).click()
+    button('Move to Trash',page).click()
+    if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+    button('Trash',page).click()
+    asked = []
+    page.once('dialog',lambda d:(asked.append(d.message),d.accept()))
+    button('Delete permanently',page.locator('dialog')).click()
+    expect(page.locator('dialog')).to_be_hidden()
+    page.wait_for_timeout(300)
+    assert 'image' not in asked[0] and len(page.evaluate(IMAGES)['images'])==1,asked
+    assert not errors,errors
+    for context in contexts: context.close()
+    print(browser.browser_type.name,'images in backups passed',flush=True)
+
 def dashboard(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -5528,6 +6463,149 @@ def attestations(browser, width):
     page.context.close()
     print(browser.browser_type.name,'attestations passed',flush=True)
 
+def consults(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog, side = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('.beds > div')
+    tags = side.locator('.consultTag')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def listed(text='3'):
+        button(f'Patient list ({text})').click()
+    def saved():
+        return saved_notes(page)['docs'][0]['versions'][0]['html']
+    badges = body.locator('.carriedBadge').count()
+    listed()
+    mark = button('Consult for bed 07',dialog)
+    expect(mark).to_have_attribute('aria-pressed','false')
+    expect(button('Consults',dialog)).to_have_count(0)
+    mark.click()
+    expect(dialog).to_be_visible()
+    expect(mark).to_have_attribute('aria-pressed','true')
+    expect(mark).to_be_focused()
+    expect(mark).to_have_css('background-color','rgb(230, 228, 246)')
+    rows = dialog.locator('tbody tr')
+    expect(rows.nth(1).locator('.consultTag')).to_have_text('Consult')
+    expect(dialog.locator('.consultTag:visible')).to_have_count(1)
+    # The filter appears with the first consult, and only consults pass it.
+    only = button('Consults',dialog)
+    expect(only.locator('b')).to_have_text('1')
+    page.screenshot(path=artifacts / f'folio-consult-list-{width}.png')
+    only.click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(1)
+    expect(dialog.locator('tbody tr:visible')).to_contain_text('Seizure monitoring')
+    # A patient unmarked under the filter leaves it, and the keyboard stays in the list.
+    button('All',dialog).click()
+    button('Consult for bed 04',dialog).click()
+    only.click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(2)
+    button('Consult for bed 04',dialog).click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(1)
+    expect(only).to_be_focused()
+    # Clearing the last one goes back to everyone.
+    mark.click()
+    expect(button('Consults',dialog)).to_have_count(0)
+    expect(dialog.locator('tbody tr:visible')).to_have_count(3)
+    mark.click()
+    button('Close',dialog).click()
+    expect(tags).to_have_count(1)
+    expect(side.nth(1).locator('.consultTag')).to_have_text('Consult')
+    assert body.locator('.carriedBadge').count()==badges
+    # Each click is one undo step.
+    button('Undo').click()
+    expect(tags).to_have_count(0)
+    button('Redo').click()
+    expect(tags).to_have_count(1)
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    page.reload()
+    expect(tags).to_have_count(1)
+    if width<1000: button('Open sidebar').click()
+    page.screenshot(path=artifacts / f'folio-consult-sidebar-{width}.png')
+    if width<1000: page.keyboard.press('Escape')
+
+    # Rewording the heading keeps it, and it follows the patient through sorting.
+    body.locator('h1').nth(1).click()
+    page.keyboard.press('End')
+    page.keyboard.type(' after EEG')
+    expect(side.nth(1).locator('.consultTag')).to_have_count(1)
+    add_list(page,'05 Fictional example')
+    expect(side.nth(2).locator('.consultTag')).to_have_count(1)
+    expect(tags).to_have_count(1)
+
+    # While rounding, the same mark is one button in the second row of the bar.
+    bar = page.locator('#roundBar')
+    consult = bar.locator('.roundItems [data-action="consult"]')
+    button('Start rounding').click()
+    expect(bar).to_contain_text('Bed 04 ·')
+    expect(consult).to_have_accessible_name('Consult')
+    expect(consult).to_have_attribute('aria-pressed','false')
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','true')
+    expect(consult).to_be_focused()
+    expect(bar).to_contain_text('Bed 04 ·')
+    expect(button('Mark seen')).to_have_attribute('aria-pressed','false')
+    page.screenshot(path=artifacts / f'folio-consult-round-{width}.png')
+    button('Next patient').click()
+    expect(bar).to_contain_text('Bed 05 ·')
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('Previous patient').click()
+    if width<1000:
+        for narrow in (390,360,320):
+            page.set_viewport_size({'width':narrow,'height':844})
+            assert page.evaluate('document.body.scrollWidth<=innerWidth'),narrow
+            assert consult.bounding_box()['height']>=44
+        page.set_viewport_size({'width':width,'height':940})
+    # Resume rounding finds the place again, whether the mark went on or off.
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('Next patient').click()
+    consult.click()
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    button('End rounding').click()
+    button('Resume rounding').click()
+    expect(bar).to_contain_text('Bed 05 ·')
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('End rounding').click()
+    expect(tags).to_have_count(1)
+
+    # None of it reaches the clipboard, a download or paper.
+    assert 'data-consult="true"' in saved()
+    if browser.browser_type.name=='chromium':
+        body.locator('h1').first.click()
+        page.keyboard.press('ControlOrMeta+a')
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert 'Seizure monitoring' in copied and 'consult' not in copied
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert 'Seizure monitoring' in exported and 'consult' not in exported.lower()
+    page.emulate_media(media='print')
+    expect(page.locator('.consultTag:visible')).to_have_count(0)
+    page.emulate_media(media='null')
+
+    # A new day keeps the mark. An earlier version shows it and cannot change it.
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    expect(side.nth(2).locator('.consultTag')).to_have_count(1)
+    button('History').click()
+    page.get_by_role('button',name='Save version').click()
+    body.locator('p').first.click()
+    page.keyboard.type('Later. ')
+    page.locator('.version').nth(1).click()
+    expect(tags).to_have_count(1)
+    listed('4')
+    expect(button('Consult for bed 07',dialog)).to_be_disabled()
+    button('Close',dialog).click()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'consult mark passed',flush=True)
+
 def new_day(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -5809,12 +6887,14 @@ def privacy_hints(browser,width):
     page.locator('#backup').click()
     use, last = page.locator('#storageUse'), page.locator('#backupTime')
     expect(use).not_to_have_text('Checking…')
-    assert 'in use.' in use.inner_text() or 'cannot report' in use.inner_text(),use.inner_text()
+    # The figures can arrive between two reads, so read the line once.
+    shown = use.inner_text()
+    assert 'in use.' in shown or 'cannot report' in shown,shown
     expect(last).to_have_text('No backup yet.')
     with page.expect_download() as capture:
         button('Download backup').click()
     expect(page.locator('#backupNote')).to_contain_text('Unencrypted JSON download started')
-    assert '&gt; 20 mmHg' in capture.value.path().read_text(encoding='utf-8')
+    assert '&gt; 20 mmHg' in re.sub(r'</?time[^>]*>','',capture.value.path().read_text(encoding='utf-8'))
     button('Close',dialog).click()
     sidebar()
     page.locator('#backup').click()
@@ -5852,7 +6932,7 @@ def privacy_hints(browser,width):
     page.context.close()
     print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
 
-scenarios = (resilience,attestations,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,image_viewer,image_backup,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
 
 named = {scenario.__name__:scenario for scenario in scenarios}
 

@@ -77,9 +77,19 @@ export function roomRanges(doc) {
     const issue = room.issue || 'Untitled patient', label = room.bed+' '+issue
     // A tick counts only for the heading it was made on, so it cannot pass to another patient.
     rows.push({pos,to:doc.content.size,id:node.attrs.patientId,seen:node.attrs.seen,bed:room.bed,
-      issue,label,attested:node.attrs.attested===label,sections:[]})
+      issue,label,attested:node.attrs.attested===label,consult:!!node.attrs.consult,sections:[]})
   })
   return rows
+}
+// Undo can put back a heading from before it had its lasting ID. Returns where each lost ID belongs.
+// Only the same bed and name will do. Anything else could be another patient.
+export function lostIds(old,doc) {
+  const before = roomRanges(old), after = roomRanges(doc), kept = new Set(after.map(r => r.id))
+  const only = (rows,label) => rows.filter(r => r.label===label).length===1
+  return after.flatMap(({pos,id,label}) => {
+    const was = !id && only(after,label) && only(before,label) && before.find(r => r.label===label).id
+    return was && !kept.has(was) ? [{pos,id:was}] : []
+  })
 }
 const rangeAt = (doc,pos) => roomRanges(doc).find(r => r.pos===pos)
 // Clinical sections of one patient that hold only blank lines. A heading with a comment or room link stays.
@@ -168,6 +178,12 @@ export const RoomStatus = Extension.create({
         default:null,keepOnSplit:false,
         parseHTML:el => el.dataset.attested || null,
         renderHTML:attrs => attrs.attested ? {'data-attested':attrs.attested} : {},
+      },
+      // A patient seen as a consultant. Unlike the day's marks, it stays until it is changed.
+      consult:{
+        default:false,keepOnSplit:false,
+        parseHTML:el => el.dataset.consult==='true',
+        renderHTML:attrs => attrs.consult ? {'data-consult':'true'} : {},
       }}}]
   },
   addProseMirrorPlugins() {

@@ -26,12 +26,13 @@ export function storageText({usage,quota,persisted},limited=false) {
   return 'About '+sizeText(usage)+room+' in use. '+(persisted ?
     'The browser will not clear it to save space.' : 'The browser may clear it to save space, so download backups.')
 }
-export function backupLine({at,changed=0},limited=false,now=Date.now()) {
+export function backupLine({at,changed=0,images=0},limited=false,now=Date.now()) {
   if (limited) return 'Not kept in this browser.'
   if (!at) return 'No backup yet.'
   const days = Math.round((new Date(now).setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000)
   const when = days<1 ? 'Today' : days===1 ? 'Yesterday' : days+' days ago'
-  const since = changed ? (changed===1 ? '1 document' : changed+' documents')+' changed since' : 'nothing changed since'
+  const counted = [[changed,'document'],[images,'image']].filter(([n]) => n).map(([n,word]) => n+' '+word+(n===1 ? '' : 's'))
+  const since = (counted.join(' and ') || 'nothing')+' changed since'
   return when+' · '+since
 }
 const wait = request => new Promise((resolve,reject) => {

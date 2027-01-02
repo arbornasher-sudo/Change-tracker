@@ -34,6 +34,8 @@ test('the last backup is dated in whole local days, with what changed since',() 
   assert.equal(backupLine({at:now-3600000,changed:2},false,now),'Today · 2 documents changed since')
   assert.equal(backupLine({at:now-day,changed:1},false,now),'Yesterday · 1 document changed since')
   assert.equal(backupLine({at:now-5*day},false,now),'5 days ago · nothing changed since')
+  assert.equal(backupLine({at:now,changed:1,images:2},false,now),'Today · 1 document and 2 images changed since')
+  assert.equal(backupLine({at:now,images:1},false,now),'Today · 1 image changed since')
   assert.equal(backupLine({at:0},false,now),'No backup yet.')
   assert.equal(backupLine({at:now},true,now),'Not kept in this browser.')
   // A backup made late yesterday evening was yesterday, even a few hours ago.

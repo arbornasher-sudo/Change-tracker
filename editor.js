@@ -4,7 +4,7 @@ import { checkPatients } from './add-patients.js'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { Editor, Extension, createNodeFromContent, getHTMLFromFragment } from '@tiptap/core'
-import { closeHistory as separateUndo } from '@tiptap/pm/history'
+import { closeHistory as separateUndo, isHistoryTransaction } from '@tiptap/pm/history'
 import StarterKit from '@tiptap/starter-kit'
 import { TextStyle, Color } from '@tiptap/extension-text-style'
 import Code from '@tiptap/extension-code'
@@ -21,7 +21,7 @@ import {
   FilePlus2, Download, Heading2, Heading3, Pilcrow, Columns2, Rows2, ClipboardList, UserPlus, ChevronRight,
   MessageSquare, MessageSquarePlus, BedDouble, Check, Pencil, Undo, Archive, Upload, ListTodo,
   ChevronLeft, CircleCheck, Circle, LockKeyhole, ChevronUp, TextSelect, ClipboardCheck, GitCompare, RefreshCw, Stethoscope, Newspaper, Sparkles, Mic,
-  Hourglass,
+  Hourglass, Image, ImagePlus,
 } from 'lucide'
 import { Added, styleSince, addedLabel, setupTimeHints } from './timed-edits.js'
 import { makeDoc, patientNote, sections, sectionOrder } from './samples.js'
@@ -29,7 +29,7 @@ import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './works
 import { protect, unlock, isProtected } from './backup.js'
 import { insertSnippet as previewSnippet } from './snippets.js'
 import { matches, noteFinder } from './find.js'
-import { createStore, storageText, backupLine } from './storage.js'
+import { createStore, storageText, sizeText, backupLine } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline, bandName } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
@@ -41,14 +41,16 @@ import { replaceNote, replaceBlocks, blocksFrom } from './ai-notes.js'
 import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
+import { setupImages, imagesIn } from './images-view.js'
+import { onlyNames } from './patient-images.js'
 import { patientList, trackPatient } from './patient-list.js'
-import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
+import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, lostIds, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
 import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
 
 const $ = selector => document.querySelector(selector)
 const icon = node => createElement(node, { 'aria-hidden':true, width:18, height:18, 'stroke-width':1.8 })
 const icons = { BedDouble, Plus, PanelLeftClose, PanelLeftOpen, Search, Trash2, CloudCheck, Clock3, Folder,
-  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download, ChevronDown, ChevronUp, TextSelect }
+  History, Ellipsis, CalendarDays, X, BookmarkPlus, ShieldCheck, MessageSquare, Archive, BookOpen, Settings2, Maximize2, Download, ChevronDown, ChevronUp, TextSelect, Image, ImagePlus }
 for (const el of document.querySelectorAll('[data-icon]')) {
   el.prepend(icon(icons[el.dataset.icon]))
   if (el.ariaLabel) el.title = el.ariaLabel
@@ -73,6 +75,7 @@ const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
 $('#currentPatient').append(icon(ChevronDown))
 const context = trackPatient({
   scroll:$('#scroll'), control:$('#currentPatient'), view:() => editor.view, open:showPatientList,
+  onSelect:() => images.follow(), held:() => !!document.activeElement?.closest('#images,dialog.imageViewer'),
 })
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
@@ -287,6 +290,10 @@ const bands = Extension.create({
       props:{decorations(state) { return this.getState(state) }},
       appendTransaction(changes,old,state) {
         if (changes.some(tr => tr.getMeta('sortRooms'))) return orderRooms(state.tr)
+        if (!changes.some(tr => tr.docChanged && isHistoryTransaction(tr))) return
+        const {tr} = state
+        for (const {pos,id} of lostIds(old.doc,state.doc)) tr.setNodeAttribute(pos,'patientId',id)
+        return tr.docChanged ? tr.setMeta('addToHistory',false) : null
       },
     })]
   },
@@ -310,11 +317,12 @@ function syncRounds() {
   if (active === rounds) return
   rounds = active
   $('article').classList.toggle('rounds',rounds)
-  $('#summary').hidden = $('#tag').hidden = $('#round').hidden = !rounds
+  $('#summary').hidden = $('#tag').hidden = $('#round').hidden = $('#imagesToggle').hidden = !rounds
   if (!rounds) {
     $('#openItems').hidden = $('#carried').hidden = $('#recordings').hidden = roundBar.hidden = true
     document.body.classList.remove('rounding')
     context.reset([])
+    if (images.open) images.toggle(false)
   }
   renderNav()
 }
@@ -406,6 +414,10 @@ function showPage(index=0) {
     onTransaction:({editor,transaction:tr}) => {
       refreshTools(editor)
       finder.sync(editor.state)
+      if (tr.docChanged && isHistoryTransaction(tr)) {
+        const ids = new Set(roomRanges(editor.state.doc).map(room => room.id))
+        images.lost(roomRanges(tr.before).filter(({id}) => id && !ids.has(id)).map(room => ({id:room.id,label:roomLabel(room)})))
+      }
       if (tr.docChanged && !tr.getMeta('seenMark') && tr.getMeta('addToHistory')!==false) showTools()
     },
   })
@@ -427,6 +439,7 @@ function openDoc(doc, focusTitle=false) {
   search.value = folderFilter.value = typeFilter.value = ''
   folded.delete('Pinned')
   toggleComments(false)
+  images.toggle(false)
   showResolved = false
   versions.hidden = true
   if (narrow.matches) setSidebar(false)
@@ -594,6 +607,7 @@ function closeHistory() {
 $('#history').onclick = () => {
   if (!versions.hidden) return closeHistory()
   toggleComments(false)
+  images.toggle(false)
   editingSince = 0
   versions.hidden = false
   renderHistory()
@@ -612,6 +626,17 @@ function pasteRounds(view,event,slice,plain) {
   if (preview || comparing || !event.clipboardData) return false
   const {doc,schema,selection} = view.state
   const outside = dialog.open || event.target === title
+  // Cells copied from a spreadsheet come with a picture of themselves. Their text is what was meant.
+  if (!outside) {
+    const files = imagesIn(event.clipboardData)
+    if (files.length && onlyNames(event.clipboardData.getData('text/plain'),files.map(({name}) => name))) {
+      // The open panel names a patient, and the caret may be with another one out of view.
+      const named = images.open && images.target()
+      if (named) images.add(files,named)
+      else imageAt(files,selection.head,'Click in a patient’s note first, then paste the image.')
+      return true
+    }
+  }
   const replace = editor.isEmpty || (!outside && selection.from <= 1 && selection.to >= doc.content.size-1)
   if (!rounds && !replace && outside) return false
   const parsed = parseRounds(schema,event.clipboardData,slice,plain,rounds,event.target.matches('.patientPaste'),current.layout)
@@ -765,13 +790,32 @@ function commitReview(tr) {
 const comments = $('#comments'), commentsToggle = $('#commentsToggle')
 let showResolved = false
 function toggleComments(open) {
-  if (open && !versions.hidden) closeHistory()
+  if (open) {
+    images.toggle(false)
+    if (!versions.hidden) closeHistory()
+  }
   comments.hidden = !open
   commentsToggle.ariaExpanded = String(open)
   if (open) renderComments()
 }
 commentsToggle.onclick = () => toggleComments(comments.hidden)
 $('#closeComments').onclick = () => toggleComments(false)
+// Images of the current patient. An earlier version stays on screen, and closing the panel returns to its History.
+function toggleImages(open) {
+  const back = !open && images.open && preview
+  if (open) {
+    toggleComments(false)
+    if (!versions.hidden) preview ? versions.hidden = true : closeHistory()
+  }
+  images.toggle(open)
+  if (back) {
+    versions.hidden = false
+    renderHistory()
+  }
+  resizeTitle()
+}
+$('#imagesToggle').onclick = () => toggleImages(!images.open)
+$('#closeImages').onclick = () => toggleImages(false)
 $('#openThreads').onclick = () => { showResolved = false; renderComments() }
 $('#closedThreads').onclick = () => { showResolved = true; renderComments() }
 
@@ -1021,6 +1065,37 @@ function renderSummary() {
   if (!preview && !isRounding() && resumeRoom()) summary.append(button('Resume rounding',Stethoscope,()=>startRound(resumeRoom())))
   if (rows.length) summary.append(button('Sections',ChevronsDownUp,e=>sectionMenu(e.currentTarget)))
 }
+// A mark on a patient's heading, as one undo step. It is not an edit to the note,
+// so Resume rounding keeps its place and carried text stays waiting for review.
+function markHeading(pos,name,value) {
+  const resume = resumeRoom()
+  const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,name,value), last = resume && resumes.get(current.id)
+  if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
+  editingSince = 0
+  editor.view.dispatch(tr.setMeta('seenMark',true))
+  if (last) last.html = latest(current).html
+  editor.view.dispatch(separateUndo(editor.state.tr))
+  editingSince = 0
+}
+// Marks a patient the team sees as a consultant. While it is on, the button is also the tag.
+function consultButton(row,after) {
+  const mark = button('Consult',null,() => {
+    row.consult = !row.consult
+    markHeading(row.pos,'consult',row.consult)
+    sync()
+    after()
+  })
+  const sync = () => {
+    mark.className = row.consult ? 'consultToggle consultTag' : 'consultToggle'
+    mark.ariaPressed = String(row.consult)
+  }
+  mark.disabled = !!preview
+  mark.title = 'Your team is consulting on this patient'
+  mark.ariaLabel = 'Consult for bed '+row.bed
+  mark.setAttribute('aria-description',row.issue)
+  sync()
+  return mark
+}
 // The user's own reminder that an attestation is done in Epic. Nothing is sent or read.
 function attestBox({pos,bed,issue,label,attested}) {
   const wrap = element('label','','attest'), box = element('input','')
@@ -1032,16 +1107,8 @@ function attestBox({pos,bed,issue,label,attested}) {
   box.setAttribute('aria-description',issue)
   wrap.title = 'Attestation done in Epic'
   box.onchange = () => {
-    const inSidebar = !!box.closest('.beds'), resume = resumeRoom()
-    const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,'attested',box.checked ? label : null)
-    // A tick is not an edit to the note, so Resume rounding keeps its place.
-    const last = resume && resumes.get(current.id)
-    if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
-    editingSince = 0
-    editor.view.dispatch(tr.setMeta('seenMark',true))
-    if (last) last.html = latest(current).html
-    editor.view.dispatch(separateUndo(editor.state.tr))
-    editingSince = 0
+    const inSidebar = !!box.closest('.beds')
+    markHeading(pos,'attested',box.checked ? label : null)
     // The sidebar list is rebuilt after each change. Keep keyboard focus on the same patient.
     if (inSidebar) $(`.beds [data-pos="${pos}"]`)?.focus()
   }
@@ -1064,15 +1131,22 @@ function updateCensus() {
   $('#round').disabled = !!preview || !rows.length
   renderRound()
   context.reset(comparing || isRounding() ? [] : physical)
+  images.follow()
   const group = $('.beds')
   if (!group) return
   group.replaceChildren()
   for (const row of rows) {
-    const {pos,bed,issue,seen,items,waiting} = row
+    const {pos,bed,issue,seen,items,waiting,consult} = row
     const item = button(issue,null,() => jump(pos))
     row.link = item
     item.prepend(element('b',bed))
     item.title = 'Bed '+bed+' · '+issue
+    if (consult && !comparing) {
+      const name = element('span','','bedName')
+      name.append(item.querySelector('span'),element('em','Consult','consultTag'))
+      item.append(name)
+      item.title += ' · Consult'
+    }
     if (!comparing) {
       const status = [seenToday(seen) ? 'Seen today' : 'Unseen',items.length+' open',waiting.length+' to review'].join(' · ')
       item.title += ' · '+status
@@ -1116,7 +1190,7 @@ function showPatientList(focus) {
     dialog.close()
   }
   const {panel,newDay,show} = patientList({rows,focus,passages,taskCenter,
-    excerpt,jump,reveal,remove:preview ? null : remove,attestBox,element,button,icon,seenLabel})
+    excerpt,jump,reveal,remove:preview ? null : remove,attestBox,consultButton,element,button,icon,seenLabel})
   const items = [panel]
   if (!preview) {
     const actions = element('div','','patientActions')
@@ -1499,6 +1573,11 @@ function renderRound() {
   main.append(back,name,next,talk,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),mark,skip,...(step ? [step] : []),
     action('End rounding',X,()=>{ ended=true; moveRound(null) },'end',true))
   const items = element('div','','roundItems')
+  const consult = action('Consult',null,() => markHeading(room.pos,'consult',!room.consult),'consult')
+  consult.className = room.consult ? 'consultToggle consultTag' : 'consultToggle'
+  consult.ariaPressed = String(room.consult)
+  consult.title = 'Your team is consulting on this patient'
+  items.append(consult)
   for (const item of room.items) {
     const open = button(item.text,ListTodo,() => reveal(item))
     open.title = 'Go to open item'
@@ -1524,8 +1603,7 @@ function renderRound() {
   if (room.repeats.length>2) items.append(button((room.repeats.length-2)+' more repeated',Copy,() => taskCenter('repeats',room.pos)))
   const recordings = dictation.waiting()
   if (recordings) items.append(button(countOf(recordings,'recording')+' waiting',Mic,() => dictation.review()))
-  roundBar.replaceChildren(main)
-  if (items.childElementCount) roundBar.append(items)
+  roundBar.replaceChildren(main,items)
   if (focus) (roundBar.querySelector(`[data-action="${focus}"]`) || (focus==='seenNext' && roundBar.querySelector('[data-action="seen"]')))?.focus()
 }
 $('#round').prepend(icon(Stethoscope))
@@ -1670,12 +1748,13 @@ function showChanges() {
 
   editingSince = 0
   toggleComments(false)
-  comparing = {top:scroll.scrollTop,history:!versions.hidden}
+  comparing = {top:scroll.scrollTop,history:!versions.hidden || !!(preview && images.open)}
+  images.toggle(false)
   versions.hidden = true
   bar.hidden = container.hidden = false
   document.body.classList.add('comparing')
   title.readOnly = true
-  for (const control of [commentsToggle,timedButton,$('#history')]) control.disabled = true
+  for (const control of [commentsToggle,$('#imagesToggle'),timedButton,$('#history')]) control.disabled = true
   render()
   updateCensus()
   resizeTitle()
@@ -1693,7 +1772,7 @@ function stopComparing() {
   document.body.classList.remove('comparing')
   title.readOnly = !!preview
   commentsToggle.disabled = !!preview
-  $('#history').disabled = false
+  $('#history').disabled = $('#imagesToggle').disabled = false
   updateTimedButton()
   return state
 }
@@ -2010,6 +2089,79 @@ const dictation = setupDictation({bar:$('#recordBar'),dialog,button,openDialog,n
   },
   openDocument:id => openDoc(workspace.docs.find(d => d.id===id))})
 $('#recordings').onclick = () => dictation.review()
+$('#editor').addEventListener('click',({clientX:left,clientY:top}) => {
+  const at = preview && !comparing && editor.view.posAtCoords({left,top})
+  if (at) context.point(at.pos)
+})
+// Images belong to the same lasting ID.
+const images = setupImages({panel:$('#images'),toggle:$('#imagesToggle'),dialog,openDialog,notify,identify,renew,
+  documents:() => workspace.docs,show:() => images.open || toggleImages(true),
+  target() {
+    if (!rounds || comparing) return
+    const pos = roundPosition(editor.state) ?? context.active?.pos
+    return imagePatients().find(p => p.pos===pos)
+  },
+  patients:() => !rounds || comparing ? [] : imagePatients(),
+  changed(id) {
+    const doc = workspace.docs.find(d => d.id===id)
+    if (doc) save(doc)
+  }})
+// Images for the patient at a place in the note. The caret and the panel go to that patient.
+function imageAt(files,pos,hint) {
+  if (!rounds) return notify('Images can be added to patients in a rounds note.')
+  const only = roundPosition(editor.state)
+  const to = imagePatients().find(p => only===null ? pos>=p.pos && pos<p.to : p.pos===only)
+  if (!to) return notify(hint)
+  const {tr} = editor.state
+  if (tr.selection.head!==pos) tr.setSelection(TextSelection.near(tr.doc.resolve(pos)))
+  editor.view.dispatch(tr.scrollIntoView())
+  editor.view.focus()
+  images.add(files,to)
+}
+const imagesPanel = $('#images')
+document.addEventListener('paste',event => {
+  // In the panel, or with the focus nowhere while the panel is open.
+  if (dialog.open || !images.open || !(imagesPanel.contains(event.target) || event.target===document.body)) return
+  const files = imagesIn(event.clipboardData)
+  if (!files.length) return
+  event.preventDefault()
+  const to = images.target()
+  if (to) images.add(files,to)
+  else notify('Click in a patient’s note first, then paste the image.')
+})
+// Where files are being dragged: the panel, the note or somewhere that takes none.
+function dropPlace({target}) {
+  if (dialog.open || comparing || preview) return
+  if (images.open && imagesPanel.contains(target)) return 'panel'
+  if (editor?.view.dom.contains(target)) return 'note'
+}
+const carriesFiles = event => event.dataTransfer?.types.includes('Files') && !event.target.closest?.('input[type=file]')
+// A file dropped beside its place must not replace Folio with that file, so every drop of files is stopped.
+document.addEventListener('dragover',event => {
+  if (!carriesFiles(event)) return
+  event.preventDefault()
+  const place = dropPlace(event)
+  event.dataTransfer.dropEffect = place ? 'copy' : 'none'
+  imagesPanel.classList.toggle('dropping',place==='panel')
+})
+document.addEventListener('dragleave',event => { if (!event.relatedTarget) imagesPanel.classList.remove('dropping') })
+document.addEventListener('drop',event => {
+  imagesPanel.classList.remove('dropping')
+  if (!carriesFiles(event)) return
+  // Before the editor sees it, since a dragged web image also carries its address as text.
+  event.preventDefault()
+  event.stopPropagation()
+  const place = dropPlace(event), files = imagesIn(event.dataTransfer)
+  if (!place || !files.length) return
+  if (place==='note') {
+    const at = editor.view.posAtCoords({left:event.clientX,top:event.clientY})
+    return imageAt(files,at ? at.pos : 0,'Drop the image on a patient’s note.')
+  }
+  const to = images.target()
+  if (to) images.add(files,to)
+  else notify('Click in a patient’s note first, then drop the image.')
+},true)
+const imagePatients = () => progress().physical.map(room => ({docId:current.id,pos:room.pos,to:room.to,id:room.id,label:roomLabel(room),readOnly:!!preview}))
 const roomLabel = ({bed,issue}) => 'Bed '+bed+' · '+issue
 // Two headings with one ID could be two patients, so neither is used.
 function spokenRoom(id) {
@@ -2020,6 +2172,9 @@ function spokenRoom(id) {
 function identify(pos) {
   const {id} = roomRanges(editor.state.doc).find(room => room.pos===pos)
   if (id && spokenRoom(id)) return id
+  return renew(pos)
+}
+function renew(pos) {
   const fresh = crypto.randomUUID()
   editor.view.dispatch(editor.state.tr.setNodeAttribute(pos,'patientId',fresh).setMeta('addToHistory',false))
   return fresh
@@ -2118,10 +2273,11 @@ function download() {
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
   copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle,.blankLine').forEach(el => el.remove())
   copy.querySelectorAll('.offstage,.carriedText,.foldedBlock,.blankSection').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock','blankSection'))
-  copy.querySelectorAll('[data-carried],[data-seen],[data-attested]').forEach(el => {
+  copy.querySelectorAll('[data-carried],[data-seen],[data-attested],[data-consult]').forEach(el => {
     el.removeAttribute('data-carried')
     el.removeAttribute('data-seen')
     el.removeAttribute('data-attested')
+    el.removeAttribute('data-consult')
   })
   copy.querySelectorAll('.roomBadge').forEach(el => el.replaceWith(element('span',' ['+el.textContent+']','linkedRoom')))
   copy.querySelectorAll('[data-comment],[data-room-link]').forEach(el => el.replaceWith(...el.childNodes))
@@ -2149,8 +2305,8 @@ function saveFile(content,type,name) {
 }
 const alsoList = parts => new Intl.ListFormat('en').format(parts)
 const entryCount = n => n===1 ? '1 library entry' : n+' library entries'
-function restoreExtras(added,{library:incoming,skills,unreadable}) {
-  const extras = []
+function restoreExtras(added,{library:incoming,skills,unreadable},pictures) {
+  const extras = [], problems = []
   if (incoming.length || skills.skills.length) {
     try {
       const mine = loadSkills(), merged = mergeSkills(mine.skills,skills.skills)
@@ -2171,26 +2327,38 @@ function restoreExtras(added,{library:incoming,skills,unreadable}) {
         extras.unshift(entryCount(entries.length-count))
       }
     } catch {
-      $('#backupNote').textContent = 'Documents processed. Templates, snippets or skills could not be saved. Keep your backup.'
-      return
+      problems.push('Templates, snippets or skills could not be saved.')
     }
   }
+  if (pictures.failed) problems.push('The images could not be saved.')
+  if (problems.length) {
+    $('#backupNote').textContent = ['Documents processed.',...problems,'Keep your backup.'].join(' ')
+    return
+  }
+  if (pictures.count) extras.push(countOf(pictures.count,'image'))
   dialog.close()
   const lost = [unreadable.docs && countOf(unreadable.docs,'document'),unreadable.library && entryCount(unreadable.library),
-    skills.damaged && countOf(skills.damaged,'skill')].filter(Boolean)
+    skills.damaged && countOf(skills.damaged,'skill'),pictures.damaged && countOf(pictures.damaged,'image')].filter(Boolean)
   const damaged = lost.length ? '. '+alsoList(lost)+' could not be read' : ''
   if (extras.length) return notify('Restored '+alsoList([countOf(added.length,'document'),...extras])+damaged)
   notify((added.length ? countOf(added.length,'document')+' restored' : lost.length ? 'Nothing new to restore' : 'Everything in that backup is already here')+damaged)
 }
-function backupText() {
+async function backupText(withImages) {
+  // Read first, so that everything after it is one moment of the notes.
+  // Images that cannot be listed are named in the warning, never left out without a word.
+  await images.refresh()
+  const {packed,missing} = withImages && !images.failed ? await images.pack() : {missing:0}
   // Later typing must not overwrite the version this file contains.
   editingSince = 0
   workspace.docs.forEach(packHistory)
   let library
   try { library = libraryEntries() } catch { /* Keep document backup available. */ }
   const {skills,failed} = loadSkills()
-  const text = JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills})
-  const warning = !library || failed ? 'Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.') : ''
+  const text = JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills,
+    images:packed?.length ? packed : undefined})
+  const lost = [!library ? 'templates or snippets' : failed && 'skills',missing && countOf(missing,'image'),
+    withImages && images.failed && !store.limited && 'images'].filter(Boolean)
+  const warning = lost.length ? 'Notes downloaded. Could not read '+alsoList(lost)+'.' : ''
   return {text,warning}
 }
 function downloadBackup(content,encrypted,warning) {
@@ -2223,11 +2391,24 @@ function oldCopy() {
 $('#backup').onclick = () => {
   const panel = $('#backupPanel').content.firstElementChild.cloneNode(true)
   const choices = panel.querySelector('.backupChoices'), form = panel.querySelector('form')
-  const picker = choices.querySelector('input'), note = panel.querySelector('#backupNote')
+  const picker = choices.querySelector('input[type=file]'), note = panel.querySelector('#backupNote')
   const use = panel.querySelector('#storageUse'), last = panel.querySelector('#backupTime')
   // The browser's own figures, so that a full or cleared store is no surprise.
-  last.textContent = backupLine({at:store.lastBackup,changed:workspace.docs.filter(d => store.lastBackup && latest(d).at > store.lastBackup).length},
-    store.limited)
+  const include = panel.querySelector('.includeImages'), withImages = include.querySelector('input')
+  function readout() {
+    const at = store.lastBackup, since = list => at ? list.filter(when => when>at).length : 0
+    last.textContent = backupLine({at,changed:since(workspace.docs.map(d => latest(d).at)),images:since(images.all.map(i => i.at))},store.limited)
+    include.hidden = !images.all.length
+    include.querySelector('span').textContent = 'Include images ('+images.all.length+' · '+sizeText(images.all.reduce((sum,i) => sum+i.size,0))+')'
+  }
+  readout()
+  // Another tab may have added some.
+  images.refresh().then(() => { if (active()) readout() })
+  const wanted = () => withImages.checked
+  const leftOut = () => withImages.checked && images.failed ? ' Images could not be read and are not included.' :
+    withImages.checked || !images.all.length ? '' : ' Images are not included.'
+  const tooLarge = error => wanted() && images.all.length && error instanceof RangeError &&
+    'This backup is too large with its images. Clear Include images and try again.'
   use.textContent = storageText({},store.limited)
   if (!store.limited) Promise.all([navigator.storage?.estimate?.(),navigator.storage?.persisted?.().catch(() => false)])
     .then(([estimate,persisted]) => { if (active()) use.textContent = storageText({usage:estimate?.usage,quota:estimate?.quota,persisted}) })
@@ -2288,7 +2469,17 @@ $('#backup').onclick = () => {
       workspace.docs.unshift(...added)
       renderNav()
       renderBanner()
-      restoreExtras(added,backup)
+      // The notes are safe before the images are tried.
+      const {images:found,damaged} = backup.images, pictures = {count:0,damaged}
+      if (found.length) {
+        message('Restoring images…')
+        try {
+          const result = await images.restore(found)
+          pictures.count = result.count
+          pictures.damaged += result.damaged
+        } catch { pictures.failed = true }
+      }
+      restoreExtras(added,backup,pictures)
     } catch {
       message('The backup could not be saved. Check available space and reload if another tab has changed your notes.',true)
     } finally {
@@ -2309,12 +2500,20 @@ $('#backup').onclick = () => {
     target.focus()
   }
   protectButton.onclick = () => passwordForm()
-  plain.onclick = () => {
+  plain.onclick = async () => {
+    busy(true)
+    message('Creating backup…')
     try {
-      const {text,warning} = backupText()
+      const {text,warning} = await backupText(wanted())
+      if (!active()) return
       downloadBackup(text,false,warning)
-      message('Unencrypted JSON download started. Check your downloads before closing Folio.')
-    } catch { message('Could not create the backup. Keep Folio open and try again.',true) }
+      message('Unencrypted JSON download started. Check your downloads before closing Folio.'+leftOut())
+    } catch (error) {
+      if (active()) message(tooLarge(error) || 'Could not create the backup. Keep Folio open and try again.',true)
+    } finally {
+      busy(false)
+      if (active()) plain.focus()
+    }
   }
   restore.onclick = () => picker.click()
   picker.onchange = async () => {
@@ -2349,19 +2548,19 @@ $('#backup').onclick = () => {
         const text = await unlock(encrypted,password.value)
         if (active()) await importText(text)
       } else {
-        const {text,warning} = backupText()
+        const {text,warning} = await backupText(wanted())
         const file = await protect(text,password.value)
         if (!active()) return
         downloadBackup(file,true,warning)
         reset()
-        message('Encrypted download started. Keep the password separate from the file.')
+        message('Encrypted download started. Keep the password separate from the file.'+leftOut())
         protectButton.focus()
       }
-    } catch {
+    } catch (error) {
       if (!active()) return
       if (restoring) password.value = ''
       message(restoring ? 'Could not unlock this backup. Check the password and file. Nothing was changed.' :
-        'Could not encrypt the backup. Keep Folio open and try again.',true)
+        tooLarge(error) || 'Could not encrypt the backup. Keep Folio open and try again.',true)
     } finally {
       busy(false)
       if (active() && !form.hidden) password.focus()
@@ -2386,13 +2585,17 @@ $('#trash').onclick = () => {
       openDoc(d)
     }))
     row.append(button('Delete permanently',Trash2,async () => {
-      if (!confirm('Permanently delete this document, all its versions and any recordings for it? This cannot be undone.')) return
+      // Images are kept while the patient is in any other note, or could be in one that was not read.
+      const pictures = damagedCount ? [] : await images.only(d)
+      if (!confirm('Permanently delete this document, all its versions'+(pictures.length ?
+        ', any recordings for it and '+countOf(pictures.length,'image') : ' and any recordings for it')+'? This cannot be undone.')) return
       const result = await store.remove(d)
       if (result === 'changed') return notify('This document changed in another tab. It was not deleted.')
       if (result === 'failed') return notify('The document could not be deleted')
       workspace.docs.splice(workspace.docs.indexOf(d),1)
       if (store.limited) save()
       dictation.forget(d.id)
+      images.forget(pictures)
       row.remove()
       if (!$('#contents').childElementCount) dialog.close()
     },true))
@@ -2783,6 +2986,7 @@ $('#focusMode').onclick = () => {
   $('#focusMode').ariaPressed = String(on)
   if (on) {
     toggleComments(false)
+    if (images.open) toggleImages(false)
     if (!versions.hidden && !preview) closeHistory()
     if (narrow.matches) setSidebar(false)
   }
@@ -2920,6 +3124,7 @@ document.addEventListener('keydown',event => {
     else if (comparing) leaveComparison()
     else if (!versions.hidden) closeHistory()
     else if (!comments.hidden) toggleComments(false)
+    else if (images.open) toggleImages(false)
     else if (narrow.matches) setSidebar(false)
   }
   if (!event.metaKey && !event.ctrlKey) return

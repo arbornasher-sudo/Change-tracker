@@ -1528,6 +1528,11 @@ function renderRound() {
   main.append(back,name,next,talk,action('Task center',ListTodo,()=>taskCenter(),'tasks',true),mark,skip,...(step ? [step] : []),
     action('End rounding',X,()=>{ ended=true; moveRound(null) },'end',true))
   const items = element('div','','roundItems')
+  const consult = action('Consult',null,() => markHeading(room.pos,'consult',!room.consult),'consult')
+  consult.className = room.consult ? 'consultToggle consultTag' : 'consultToggle'
+  consult.ariaPressed = String(room.consult)
+  consult.title = 'Your team is consulting on this patient'
+  items.append(consult)
   for (const item of room.items) {
     const open = button(item.text,ListTodo,() => reveal(item))
     open.title = 'Go to open item'
@@ -1553,8 +1558,7 @@ function renderRound() {
   if (room.repeats.length>2) items.append(button((room.repeats.length-2)+' more repeated',Copy,() => taskCenter('repeats',room.pos)))
   const recordings = dictation.waiting()
   if (recordings) items.append(button(countOf(recordings,'recording')+' waiting',Mic,() => dictation.review()))
-  roundBar.replaceChildren(main)
-  if (items.childElementCount) roundBar.append(items)
+  roundBar.replaceChildren(main,items)
   if (focus) (roundBar.querySelector(`[data-action="${focus}"]`) || (focus==='seenNext' && roundBar.querySelector('[data-action="seen"]')))?.focus()
 }
 $('#round').prepend(icon(Stethoscope))

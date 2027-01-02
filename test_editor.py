@@ -1441,7 +1441,7 @@ def rounding(browser,width):
     expect(bar).to_contain_text('1 of 3 · 0 seen')
     expect(body.locator('h1:visible')).to_have_count(1)
     expect(button('Previous patient')).to_be_disabled()
-    expect(bar.locator('.roundItems button')).to_have_count(1)
+    expect(bar.locator('.roundItems button:not(.consultToggle)')).to_have_count(1)
     assert page.evaluate('document.body.scrollWidth <= innerWidth')
     page.screenshot(path=artifacts / f'folio-rounding-{width}.png')
     button('Mark seen').click()
@@ -1485,7 +1485,7 @@ def rounding(browser,width):
     note.click()
     page.keyboard.press('End')
     page.keyboard.type(' *** Fictional task')
-    expect(bar.locator('.roundItems button')).to_have_count(2)
+    expect(bar.locator('.roundItems button:not(.consultToggle)')).to_have_count(2)
     # Adding a patient sorts it into place and shows it. Undo returns to a real patient.
     page.locator('.roundName').click()
     button('Add patient',page.locator('dialog')).click()
@@ -5595,6 +5595,43 @@ def consults(browser,width):
     expect(side.nth(1).locator('.consultTag')).to_have_count(1)
     add_list(page,'05 Fictional example')
     expect(side.nth(2).locator('.consultTag')).to_have_count(1)
+    expect(tags).to_have_count(1)
+
+    # While rounding, the same mark is one button in the second row of the bar.
+    bar = page.locator('#roundBar')
+    consult = bar.locator('.roundItems [data-action="consult"]')
+    button('Start rounding').click()
+    expect(bar).to_contain_text('Bed 04 ·')
+    expect(consult).to_have_accessible_name('Consult')
+    expect(consult).to_have_attribute('aria-pressed','false')
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','true')
+    expect(consult).to_be_focused()
+    expect(bar).to_contain_text('Bed 04 ·')
+    expect(button('Mark seen')).to_have_attribute('aria-pressed','false')
+    page.screenshot(path=artifacts / f'folio-consult-round-{width}.png')
+    button('Next patient').click()
+    expect(bar).to_contain_text('Bed 05 ·')
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('Previous patient').click()
+    if width<1000:
+        for narrow in (390,360,320):
+            page.set_viewport_size({'width':narrow,'height':844})
+            assert page.evaluate('document.body.scrollWidth<=innerWidth'),narrow
+            assert consult.bounding_box()['height']>=44
+        page.set_viewport_size({'width':width,'height':940})
+    # Resume rounding finds the place again, whether the mark went on or off.
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('Next patient').click()
+    consult.click()
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    button('End rounding').click()
+    button('Resume rounding').click()
+    expect(bar).to_contain_text('Bed 05 ·')
+    consult.click()
+    expect(consult).to_have_attribute('aria-pressed','false')
+    button('End rounding').click()
     expect(tags).to_have_count(1)
 
     # None of it reaches the clipboard, a download or paper.

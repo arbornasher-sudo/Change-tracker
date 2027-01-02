@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { maxSide, maxFile, fitSize, idsIn, unlinked, packImage, readImages, onlyNames } from '../../patient-images.js'
+import { maxSide, maxFile, fitSize, idsIn, unlinked, packImage, readImages, onlyNames, heldImages, changedImages } from '../../patient-images.js'
 import { packHistory } from '../../workspace.js'
 
 const at = Date.UTC(2027,0,2,8)
@@ -30,6 +30,24 @@ test('idsIn finds patients of older versions unless only the newest is asked for
   assert.equal(note.versions[1].html,undefined)
   assert.deepEqual([...idsIn([note])].sort(),['new','old'])
   assert.deepEqual([...idsIn([note],{current:true})],['new'])
+  // Restyled as Heading 2 it no longer starts a patient, so its images must be listed elsewhere. They are still not deleted with another note.
+  const restyled = doc('doc-2',['<h2 data-band="patient" data-patient-id="small">Bed 04 Example</h2><h1 data-attested="04 Na > 130" data-patient-id="big">Bed 05 Example</h1>'])
+  assert.deepEqual([...idsIn([restyled],{current:true})],['big'])
+  assert.deepEqual([...idsIn([restyled])].sort(),['big','small'])
+})
+test('changedImages compares what is stored with what the last backup held',() => {
+  const one = {...image,id:'1',patientId:'a',at:10}, two = {...image,id:'2',patientId:'a',at:20}
+  const held = heldImages([one,two])
+  assert.equal(changedImages([two,one],held,30),0)
+  // Added, moved and deleted.
+  assert.equal(changedImages([one,two,{...one,id:'3'}],held,30),1)
+  assert.equal(changedImages([one,{...two,patientId:'b'}],held,30),1)
+  assert.equal(changedImages([two],held,30),1)
+  assert.equal(changedImages([],[],30),0)
+  // A backup from before this was recorded can only tell what was added. One without images holds none to compare.
+  assert.equal(changedImages([one,two],undefined,15),1)
+  assert.equal(changedImages([one,two],null,15),0)
+  assert.equal(changedImages([one],undefined,undefined),0)
 })
 test('unlinked lists images whose patient is in no newest version',() => {
   const docs = [doc('doc-1',[heading('here'),heading('gone','04')]),doc('doc-2',[heading('binned')],{trashed:true})]

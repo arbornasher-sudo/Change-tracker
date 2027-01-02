@@ -42,7 +42,7 @@ import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
 import { setupImages, imagesIn } from './images-view.js'
-import { onlyNames } from './patient-images.js'
+import { onlyNames, heldImages, changedImages } from './patient-images.js'
 import { patientList, trackPatient } from './patient-list.js'
 import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, lostIds, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
 import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
@@ -2359,15 +2359,15 @@ async function backupText(withImages) {
   const lost = [!library ? 'templates or snippets' : failed && 'skills',missing && countOf(missing,'image'),
     withImages && images.failed && !store.limited && 'images'].filter(Boolean)
   const warning = lost.length ? 'Notes downloaded. Could not read '+alsoList(lost)+'.' : ''
-  return {text,warning}
+  return {text,warning,held:packed ? heldImages(packed) : null}
 }
-function downloadBackup(content,encrypted,warning) {
+function downloadBackup(content,encrypted,{warning,held}) {
   const day = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
   saveFile(content,encrypted ? 'application/octet-stream' : 'application/json',
     'Folio backup '+day+(encrypted ? '.folio' : '.json'))
   if (warning) return notify(warning)
   notify('Backup downloaded'+(damagedCount ? ' without '+countOf(damagedCount,'document')+' that could not be read' : ''))
-  store.backedUp().then(() => {
+  store.backedUp(held).then(() => {
     renderBanner()
     if ($('#oldCopy')) $('#oldCopy').replaceWith(oldCopy())
   })
@@ -2397,7 +2397,8 @@ $('#backup').onclick = () => {
   const include = panel.querySelector('.includeImages'), withImages = include.querySelector('input')
   function readout() {
     const at = store.lastBackup, since = list => at ? list.filter(when => when>at).length : 0
-    last.textContent = backupLine({at,changed:since(workspace.docs.map(d => latest(d).at)),images:since(images.all.map(i => i.at))},store.limited)
+    last.textContent = backupLine({at,changed:since(workspace.docs.map(d => latest(d).at)),
+      images:images.failed ? 0 : changedImages(images.all,store.backedImages,at),leftOut:store.backedImages===null},store.limited)
     include.hidden = !images.all.length
     include.querySelector('span').textContent = 'Include images ('+images.all.length+' · '+sizeText(images.all.reduce((sum,i) => sum+i.size,0))+')'
   }
@@ -2504,9 +2505,9 @@ $('#backup').onclick = () => {
     busy(true)
     message('Creating backup…')
     try {
-      const {text,warning} = await backupText(wanted())
+      const made = await backupText(wanted())
       if (!active()) return
-      downloadBackup(text,false,warning)
+      downloadBackup(made.text,false,made)
       message('Unencrypted JSON download started. Check your downloads before closing Folio.'+leftOut())
     } catch (error) {
       if (active()) message(tooLarge(error) || 'Could not create the backup. Keep Folio open and try again.',true)
@@ -2548,10 +2549,10 @@ $('#backup').onclick = () => {
         const text = await unlock(encrypted,password.value)
         if (active()) await importText(text)
       } else {
-        const {text,warning} = await backupText(wanted())
-        const file = await protect(text,password.value)
+        const made = await backupText(wanted())
+        const file = await protect(made.text,password.value)
         if (!active()) return
-        downloadBackup(file,true,warning)
+        downloadBackup(file,true,made)
         reset()
         message('Encrypted download started. Keep the password separate from the file.'+leftOut())
         protectButton.focus()

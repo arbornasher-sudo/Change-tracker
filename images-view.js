@@ -61,6 +61,8 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
     if (same.length) ask(same)
     else if (!who) say('Click in a patient’s note to see their images.')
     else if (loading.get(who.id)) say('Adding…')
+    // A version from before the first image has no lasting ID to match, so nobody knows whether there are any.
+    else if (who.readOnly && !who.id) say('Images added after this version was saved are not shown here. Go back to the current version to see them.')
     else if (!mine.length) say('No images yet.')
     const own = element('div','','patientImages')
     cards.append(own)
@@ -216,7 +218,8 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
     dialog.addEventListener('keydown',event => {
       const by = {ArrowLeft:-1,ArrowRight:1}[event.key]
       // At its own size, the arrow keys scroll the image.
-      if (!by || event.altKey || event.ctrlKey || event.metaKey || frame.classList.contains('actualSize')) return
+      // In the list of patients to move to, they must not change the image.
+      if (!by || !targets.hidden || event.altKey || event.ctrlKey || event.metaKey || frame.classList.contains('actualSize')) return
       event.preventDefault()
       go(by)
     },{signal:leave.signal})

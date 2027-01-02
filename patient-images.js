@@ -14,12 +14,14 @@ export function fitSize(width,height) {
 export const onlyNames = (text,names) => text.split(/[\r\n]+/).every(line =>
   !line.trim() || names.some(name => line.trim()===name || /[\\/]/.test(line) && line.trim().split(/[\\/]/).at(-1)===name))
 
-// The patients named in the notes: in every version, or only in the newest one of each note.
+// The patients named in the notes: in every version, or only those with a patient heading in the newest one of each
+// note. A heading restyled as Heading 2 keeps its ID, but no longer starts a patient.
+const named = /data-patient-id="([^"]+)"/g, starts = /<h1(?: [\w-]+(?:="[^"]*")?)*? data-patient-id="([^"]+)"/g
 export function idsIn(docs,{current=false}={}) {
   const found = new Set()
-  const read = html => { for (const [,id] of html.matchAll(/data-patient-id="([^"]+)"/g)) found.add(id) }
+  const read = (html,pattern=named) => { for (const [,id] of html.matchAll(pattern)) found.add(id) }
   for (const doc of docs) {
-    if (current) read(htmlOf(doc,doc.versions[0]))
+    if (current) read(htmlOf(doc,doc.versions[0]),starts)
     else {
       // Older versions keep their text in the pool.
       for (const block of doc.pool || []) read(block)
@@ -31,6 +33,17 @@ export function idsIn(docs,{current=false}={}) {
 export function unlinked(images,docs) {
   const ids = idsIn(docs,{current:true})
   return images.filter(image => !ids.has(image.patientId))
+}
+
+// What a backup held: each image and its patient. null stands for a backup made without the images.
+export const heldImages = images => images.map(({id,patientId}) => [id,patientId])
+// How many images were added, moved or deleted since. Backups from before `held` was kept tell only what was added.
+export function changedImages(images,held,at) {
+  if (!at || held===null) return 0
+  if (!held) return images.filter(image => image.at>at).length
+  const before = new Map(held), same = images.filter(({id,patientId}) => before.get(id)===patientId).length
+  const both = images.filter(({id}) => before.has(id)).length
+  return images.length-same + held.length-both
 }
 
 // One call with every byte would overflow the stack. Each part is a multiple of 3 bytes, so the results join.

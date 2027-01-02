@@ -6,6 +6,8 @@ The version is set in `package.json` and shown at the bottom of the **Backup** w
 
 ### Added
 
+- **Images** opens a panel with the current patient's images beside a rounds note. Add them with a file, the camera, paste or drag and drop. They stay with the patient from day to day and through a bed change, and open full screen. They are never part of the note, print, copies, downloads, exports or AI requests. Backups include them unless you clear **Include images**.
+- **Consult** marks a patient as a consult in **Patient list** or the rounding bar. The sidebar, **Patient list** and the rounding bar show the word, and **Patient list** has a **Consults** filter.
 - A checkbox for each patient, in the sidebar and in **Patient list**, to track which attestations are done in Epic.
 - A bar above a rounds note offers **Copy for today** when the note was last changed on an earlier day, also when the day changes while Folio stays open. **Not now** puts it off for that note for the day. Nothing is copied until you choose it.
 - **Seen, next** in the rounding bar marks the patient on screen as seen and brings the next unseen one in one tap. One Undo takes the mark back.

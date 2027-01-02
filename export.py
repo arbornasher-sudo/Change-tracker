@@ -14,6 +14,7 @@ files = [
     'README.md', 'AGENTS.md', 'PROGRESS.md', 'verify_export.py', 'vercel.json', '.github/workflows/verify.yml', '.superdesign/design-system.md', '.gitignore',
     'CHANGELOG.md', 'docs/RELEASE.md', 'docs/decisions/INDEX.md', 'docs/decisions/ADR-0001-save-notes-in-indexeddb.md', 'docs/decisions/ADR-0002-send-notes-to-ai-with-the-users-key.md',
     'docs/decisions/ADR-0003-send-recent-changes-to-ai.md', 'docs/decisions/ADR-0005-send-dictation-to-openai.md',
+    'docs/decisions/ADR-0007-store-patient-images-separately.md',
     'package.json', 'package-lock.json', 'requirements-dev.txt', 'build.js', 'export.py',
     'page.html', 'editor.css', 'editor.js', 'appearance.js', 'annotations.js', 'timed-edits.js',
     'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'make_icons.py',

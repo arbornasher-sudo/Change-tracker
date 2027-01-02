@@ -86,6 +86,22 @@ Typed `•` bullets, `[ ]` and `[x]` boxes become real lists, and `# Problem` li
 - Choose a patient's section count to open the section links. Choose an open item or review count to see that patient's work in **Task center**. Following a link takes you to the original text. It leaves the item open and the review status unchanged.
 - **Task center** has **All**, **Open items**, **To review**, **Carried 3+ days** and **Repeated text**. **Carried 3+ days** lists sections brought forward three or more days ago that still wait for review, with the number of days. **Repeated text** lists a block of text that appears word for word under two or more patients, which is often a paste into the wrong note. Each copy can be opened from the list. Folio shows these and changes nothing on its own. Search by bed, section or text, and choose **Add task** to add an unchecked item to a section.
 
+## Mark consults
+
+Choose **Consult** beside a patient in **Patient list**, or in the rounding bar. The word then shows under the patient's name in the sidebar, in **Patient list** and in the rounding bar, and **Patient list → Consults** shows only those patients. Choose it again to remove the mark. One Undo reverses either. The mark follows the patient through sorting, a bed change, **Copy for today**, History and backups. It is left out of print, copies, downloads, exports and AI requests.
+
+## Keep images with a patient
+
+Use de-identified images only. Check each one for names, dates and MRNs, since Folio cannot detect them in an image. Images are stored in this browser without encryption.
+
+- Choose **Images** at the top of a rounds note. The panel shows the images of the patient whose note holds the cursor, or the patient on screen while rounding. Its heading names the patient.
+- **Add images** takes one or more files. On an iPad or phone it also offers the camera and your photos. You can paste a screenshot into a patient's note, or drag an image onto the note or the panel. If you copied cells from a spreadsheet, the text is pasted as before.
+- Folio saves a copy with the longer side at most 2000 pixels and does not keep the original. Fine detail can be lost, so use your imaging system for diagnosis. Files over 30 MB are refused. Whether a HEIC photo opens depends on the browser.
+- Choose an image to see it full screen. Use the arrow keys or the buttons for the next one, and choose the image again for its actual size. **Move to another patient** corrects a mistake.
+- Images carry forward. Every day's note shows the same set for a patient, also after a bed change. **Delete** therefore removes an image from every day, and Undo cannot bring it back. An earlier version in History shows the patient's images and cannot change them.
+- If you retype a heading for someone else, its images stay. Each then says **Added under** and the earlier heading, so move or delete them. If you remove a patient, their images wait under **Not linked to a patient** at the bottom of the panel.
+- Images are never in print, copies, downloads, the handoff sheet, exports or AI requests. Backups include them. See [Back up your notes](#back-up-your-notes).
+
 ## Round through the day
 
 - **Copy rounds for today** (Document options) starts today's note from yesterday's. Sections with text are muted and labeled **Carried from** with the date of the older note. Editing a section clears its label, and so does choosing the label to mark it reviewed. **To review** lists what is left. Text that is still waiting keeps its original date when copied again.
@@ -191,16 +207,18 @@ The picker includes plain snippets from **Templates & snippets**. For snippets w
 
 ## Back up your notes
 
-Open **Backup** in the sidebar. Both formats contain every document, comment and version, including Trash, pins, templates, snippets and skills. Recordings stay out of backups. Older backups without library entries still work. Both work offline. Browser storage, static HTML and other exports remain unencrypted.
+Open **Backup** in the sidebar. Both formats contain every document, comment and version, including Trash, pins, templates, snippets, skills and patient images. Recordings stay out of backups. Older backups without library entries still work. Both work offline. Browser storage, static HTML and other exports remain unencrypted.
 
 - **Create encrypted backup** saves a password-protected `.folio` file. Use a unique passphrase of at least 12 characters and confirm it. Keep the password separate from the file. Folio does not store it and cannot reset it. Use a current version of Folio with Web Crypto support to open this format.
 - **Download backup** saves a plain `.json` file compatible with earlier versions. Anyone with the file can read it.
+
+**Include images** is ticked when you have images and shows their number and size. They make the file much larger. Clear it for a backup of the notes alone. If the file would be too large, Folio says so and downloads nothing.
 
 Check that the file appears in Downloads. The browser can cancel a download after Folio starts it. Before deleting anything, test a restore in a separate browser profile and check the notes and History.
 
 Choose **Restore from backup** and select either format. Enter the password if prompted. Folio adds missing documents, skips versions already present and keeps a separate copy of a document that has changed independently. If some entries in the file are damaged or come from a later version, Folio restores the rest and tells you how many it could not read. If a password is incorrect or no document in the file can be read, nothing is imported. If the restore cannot be saved, keep a copy of your current notes, check available space, close other Folio tabs and try again. Never clear browser data to troubleshoot a missing note.
 
-Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The reminder opens the same format choices. The sidebar shows when you last made one. The **Backup** window also shows how much storage is in use and how much the browser offers, whether the browser may clear it to save space, when you last made a backup and how many documents changed since. These figures come from the browser and are rough. The bottom of the window shows your Folio version, which helps when you report a problem. [CHANGELOG.md](CHANGELOG.md) lists what changed.
+Each device and browser keeps its own notes, and the browser can clear them. Safari may do this for a website that has not been opened for a while. After 3 days with changes that are not in a backup, Folio offers **Download backup** or **Tomorrow**. The reminder opens the same format choices. The sidebar shows when you last made one. The **Backup** window also shows how much storage is in use and how much the browser offers, whether the browser may clear it to save space, when you last made a backup and how many documents and images changed since. These figures come from the browser and are rough. The bottom of the window shows your Folio version, which helps when you report a problem. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 **If the status shows Not saved,** keep the page open and download a backup. Choose a format and check that the download completed before leaving. Folio retries every few seconds. If the page closes first, reopen the same file in the same browser profile. Folio looks for recovery drafts. A full or blocked browser store can prevent even a draft from being saved.
 

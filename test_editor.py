@@ -4242,6 +4242,35 @@ def image_viewer(browser,width):
     page.wait_for_function("""async () => { const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
         const r = db.transaction('data').objectStore('data').getAllKeys(); await new Promise(y => r.onsuccess = y); db.close(); return r.result.join()==='c,d' }""")
     assert [i['id'] for i in stored()['images']]==['c','d']
+
+    # Two tabs. An image deleted in the other tab is gone here too, and choosing it before that breaks nothing.
+    page.evaluate(KEEP_IMAGES,[image('g','two',6000,'#804020',label='Bed 04 · Secondname')])
+    page.reload()
+    open_note('Today')
+    show('Potassium 4.1.')
+    expect(thumbs.locator('canvas')).to_have_count(2)
+    other = page.context.new_page()
+    other.on('pageerror',lambda e:errors.append(str(e)))
+    other.goto(url)
+    other.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['images','data'],'readwrite')
+        tx.objectStore('images').delete('g')
+        tx.objectStore('data').delete('g')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    other.close()
+    thumbs.first.click()
+    expect(stage).to_have_text('This image could not be read.')
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Firstname',dialog).click()
+    expect(toast).to_have_text('This image was deleted in another tab.')
+    expect(thumbs).to_have_count(1)
+    assert [i['id'] for i in stored()['images']]==['c','d']
+    page.evaluate(KEEP_IMAGES,[image('h','two',7000,'#804020',label='Bed 04 · Secondname')])
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(thumbs).to_have_count(2)
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'image viewer passed',flush=True)

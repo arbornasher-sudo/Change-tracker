@@ -74,7 +74,7 @@ const versions = $('#versions'), search = $('#find'), dialog = $('dialog')
 $('#currentPatient').append(icon(ChevronDown))
 const context = trackPatient({
   scroll:$('#scroll'), control:$('#currentPatient'), view:() => editor.view, open:showPatientList,
-  onSelect:() => images.follow(), held:() => !!document.activeElement?.closest('#images'),
+  onSelect:() => images.follow(), held:() => !!document.activeElement?.closest('#images,dialog.imageViewer'),
 })
 const narrow = matchMedia('(max-width: 1020px)')
 const dateText = at => new Date(at).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
@@ -2082,7 +2082,8 @@ $('#editor').addEventListener('click',({clientX:left,clientY:top}) => {
   if (at) context.point(at.pos)
 })
 // Images belong to the same lasting ID.
-const images = setupImages({panel:$('#images'),toggle:$('#imagesToggle'),notify,identify,show:() => images.open || toggleImages(true),
+const images = setupImages({panel:$('#images'),toggle:$('#imagesToggle'),dialog,openDialog,notify,identify,renew,
+  documents:() => workspace.docs,show:() => images.open || toggleImages(true),
   target() {
     if (!rounds || comparing) return
     const pos = roundPosition(editor.state) ?? context.active?.pos
@@ -2159,6 +2160,9 @@ function spokenRoom(id) {
 function identify(pos) {
   const {id} = roomRanges(editor.state.doc).find(room => room.pos===pos)
   if (id && spokenRoom(id)) return id
+  return renew(pos)
+}
+function renew(pos) {
   const fresh = crypto.randomUUID()
   editor.view.dispatch(editor.state.tr.setNodeAttribute(pos,'patientId',fresh).setMeta('addToHistory',false))
   return fresh
@@ -2526,13 +2530,17 @@ $('#trash').onclick = () => {
       openDoc(d)
     }))
     row.append(button('Delete permanently',Trash2,async () => {
-      if (!confirm('Permanently delete this document, all its versions and any recordings for it? This cannot be undone.')) return
+      // Images are kept while the patient is in any other note.
+      const pictures = await images.only(d)
+      if (!confirm('Permanently delete this document, all its versions'+(pictures.length ?
+        ', any recordings for it and '+countOf(pictures.length,'image') : ' and any recordings for it')+'? This cannot be undone.')) return
       const result = await store.remove(d)
       if (result === 'changed') return notify('This document changed in another tab. It was not deleted.')
       if (result === 'failed') return notify('The document could not be deleted')
       workspace.docs.splice(workspace.docs.indexOf(d),1)
       if (store.limited) save()
       dictation.forget(d.id)
+      images.forget(pictures)
       row.remove()
       if (!$('#contents').childElementCount) dialog.close()
     },true))

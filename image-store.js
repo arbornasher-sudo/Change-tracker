@@ -53,12 +53,16 @@ export const imageStore = {
     data.add(bytes,image.id)
   }),
   bytes:id => transact('readonly',({data}) => wait(data.get(id))),
-  // An image that was deleted meanwhile stays deleted.
+  // An image that was deleted meanwhile stays deleted. Returns how many were moved.
   move:(ids,{patientId,docId,label}) => transact('readwrite',async ({images}) => {
+    let moved = 0
     for (const id of ids) {
       const image = await wait(images.get(id))
-      if (image) images.put({...image,patientId,docId,label})
+      if (!image) continue
+      images.put({...image,patientId,docId,label})
+      moved++
     }
+    return moved
   }),
   remove:ids => transact('readwrite',({images,data}) => {
     for (const id of ids) { images.delete(id); data.delete(id) }

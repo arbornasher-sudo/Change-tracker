@@ -3997,6 +3997,255 @@ def patient_images(browser,width):
     page.context.close()
     print(browser.browser_type.name,'patient images passed',flush=True)
 
+KEEP_IMAGES = """async entries => {
+    const wait = r => new Promise((y,n) => { r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
+    const db = await wait(indexedDB.open('folio-images'))
+    for (const {color,...image} of entries) {
+        const canvas = Object.assign(document.createElement('canvas'),{width:image.width,height:image.height}), draw = canvas.getContext('2d')
+        draw.fillStyle = color
+        draw.fillRect(0,0,image.width,image.height)
+        const blob = await new Promise(y => canvas.toBlob(y,'image/jpeg',.9)), bytes = new Uint8Array(await blob.arrayBuffer())
+        const tx = db.transaction(['images','data'],'readwrite')
+        tx.objectStore('images').put({...image,size:bytes.length})
+        tx.objectStore('data').put(bytes,image.id)
+        await new Promise((y,n) => { tx.oncomplete = y; tx.onabort = () => n(tx.error) })
+    }
+    db.close()
+}"""
+
+def image_viewer(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle, title = page.locator('#images'), page.locator('#imagesToggle'), page.locator('#dialogTitle')
+    thumbs, heading = panel.locator('.patientImages .imageThumb'), panel.locator('.heading strong')
+    loose, picture = panel.locator('.unlinkedImages'), dialog.locator('.imageStage canvas')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def open_note(name):
+        if page.locator('#expand').is_visible(): button('Open sidebar').click()
+        page.locator('nav').get_by_role('button',name=name,exact=True).click()
+    def stored():
+        return page.evaluate(IMAGES)
+    def show(text):
+        body.get_by_text(text).click()
+        if panel.is_hidden(): toggle.click()
+    def color(canvas,wanted):
+        expect(canvas).to_be_visible()
+        found = canvas.evaluate('c => [...c.getContext("2d").getImageData(3,3,1,1).data]')
+        assert all(abs(a-b)<8 for a,b in zip(found,wanted)),(found,wanted)
+    def answer(accept,seen):
+        def reply(d):
+            seen.append(d.message)
+            d.accept() if accept else d.dismiss()
+        page.once('dialog',reply)
+    def patient(key,name,text,bed='04'):
+        return f'<h1 data-band="patient" data-patient-id="{key}">Bed {bed} <strong>{name}</strong></h1><p>{text}</p>'
+    def image(key,owner,at,color,doc='first',label='Bed 04 · Firstname',size=(400,300)):
+        return {'id':key,'patientId':owner,'docId':doc,'label':label,'at':at,'width':size[0],'height':size[1],'color':color}
+    def document(key,name,at,html):
+        return {'id':key,'folder':'NICU','created':at,'rounds':True,'roomsScanned':True,'versions':[{'title':name,'at':at,'html':html}]}
+    shared = patient('one','Firstname','62F with SAH.')+patient('one','Secondname','Potassium 4.1.')
+    both = patient('one','Firstname','62F with SAH.')+patient('two','Secondname','Potassium 4.1.')
+    seed(page,json.dumps({'docs':[document('second','Today',2,both+patient('three','Thirdname','Extubated.','09')),document('first','Yesterday',1,both),document('shared','Shared',3,shared)]}))
+    page.evaluate(KEEP_IMAGES,[image('a','one',1000,'#c03020',size=(1800,1200)),image('b','one',2000,'#20a040'),image('c','three',3000,'#2050c0',doc='second',label='Bed 09 · Thirdname')])
+    page.reload()
+    open_note('Today')
+    show('62F with SAH.')
+    expect(thumbs.locator('canvas')).to_have_count(2)
+    # An unchanged heading needs no note of where an image came from.
+    expect(panel).not_to_contain_text('Added under')
+
+    # Full screen, with the newest image first.
+    thumbs.first.click()
+    expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    color(picture,[32,160,64])
+    expect(button('Previous image',dialog)).to_be_disabled()
+    page.keyboard.press('ArrowRight')
+    expect(title).to_have_text('Bed 04 · Firstname · 2 of 2')
+    expect(button('Next image',dialog)).to_be_disabled()
+    color(picture,[192,48,32])
+    page.screenshot(path=artifacts/f'folio-image-viewer-{width}.png')
+    # It fits the screen until it is chosen. Then it has its own size.
+    stage = dialog.locator('.imageStage')
+    def fits():
+        return picture.evaluate('c => { const r = c.getBoundingClientRect(), d = c.closest("dialog").getBoundingClientRect(); return r.right<=d.right && r.bottom<=d.bottom }')
+    assert fits()
+    stage.click()
+    expect(dialog.locator('.actualSize')).to_have_count(1)
+    assert round(picture.bounding_box()['width'])==1800
+    stage.click()
+    expect(dialog.locator('.actualSize')).to_have_count(0)
+    page.keyboard.press('ArrowLeft')
+    expect(title).to_have_text('Bed 04 · Firstname · 1 of 2')
+    button('Next image',dialog).click()
+    expect(title).to_have_text('Bed 04 · Firstname · 2 of 2')
+    for narrow in (390,320):
+        page.set_viewport_size({'width':narrow,'height':844})
+        assert fits() and dialog.evaluate('d => d.scrollWidth<=d.clientWidth'),narrow
+        for name in ('Previous image','Next image','Move to another patient','Delete','Close'):
+            box = button(name,dialog).bounding_box()
+            assert box['x']>=0 and box['x']+box['width']<=narrow and box['height']>=(43.5 if width<1000 else 30),(narrow,name,box)
+        page.screenshot(path=artifacts/f'folio-image-viewer-{narrow}-{width}.png')
+    page.set_viewport_size({'width':width,'height':940})
+    page.keyboard.press('Escape')
+    expect(dialog).to_be_hidden()
+    expect(thumbs.nth(1)).to_be_focused()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+
+    # Delete asks first, and then the image is gone from every day.
+    asked = []
+    thumbs.first.click()
+    answer(False,asked)
+    button('Delete',dialog).click()
+    assert asked==['Delete this image? It is removed from every day’s note and cannot be undone.']
+    assert len(stored()['images'])==3
+    answer(True,asked)
+    button('Delete',dialog).click()
+    expect(toast).to_have_text('Image deleted')
+    expect(dialog).to_be_hidden()
+    expect(thumbs).to_have_count(1)
+    left = stored()
+    assert [i['id'] for i in left['images']]==['a','c'] and sorted(left['starts'])==['a','c']
+    open_note('Yesterday')
+    show('62F with SAH.')
+    expect(thumbs).to_have_count(1)
+    open_note('Today')
+    show('62F with SAH.')
+
+    # Beds repeat, so a patient is chosen by heading.
+    thumbs.first.click()
+    button('Move to another patient',dialog).click()
+    expect(dialog.locator('.imageTargets button')).to_have_text(['Bed 04 · Secondname','Bed 09 · Thirdname','Cancel'])
+    button('Cancel',dialog).click()
+    expect(dialog.locator('.imageTargets')).to_be_hidden()
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Secondname',dialog).click()
+    expect(toast).to_have_text('Image moved to Bed 04 · Secondname')
+    expect(dialog).to_be_hidden()
+    expect(thumbs).to_have_count(0)
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(1)
+    moved = next(i for i in stored()['images'] if i['id']=='a')
+    assert (moved['patientId'],moved['docId'],moved['label'])==('two','second','Bed 04 · Secondname')
+    expect(panel).not_to_contain_text('Added under')
+
+    # A heading used for someone else keeps its images, so each says where it was added.
+    body.locator('h1 strong').nth(1).dblclick()
+    page.keyboard.type('Newname')
+    expect(heading).to_have_text('Images · Bed 04 · Newname')
+    expect(panel).to_contain_text('Added under Bed 04 · Secondname')
+    button('Undo').click()
+    expect(heading).to_have_text('Images · Bed 04 · Secondname')
+    expect(panel).not_to_contain_text('Added under')
+
+    # An earlier version shows images and changes none.
+    button('History').click()
+    button('Save version').click()
+    button('Close history').click()
+    show('Potassium 4.1.')
+    page.keyboard.press('End')
+    page.keyboard.type(' Later.')
+    button('History').click()
+    page.locator('.version').nth(1).click()
+    show('Potassium 4.1.')
+    thumbs.first.click()
+    expect(button('Move to another patient',dialog)).to_be_disabled()
+    expect(button('Delete',dialog)).to_be_disabled()
+    button('Close',dialog).click()
+    button('Close images').click()
+    button('Close history').click()
+
+    # One image that cannot be read does not hide the others.
+    page.evaluate(KEEP_IMAGES,[image('d','two',4000,'#8040c0',label='Bed 04 · Secondname')])
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction('data','readwrite')
+        tx.objectStore('data').delete('a')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    page.reload()
+    open_note('Today')
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(2)
+    color(thumbs.first.locator('canvas'),[128,64,192])
+    expect(thumbs.nth(1)).to_have_text('This image could not be read.')
+    thumbs.nth(1).click()
+    expect(stage).to_have_text('This image could not be read.')
+    answer(True,asked)
+    button('Delete',dialog).click()
+    expect(thumbs).to_have_count(1)
+
+    # A removed patient's images wait below the others until someone decides.
+    expect(loose).to_be_hidden()
+    body.get_by_text('Extubated.').click()
+    expect(thumbs).to_have_count(1)
+    button('Patient list (3)').click()
+    answer(True,asked)
+    button('Remove bed 09',dialog).click()
+    show('62F with SAH.')
+    expect(loose.locator('summary')).to_have_text('Not linked to a patient (1)')
+    loose.locator('summary').click()
+    expect(loose.locator('canvas')).to_have_count(1)
+    expect(loose).to_contain_text('Added under Bed 09 · Thirdname')
+    expect(thumbs).to_have_count(0)
+    page.screenshot(path=artifacts/f'folio-images-unlinked-{width}.png')
+    loose.locator('.imageThumb').click()
+    expect(title).to_have_text('Not linked to a patient · 1 of 1')
+    button('Move to another patient',dialog).click()
+    button('Bed 04 · Firstname',dialog).click()
+    expect(loose).to_be_hidden()
+    expect(thumbs).to_have_count(1)
+    expect(thumbs.first.locator('canvas')).to_be_visible()
+
+    # One ID on two headings could be either patient, so neither shows the images until someone says.
+    open_note('Shared')
+    show('62F with SAH.')
+    expect(panel).to_contain_text('Two patients share these images. Whose are they?')
+    expect(thumbs).to_have_count(0)
+    expect(toggle.locator('b')).to_be_hidden()
+    expect(button('Add images',panel)).to_be_disabled()
+    button('Bed 04 · Secondname',panel).click()
+    expect(heading).to_have_text('Images · Bed 04 · Firstname')
+    expect(thumbs).to_have_count(0)
+    expect(panel).to_contain_text('No images yet.')
+    show('Potassium 4.1.')
+    expect(thumbs).to_have_count(1)
+    keys = body.locator('h1').evaluate_all('els => els.map(e => e.dataset.patientId)')
+    assert keys[1]=='one' and keys[0]!='one' and len(keys[0])==36,keys
+    expect(page.locator('#status')).to_have_text('Saved locally')
+
+    # A document deleted for good takes the images of patients in no other document.
+    page.evaluate(KEEP_IMAGES,[image('e',keys[0],5000,'#804020',doc='shared'),image('f',keys[0],5001,'#804020',doc='shared')])
+    page.reload()
+    open_note('Shared')
+    show('62F with SAH.')
+    expect(thumbs).to_have_count(2)
+    button('Document options').click()
+    button('Move to Trash').click()
+    show('62F with SAH.')
+    # A note in Trash can come back, so its patients still have their images.
+    expect(loose).to_be_hidden()
+    if page.locator('#expand').is_visible(): button('Open sidebar').click()
+    button('Trash').click()
+    asked.clear()
+    answer(False,asked)
+    button('Delete permanently',dialog).click()
+    page.wait_for_timeout(200)
+    assert asked==['Permanently delete this document, all its versions, any recordings for it and 2 images? This cannot be undone.'],asked
+    assert len(stored()['images'])==4
+    answer(True,asked)
+    button('Delete permanently',dialog).click()
+    expect(dialog).to_be_hidden()
+    page.wait_for_function("""async () => { const db = await new Promise(y => { const r = indexedDB.open('folio-images'); r.onsuccess = () => y(r.result) })
+        const r = db.transaction('data').objectStore('data').getAllKeys(); await new Promise(y => r.onsuccess = y); db.close(); return r.result.join()==='c,d' }""")
+    assert [i['id'] for i in stored()['images']]==['c','d']
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'image viewer passed',flush=True)
+
 def dashboard(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -6385,7 +6634,7 @@ def privacy_hints(browser,width):
     page.context.close()
     print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
 
-scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,image_viewer,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
 
 named = {scenario.__name__:scenario for scenario in scenarios}
 

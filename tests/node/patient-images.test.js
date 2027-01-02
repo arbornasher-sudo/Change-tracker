@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { maxSide, maxFile, fitSize, idsIn, unlinked, packImage, readImages } from '../../patient-images.js'
+import { maxSide, maxFile, fitSize, idsIn, unlinked, packImage, readImages, onlyNames } from '../../patient-images.js'
 import { packHistory } from '../../workspace.js'
 
 const at = Date.UTC(2027,0,2,8)
@@ -72,4 +72,15 @@ test('only known fields are kept, and the size is measured',() => {
   assert.deepEqual(Object.keys(entry.image).sort(),Object.keys(image).sort())
   assert.equal(entry.image.size,64)
   assert.equal(entry.image.label.length,300)
+})
+
+test('onlyNames tells a copied file from copied text',() => {
+  assert.ok(onlyNames('',['scan.png']))
+  assert.ok(onlyNames('scan.png',['scan.png']))
+  assert.ok(onlyNames('a scan.png\r\nb.jpg\n',['a scan.png','b.jpg']))
+  assert.ok(onlyNames('/Users/example/scan.png',['scan.png']))
+  // Cells from a spreadsheet, and a sentence that mentions the file.
+  assert.ok(!onlyNames('Na\t138',['image.png']))
+  assert.ok(!onlyNames('See scan.png',['scan.png']))
+  assert.ok(!onlyNames('scan.png\n138',['scan.png']))
 })

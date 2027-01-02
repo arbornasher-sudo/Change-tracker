@@ -277,6 +277,13 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
     notify([...done,...problems].join('. ').replace(/\.\. /g,'. '))
   }
 
+  // Undo or redo took these patients, or their lasting IDs, out of the note. Their images must not seem deleted.
+  function lost(rooms) {
+    const gone = rooms.filter(({id}) => images.some(image => image.patientId===id))
+    if (gone.length) notify('Images of '+(gone.length===1 ? gone[0].label : countOf(gone.length,'patient'))+
+      ' are no longer with this note. They were not deleted.')
+  }
+
   // The images that only these documents still name, for when one is deleted for good.
   async function only(doc) {
     await refresh()
@@ -322,5 +329,5 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
   // Another tab may have added or deleted images.
   window.addEventListener('focus',refresh)
   refresh()
-  return {toggle:open,refresh,follow,add,target,only,forget,pack,restore,get all() { return images },get open() { return !panel.hidden }}
+  return {toggle:open,refresh,follow,add,target,lost,only,forget,pack,restore,get all() { return images },get failed() { return failed },get open() { return !panel.hidden }}
 }

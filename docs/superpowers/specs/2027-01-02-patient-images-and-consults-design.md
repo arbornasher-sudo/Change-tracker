@@ -58,8 +58,8 @@ For the consult mark there is one sensible way: a mark on the patient heading, n
 ### Adding
 
 - **Paste in the panel** or **drop on the panel**: goes to the patient named in the panel.
-- **Paste in the note**: goes to the patient holding the caret. **Drop on the note**: goes to the patient under the pointer. The panel then opens on that patient. **(call)**
-- If the clipboard also holds plain text, as with cells copied from Excel, the text is pasted as today and the image is ignored. **(call)**
+- **Paste in the note**: goes to the patient named in the open panel, or to the patient holding the caret while the panel is closed. **Drop on the note**: goes to the patient under the pointer. The panel then opens on that patient. **(call)**
+- If the clipboard also holds plain text, as with cells copied from Excel, the text is pasted as today and the image is ignored. The name of a copied file is not such text. **(call)**
 - If there is no patient at that place, nothing is added and a message says why.
 - The patient is fixed at the moment of pasting or dropping, so moving on while an image loads cannot change it.
 - A message confirms each addition by name: "Image added to Bed H22-3 · Example".

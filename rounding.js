@@ -81,6 +81,16 @@ export function roomRanges(doc) {
   })
   return rows
 }
+// Undo can put back a heading from before it had its lasting ID. Returns where each lost ID belongs.
+// Only the same bed and name will do. Anything else could be another patient.
+export function lostIds(old,doc) {
+  const before = roomRanges(old), after = roomRanges(doc), kept = new Set(after.map(r => r.id))
+  const only = (rows,label) => rows.filter(r => r.label===label).length===1
+  return after.flatMap(({pos,id,label}) => {
+    const was = !id && only(after,label) && only(before,label) && before.find(r => r.label===label).id
+    return was && !kept.has(was) ? [{pos,id:was}] : []
+  })
+}
 const rangeAt = (doc,pos) => roomRanges(doc).find(r => r.pos===pos)
 // Clinical sections of one patient that hold only blank lines. A heading with a comment or room link stays.
 function blankSections(doc,pos) {

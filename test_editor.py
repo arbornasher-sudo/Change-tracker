@@ -3928,6 +3928,7 @@ def patient_images(browser,width):
     # Above the first patient there is nobody to add it to.
     top_line = body.get_by_text('Team notes.')
     top_line.click()
+    expect(heading).to_have_text('Images')
     assert send('paste',top_line,[shot])
     expect(toast).to_have_text('Click in a patient’s note first, then paste the image.')
     assert send('drop',top_line,[shot])
@@ -4271,6 +4272,93 @@ def image_viewer(browser,width):
     page.evaluate(KEEP_IMAGES,[image('h','two',7000,'#804020',label='Bed 04 · Secondname')])
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(thumbs).to_have_count(2)
+    page.context.close()
+
+    # Undo belongs to the note. It can take back an earlier step, but never a patient's images.
+    page = start(browser,width,errors)
+    page.set_default_timeout(10000)
+    body, dialog, toast = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('#toast')
+    panel, toggle = page.locator('#images'), page.locator('#imagesToggle')
+    thumbs, heading, loose = panel.locator('.patientImages .imageThumb'), panel.locator('.heading strong'), panel.locator('.unlinkedImages')
+    def button(name,on=None):
+        return (on or page).get_by_role('button',name=name,exact=True)
+    def bare(bed,name,text):
+        return f'<h1 data-band="patient">Bed {bed} <strong>{name}</strong></h1><p>{text}</p>'
+    filler = ''.join(f'<p>Line {n}</p>' for n in range(60))
+    seed(page,json.dumps({'docs':[document('undo','Undone',1,bare('09','Nine','Ninth text')+bare('12','Twelve','Twelfth text')),
+        document('assigned','Assigned',1,bare('09','Nine','Ninth text')+bare('12','Twelve','Twelfth text')),
+        document('long','Long',1,bare('04','Four','Fourth text')+filler+bare('09','Nine','Ninth text')+filler)]}))
+    data = page.evaluate("() => { const c = document.createElement('canvas'); c.width = c.height = 20; return c.toDataURL('image/png').split(',')[1] }")
+    def add(label='Bed 09 · Nine'):
+        expect(heading).to_have_text('Images · '+label)
+        panel.locator('input[type=file]').set_input_files({'name':'scan.png','mimeType':'image/png','buffer':b64decode(data)})
+        expect(toast).to_have_text('Image added to '+label)
+    def same_patient():
+        expect(heading).to_have_text('Images · Bed 09 · Nine')
+        expect(thumbs).to_have_count(1)
+    open_note('Undone')
+    button('Patient list (2)').click()
+    button('Add patient',dialog).click()
+    dialog.get_by_label('Bed',exact=True).fill('04')
+    dialog.get_by_label('Primary issue').fill('Early')
+    button('Add patient',dialog).click()
+    expect(body.locator('h1')).to_have_count(3)
+    show('Ninth text')
+    add()
+    same_patient()
+    button('Undo').click()
+    expect(body.locator('h1')).to_have_count(2)
+    show('Ninth text')
+    same_patient()
+    button('Redo').click()
+    expect(body.locator('h1')).to_have_count(3)
+    show('Ninth text')
+    same_patient()
+    expect(loose).to_be_hidden()
+    # When the undone step takes the patient away as well, a message says that the images are still there.
+    show('Early')
+    add('Bed 04 · Early')
+    button('Undo').click()
+    expect(toast).to_have_text('Images of Bed 04 · Early are no longer with this note. They were not deleted.')
+    expect(loose).to_be_visible()
+
+    # An assignment gives a heading its ID, and undoing the assignment leaves it there.
+    open_note('Assigned')
+    body.get_by_text('Twelfth text').dblclick()
+    button('Assign to room').click()
+    dialog.locator('#roomChoice').select_option('0')
+    dialog.locator('.primary').click()
+    expect(body.locator('[data-room-link]')).to_have_count(1)
+    show('Ninth text')
+    add()
+    same_patient()
+    button('Undo').click()
+    expect(body.locator('[data-room-link]')).to_have_count(0)
+    show('Ninth text')
+    same_patient()
+
+    # A paste goes to the patient the open panel names, also when the cursor is with someone out of view.
+    open_note('Long')
+    body.get_by_text('Fourth text').click()
+    body.get_by_text('Ninth text').evaluate('e => e.scrollIntoView({block:"start"})')
+    expect(page.locator('#currentPatient')).to_contain_text('Nine')
+    toggle.click()
+    expect(heading).to_have_text('Images · Bed 09 · Nine')
+    def paste(text=''):
+        page.evaluate("""([bytes,text]) => {
+            const data = new DataTransfer()
+            data.items.add(new File([Uint8Array.from(atob(bytes),c => c.charCodeAt(0))],'scan.png',{type:'image/png'}))
+            if (text) data.setData('text/plain',text)
+            document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}))
+        }""",[data,text])
+    paste()
+    expect(toast).to_have_text('Image added to Bed 09 · Nine')
+    same_patient()
+    # An image file copied in Finder brings its name as text. The image is meant.
+    written = body.inner_text()
+    paste('scan.png')
+    expect(thumbs).to_have_count(2)
+    assert body.inner_text()==written
     assert not errors,errors
     page.context.close()
     print(browser.browser_type.name,'image viewer passed',flush=True)
@@ -4411,6 +4499,47 @@ def image_backup(browser,width):
     expect(note).to_contain_text('The images could not be saved. Keep your backup.')
     assert 'kept' in [d['id'] for d in saved_notes(page)['docs']]
     assert len(page.evaluate(IMAGES)['images'])==3
+
+    # When the images cannot even be listed, the window and the download both say so, and the reminder stays.
+    page = fresh([notes])
+    page.context.add_init_script("const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function(name,...rest) { if (name==='folio-images') throw new Error('Fictional failure'); return open.call(this,name,...rest) }")
+    page.reload()
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    open_backup(page)
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    assert 'images' not in json.loads(capture.value.path().read_text(encoding='utf-8'))
+    expect(note).to_contain_text('Images could not be read and are not included.')
+    expect(toast).to_have_text('Notes downloaded. Could not read images.')
+    button('Close',dialog).click()
+    open_backup(page)
+    expect(page.locator('#backupTime')).to_have_text('No backup yet.')
+    button('Close',dialog).click()
+
+    # A note that could not be read may share a patient with one being deleted, so its images stay.
+    page = fresh([notes,other])
+    page.evaluate(KEEP_IMAGES,[image('a','one','#c03020')])
+    page.evaluate("""async () => {
+        const db = await new Promise(y => { const r = indexedDB.open('folio'); r.onsuccess = () => y(r.result) })
+        const tx = db.transaction(['heads','docs'],'readwrite')
+        tx.objectStore('heads').put({rev:'x',tab:'x',order:-1},'damaged')
+        tx.objectStore('docs').put({id:'damaged',versions:[]},'damaged')
+        await new Promise(y => tx.oncomplete = y)
+        db.close()
+    }""")
+    page.reload()
+    if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+    page.locator('nav').get_by_role('button',name='List',exact=True).click()
+    button('Document options',page).click()
+    button('Move to Trash',page).click()
+    if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+    button('Trash',page).click()
+    asked = []
+    page.once('dialog',lambda d:(asked.append(d.message),d.accept()))
+    button('Delete permanently',page.locator('dialog')).click()
+    expect(page.locator('dialog')).to_be_hidden()
+    page.wait_for_timeout(300)
+    assert 'image' not in asked[0] and len(page.evaluate(IMAGES)['images'])==1,asked
     assert not errors,errors
     for context in contexts: context.close()
     print(browser.browser_type.name,'images in backups passed',flush=True)

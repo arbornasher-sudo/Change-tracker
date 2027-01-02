@@ -95,7 +95,7 @@ Choose **Consult** beside a patient in **Patient list**, or in the rounding bar.
 Use de-identified images only. Check each one for names, dates and MRNs, since Folio cannot detect them in an image. Images are stored in this browser without encryption.
 
 - Choose **Images** at the top of a rounds note. The panel shows the images of the patient whose note holds the cursor, or the patient on screen while rounding. Its heading names the patient.
-- **Add images** takes one or more files. On an iPad or phone it also offers the camera and your photos. You can paste a screenshot into a patient's note, or drag an image onto the note or the panel. If you copied cells from a spreadsheet, the text is pasted as before.
+- **Add images** takes one or more files. On an iPad or phone it also offers the camera and your photos. You can paste a screenshot: it goes to the patient named in the open panel, or to the patient whose note holds the cursor. You can also drag an image onto the note or the panel. If you copied cells from a spreadsheet, the text is pasted as before.
 - Folio saves a copy with the longer side at most 2000 pixels and does not keep the original. Fine detail can be lost, so use your imaging system for diagnosis. Files over 30 MB are refused. Whether a HEIC photo opens depends on the browser.
 - Choose an image to see it full screen. Use the arrow keys or the buttons for the next one, and choose the image again for its actual size. **Move to another patient** corrects a mistake.
 - Images carry forward. Every day's note shows the same set for a patient, also after a bed change. **Delete** therefore removes an image from every day, and Undo cannot bring it back. An earlier version in History shows the patient's images and cannot change them.

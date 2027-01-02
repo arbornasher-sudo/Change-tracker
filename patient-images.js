@@ -10,6 +10,10 @@ export function fitSize(width,height) {
   return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))}
 }
 
+// A file copied on a computer can bring its own name as text. Any other text is what was meant.
+export const onlyNames = (text,names) => text.split(/[\r\n]+/).every(line =>
+  !line.trim() || names.some(name => line.trim()===name || /[\\/]/.test(line) && line.trim().split(/[\\/]/).at(-1)===name))
+
 // The patients named in the notes: in every version, or only in the newest one of each note.
 export function idsIn(docs,{current=false}={}) {
   const found = new Set()

@@ -4,7 +4,7 @@ import { checkPatients } from './add-patients.js'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { Editor, Extension, createNodeFromContent, getHTMLFromFragment } from '@tiptap/core'
-import { closeHistory as separateUndo } from '@tiptap/pm/history'
+import { closeHistory as separateUndo, isHistoryTransaction } from '@tiptap/pm/history'
 import StarterKit from '@tiptap/starter-kit'
 import { TextStyle, Color } from '@tiptap/extension-text-style'
 import Code from '@tiptap/extension-code'
@@ -42,8 +42,9 @@ import { loadSkills, saveSkills, mergeSkills } from './skills.js'
 import { setupSkills } from './skills-view.js'
 import { setupDictation } from './audio-view.js'
 import { setupImages, imagesIn } from './images-view.js'
+import { onlyNames } from './patient-images.js'
 import { patientList, trackPatient } from './patient-list.js'
-import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
+import { SectionFolds, foldAll, unfoldAt, RoomStatus, carryForward, statusSections, carriedSections, carriedLabel, seenToday, roomRanges, lostIds, roundPosition, setRound, staleAfter, daysCarried, staleSections } from './rounding.js'
 import { repeatedBlocks, repeatsIn, elsewhere } from './duplicates.js'
 
 const $ = selector => document.querySelector(selector)
@@ -289,6 +290,10 @@ const bands = Extension.create({
       props:{decorations(state) { return this.getState(state) }},
       appendTransaction(changes,old,state) {
         if (changes.some(tr => tr.getMeta('sortRooms'))) return orderRooms(state.tr)
+        if (!changes.some(tr => tr.docChanged && isHistoryTransaction(tr))) return
+        const {tr} = state
+        for (const {pos,id} of lostIds(old.doc,state.doc)) tr.setNodeAttribute(pos,'patientId',id)
+        return tr.docChanged ? tr.setMeta('addToHistory',false) : null
       },
     })]
   },
@@ -409,6 +414,10 @@ function showPage(index=0) {
     onTransaction:({editor,transaction:tr}) => {
       refreshTools(editor)
       finder.sync(editor.state)
+      if (tr.docChanged && isHistoryTransaction(tr)) {
+        const ids = new Set(roomRanges(editor.state.doc).map(room => room.id))
+        images.lost(roomRanges(tr.before).filter(({id}) => id && !ids.has(id)).map(room => ({id:room.id,label:roomLabel(room)})))
+      }
       if (tr.docChanged && !tr.getMeta('seenMark') && tr.getMeta('addToHistory')!==false) showTools()
     },
   })
@@ -618,10 +627,13 @@ function pasteRounds(view,event,slice,plain) {
   const {doc,schema,selection} = view.state
   const outside = dialog.open || event.target === title
   // Cells copied from a spreadsheet come with a picture of themselves. Their text is what was meant.
-  if (!outside && !event.clipboardData.getData('text/plain')) {
+  if (!outside) {
     const files = imagesIn(event.clipboardData)
-    if (files.length) {
-      imageAt(files,selection.head,'Click in a patient’s note first, then paste the image.')
+    if (files.length && onlyNames(event.clipboardData.getData('text/plain'),files.map(({name}) => name))) {
+      // The open panel names a patient, and the caret may be with another one out of view.
+      const named = images.open && images.target()
+      if (named) images.add(files,named)
+      else imageAt(files,selection.head,'Click in a patient’s note first, then paste the image.')
       return true
     }
   }
@@ -2333,7 +2345,9 @@ function restoreExtras(added,{library:incoming,skills,unreadable},pictures) {
 }
 async function backupText(withImages) {
   // Read first, so that everything after it is one moment of the notes.
-  const {packed,missing} = withImages ? await images.pack() : {missing:0}
+  // Images that cannot be listed are named in the warning, never left out without a word.
+  await images.refresh()
+  const {packed,missing} = withImages && !images.failed ? await images.pack() : {missing:0}
   // Later typing must not overwrite the version this file contains.
   editingSince = 0
   workspace.docs.forEach(packHistory)
@@ -2342,7 +2356,8 @@ async function backupText(withImages) {
   const {skills,failed} = loadSkills()
   const text = JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills,
     images:packed?.length ? packed : undefined})
-  const lost = [!library ? 'templates or snippets' : failed && 'skills',missing && countOf(missing,'image')].filter(Boolean)
+  const lost = [!library ? 'templates or snippets' : failed && 'skills',missing && countOf(missing,'image'),
+    withImages && images.failed && !store.limited && 'images'].filter(Boolean)
   const warning = lost.length ? 'Notes downloaded. Could not read '+alsoList(lost)+'.' : ''
   return {text,warning}
 }
@@ -2389,9 +2404,10 @@ $('#backup').onclick = () => {
   readout()
   // Another tab may have added some.
   images.refresh().then(() => { if (active()) readout() })
-  const wanted = () => !include.hidden && withImages.checked
-  const leftOut = () => include.hidden || withImages.checked ? '' : ' Images are not included.'
-  const tooLarge = error => wanted() && error instanceof RangeError &&
+  const wanted = () => withImages.checked
+  const leftOut = () => withImages.checked && images.failed ? ' Images could not be read and are not included.' :
+    withImages.checked || !images.all.length ? '' : ' Images are not included.'
+  const tooLarge = error => wanted() && images.all.length && error instanceof RangeError &&
     'This backup is too large with its images. Clear Include images and try again.'
   use.textContent = storageText({},store.limited)
   if (!store.limited) Promise.all([navigator.storage?.estimate?.(),navigator.storage?.persisted?.().catch(() => false)])
@@ -2569,8 +2585,8 @@ $('#trash').onclick = () => {
       openDoc(d)
     }))
     row.append(button('Delete permanently',Trash2,async () => {
-      // Images are kept while the patient is in any other note.
-      const pictures = await images.only(d)
+      // Images are kept while the patient is in any other note, or could be in one that was not read.
+      const pictures = damagedCount ? [] : await images.only(d)
       if (!confirm('Permanently delete this document, all its versions'+(pictures.length ?
         ', any recordings for it and '+countOf(pictures.length,'image') : ' and any recordings for it')+'? This cannot be undone.')) return
       const result = await store.remove(d)

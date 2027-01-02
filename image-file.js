@@ -1,4 +1,4 @@
-import { fitSize, maxFile } from './patient-images.js'
+import { fitSize, maxFile, maxSide } from './patient-images.js'
 
 // Images are read and drawn on a canvas. The security policy in page.html blocks image elements, and stays as it is.
 async function decode(blob) {
@@ -31,11 +31,19 @@ export async function prepareImage(file) {
   } catch { throw new Error('read') }
   finally { bitmap?.close() }
 }
-// Draw stored bytes, with the longer side at most maxSide pixels.
-export async function drawImage(bytes,canvas,maxSide=Infinity) {
+// Whether bytes from a backup really are a picture of an allowed size.
+export async function decodes(bytes) {
+  try {
+    const bitmap = await createImageBitmap(new Blob([bytes],{type:'image/jpeg'})), {width,height} = bitmap
+    bitmap.close()
+    return Math.max(width,height)<=maxSide
+  } catch { return false }
+}
+// Draw stored bytes, with the longer side at most limit pixels.
+export async function drawImage(bytes,canvas,limit=Infinity) {
   const bitmap = await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
   try {
-    const scale = Math.min(1,maxSide/Math.max(bitmap.width,bitmap.height))
+    const scale = Math.min(1,limit/Math.max(bitmap.width,bitmap.height))
     canvas.width = Math.max(1,Math.round(bitmap.width*scale))
     canvas.height = Math.max(1,Math.round(bitmap.height*scale))
     const context = canvas.getContext('2d')

@@ -1,8 +1,8 @@
 import { imageStore } from './image-store.js'
-import { prepareImage, drawImage } from './image-file.js'
+import { prepareImage, drawImage, decodes } from './image-file.js'
 import { countOf } from './compare-view.js'
 import { element, action } from './condensed-view.js'
-import { idsIn, unlinked } from './patient-images.js'
+import { idsIn, unlinked, packImage } from './patient-images.js'
 
 const added = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
 
@@ -290,6 +290,26 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
     await refresh()
   }
 
+  // Everything stored, for a backup. An image whose bytes are gone is counted, not left out without a word.
+  async function pack() {
+    const packed = []
+    let missing = 0
+    for (const image of await imageStore.list()) {
+      const bytes = await imageStore.bytes(image.id)
+      if (bytes) packed.push(packImage(image,bytes))
+      else missing++
+    }
+    return {packed,missing}
+  }
+  // Images read from a backup. Returns how many were added and how many are not pictures.
+  async function restore(entries) {
+    const good = []
+    for (const entry of entries) if (await decodes(entry.bytes)) good.push(entry)
+    const count = good.length ? await imageStore.restore(good) : 0
+    await refresh()
+    return {count,damaged:entries.length-good.length}
+  }
+
   choose.onclick = () => { chosen = target(); input.click() }
   input.onchange = () => {
     const files = [...input.files], to = chosen ?? target()
@@ -302,5 +322,5 @@ export function setupImages({panel,toggle,dialog,openDialog,notify,show,target,p
   // Another tab may have added or deleted images.
   window.addEventListener('focus',refresh)
   refresh()
-  return {toggle:open,refresh,follow,add,target,only,forget,get open() { return !panel.hidden }}
+  return {toggle:open,refresh,follow,add,target,only,forget,pack,restore,get all() { return images },get open() { return !panel.hidden }}
 }

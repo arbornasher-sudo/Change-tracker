@@ -127,7 +127,8 @@
 <template id="backupPanel">
   <div class="backupPanel">
     <div class="backupChoices">
-      <p>Save documents, comments, history, Trash, pins, templates, snippets and skills. Recordings are not included.</p>
+      <p>Save documents, comments, history, Trash, pins, templates, snippets, skills and patient images. Recordings are not included.</p>
+      <label class="includeImages" hidden><input type="checkbox" checked> <span></span></label>
       <button class="primary" id="protectBackup">Create encrypted backup</button>
       <button class="outlined" id="plainBackup">Download backup</button>
       <small>Standard JSON files are unencrypted. Anyone with the file can read your notes.</small>

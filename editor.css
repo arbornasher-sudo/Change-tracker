@@ -1206,6 +1206,8 @@ dialog.patientDialog{width:min(650px,96vw);max-height:94dvh;margin:clamp(8px,6dv
 .storageReadout{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:16px 0 0;font-size:13px}
 .storageReadout dt{color:var(--muted);font-weight:600}
 .storageReadout dd{margin:0;overflow-wrap:anywhere}
+.includeImages{display:flex;align-items:center;gap:8px;min-height:44px}
+#contents .backupPanel .includeImages input{width:18px;height:18px;margin:0;padding:0;flex:none}
 .backupPanel label{font-weight:600;font-size:13px}
 .backupPanel label input{font-weight:400}
 .backupActions{display:grid;grid-template-columns:auto 1fr;gap:10px}

@@ -29,7 +29,7 @@ import { packHistory, htmlOf, readBackup, readLibrary, mergeDocs } from './works
 import { protect, unlock, isProtected } from './backup.js'
 import { insertSnippet as previewSnippet } from './snippets.js'
 import { matches, noteFinder } from './find.js'
-import { createStore, storageText, backupLine } from './storage.js'
+import { createStore, storageText, sizeText, backupLine } from './storage.js'
 import { Comment, RoomLink, annotations, roomBadges, withoutAnnotations } from './annotations.js'
 import { compareNotes, suggestMatches, outline, bandName } from './compare.js'
 import { showComparison, countOf } from './compare-view.js'
@@ -2293,8 +2293,8 @@ function saveFile(content,type,name) {
 }
 const alsoList = parts => new Intl.ListFormat('en').format(parts)
 const entryCount = n => n===1 ? '1 library entry' : n+' library entries'
-function restoreExtras(added,{library:incoming,skills,unreadable}) {
-  const extras = []
+function restoreExtras(added,{library:incoming,skills,unreadable},pictures) {
+  const extras = [], problems = []
   if (incoming.length || skills.skills.length) {
     try {
       const mine = loadSkills(), merged = mergeSkills(mine.skills,skills.skills)
@@ -2315,26 +2315,35 @@ function restoreExtras(added,{library:incoming,skills,unreadable}) {
         extras.unshift(entryCount(entries.length-count))
       }
     } catch {
-      $('#backupNote').textContent = 'Documents processed. Templates, snippets or skills could not be saved. Keep your backup.'
-      return
+      problems.push('Templates, snippets or skills could not be saved.')
     }
   }
+  if (pictures.failed) problems.push('The images could not be saved.')
+  if (problems.length) {
+    $('#backupNote').textContent = ['Documents processed.',...problems,'Keep your backup.'].join(' ')
+    return
+  }
+  if (pictures.count) extras.push(countOf(pictures.count,'image'))
   dialog.close()
   const lost = [unreadable.docs && countOf(unreadable.docs,'document'),unreadable.library && entryCount(unreadable.library),
-    skills.damaged && countOf(skills.damaged,'skill')].filter(Boolean)
+    skills.damaged && countOf(skills.damaged,'skill'),pictures.damaged && countOf(pictures.damaged,'image')].filter(Boolean)
   const damaged = lost.length ? '. '+alsoList(lost)+' could not be read' : ''
   if (extras.length) return notify('Restored '+alsoList([countOf(added.length,'document'),...extras])+damaged)
   notify((added.length ? countOf(added.length,'document')+' restored' : lost.length ? 'Nothing new to restore' : 'Everything in that backup is already here')+damaged)
 }
-function backupText() {
+async function backupText(withImages) {
+  // Read first, so that everything after it is one moment of the notes.
+  const {packed,missing} = withImages ? await images.pack() : {missing:0}
   // Later typing must not overwrite the version this file contains.
   editingSince = 0
   workspace.docs.forEach(packHistory)
   let library
   try { library = libraryEntries() } catch { /* Keep document backup available. */ }
   const {skills,failed} = loadSkills()
-  const text = JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills})
-  const warning = !library || failed ? 'Notes downloaded. Could not read '+(library ? 'skills.' : 'templates or snippets.') : ''
+  const text = JSON.stringify({folio:1,app:appVersion,docs:workspace.docs,library,skills:failed ? undefined : skills,
+    images:packed?.length ? packed : undefined})
+  const lost = [!library ? 'templates or snippets' : failed && 'skills',missing && countOf(missing,'image')].filter(Boolean)
+  const warning = lost.length ? 'Notes downloaded. Could not read '+alsoList(lost)+'.' : ''
   return {text,warning}
 }
 function downloadBackup(content,encrypted,warning) {
@@ -2367,11 +2376,23 @@ function oldCopy() {
 $('#backup').onclick = () => {
   const panel = $('#backupPanel').content.firstElementChild.cloneNode(true)
   const choices = panel.querySelector('.backupChoices'), form = panel.querySelector('form')
-  const picker = choices.querySelector('input'), note = panel.querySelector('#backupNote')
+  const picker = choices.querySelector('input[type=file]'), note = panel.querySelector('#backupNote')
   const use = panel.querySelector('#storageUse'), last = panel.querySelector('#backupTime')
   // The browser's own figures, so that a full or cleared store is no surprise.
-  last.textContent = backupLine({at:store.lastBackup,changed:workspace.docs.filter(d => store.lastBackup && latest(d).at > store.lastBackup).length},
-    store.limited)
+  const include = panel.querySelector('.includeImages'), withImages = include.querySelector('input')
+  function readout() {
+    const at = store.lastBackup, since = list => at ? list.filter(when => when>at).length : 0
+    last.textContent = backupLine({at,changed:since(workspace.docs.map(d => latest(d).at)),images:since(images.all.map(i => i.at))},store.limited)
+    include.hidden = !images.all.length
+    include.querySelector('span').textContent = 'Include images ('+images.all.length+' · '+sizeText(images.all.reduce((sum,i) => sum+i.size,0))+')'
+  }
+  readout()
+  // Another tab may have added some.
+  images.refresh().then(() => { if (active()) readout() })
+  const wanted = () => !include.hidden && withImages.checked
+  const leftOut = () => include.hidden || withImages.checked ? '' : ' Images are not included.'
+  const tooLarge = error => wanted() && error instanceof RangeError &&
+    'This backup is too large with its images. Clear Include images and try again.'
   use.textContent = storageText({},store.limited)
   if (!store.limited) Promise.all([navigator.storage?.estimate?.(),navigator.storage?.persisted?.().catch(() => false)])
     .then(([estimate,persisted]) => { if (active()) use.textContent = storageText({usage:estimate?.usage,quota:estimate?.quota,persisted}) })
@@ -2432,7 +2453,17 @@ $('#backup').onclick = () => {
       workspace.docs.unshift(...added)
       renderNav()
       renderBanner()
-      restoreExtras(added,backup)
+      // The notes are safe before the images are tried.
+      const {images:found,damaged} = backup.images, pictures = {count:0,damaged}
+      if (found.length) {
+        message('Restoring images…')
+        try {
+          const result = await images.restore(found)
+          pictures.count = result.count
+          pictures.damaged += result.damaged
+        } catch { pictures.failed = true }
+      }
+      restoreExtras(added,backup,pictures)
     } catch {
       message('The backup could not be saved. Check available space and reload if another tab has changed your notes.',true)
     } finally {
@@ -2453,12 +2484,20 @@ $('#backup').onclick = () => {
     target.focus()
   }
   protectButton.onclick = () => passwordForm()
-  plain.onclick = () => {
+  plain.onclick = async () => {
+    busy(true)
+    message('Creating backup…')
     try {
-      const {text,warning} = backupText()
+      const {text,warning} = await backupText(wanted())
+      if (!active()) return
       downloadBackup(text,false,warning)
-      message('Unencrypted JSON download started. Check your downloads before closing Folio.')
-    } catch { message('Could not create the backup. Keep Folio open and try again.',true) }
+      message('Unencrypted JSON download started. Check your downloads before closing Folio.'+leftOut())
+    } catch (error) {
+      if (active()) message(tooLarge(error) || 'Could not create the backup. Keep Folio open and try again.',true)
+    } finally {
+      busy(false)
+      if (active()) plain.focus()
+    }
   }
   restore.onclick = () => picker.click()
   picker.onchange = async () => {
@@ -2493,19 +2532,19 @@ $('#backup').onclick = () => {
         const text = await unlock(encrypted,password.value)
         if (active()) await importText(text)
       } else {
-        const {text,warning} = backupText()
+        const {text,warning} = await backupText(wanted())
         const file = await protect(text,password.value)
         if (!active()) return
         downloadBackup(file,true,warning)
         reset()
-        message('Encrypted download started. Keep the password separate from the file.')
+        message('Encrypted download started. Keep the password separate from the file.'+leftOut())
         protectButton.focus()
       }
-    } catch {
+    } catch (error) {
       if (!active()) return
       if (restoring) password.value = ''
       message(restoring ? 'Could not unlock this backup. Check the password and file. Nothing was changed.' :
-        'Could not encrypt the backup. Keep Folio open and try again.',true)
+        tooLarge(error) || 'Could not encrypt the backup. Keep Folio open and try again.',true)
     } finally {
       busy(false)
       if (active() && !form.hidden) password.focus()

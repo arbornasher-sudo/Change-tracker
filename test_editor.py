@@ -4246,6 +4246,146 @@ def image_viewer(browser,width):
     page.context.close()
     print(browser.browser_type.name,'image viewer passed',flush=True)
 
+def image_backup(browser,width):
+    errors, contexts = [], []
+    def fresh(docs):
+        page = start(browser,width,errors)
+        contexts.append(page.context)
+        page.set_default_timeout(10000)
+        seed(page,json.dumps({'docs':docs}))
+        return page
+    def button(name,on):
+        return on.get_by_role('button',name=name,exact=True)
+    def open_backup(page):
+        if page.locator('#expand').is_visible(): button('Open sidebar',page).click()
+        button('Backup',page).click()
+    def document(key,name,html):
+        return {'id':key,'folder':'NICU','created':1,'rounds':True,'roomsScanned':True,'versions':[{'title':name,'at':1,'html':html}]}
+    def patient(key,name,text):
+        return f'<h1 data-band="patient" data-patient-id="{key}">Bed 04 <strong>{name}</strong></h1><p>{text}</p>'
+    def image(key,owner,color):
+        return {'id':key,'patientId':owner,'docId':'list','label':'Bed 04','at':1000,'width':400,'height':300,'color':color}
+    def choose(page,content,name='backup.json'):
+        page.locator('dialog').get_by_label('Backup file').set_input_files({'name':name,'mimeType':'application/json','buffer':content})
+    def show(page,text):
+        if page.locator('#shade').is_visible(): page.locator('#shade').click(position={'x':width-20,'y':500})
+        page.locator('#editor .tiptap').get_by_text(text).click()
+        if page.locator('#images').is_hidden(): page.locator('#imagesToggle').click()
+    notes = document('list','List',patient('one','Firstname','62F with SAH.')+patient('two','Secondname','Potassium 4.1.'))
+    other = document('mine','Mine','<p>Local text</p>')
+    page = fresh([notes])
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    include = dialog.get_by_role('checkbox',name=re.compile('^Include images'))
+
+    # Without images there is nothing to choose.
+    open_backup(page)
+    expect(dialog).to_contain_text('patient images')
+    page.wait_for_timeout(200)
+    expect(include).to_have_count(0)
+    button('Close',dialog).click()
+    page.evaluate(KEEP_IMAGES,[image('a','one','#c03020'),image('b','two','#20a040')])
+    page.reload()
+    open_backup(page)
+    expect(include).to_be_checked()
+    expect(include).to_have_accessible_name(re.compile(r'^Include images \(2 · [\d.]+ KB\)$'))
+    page.screenshot(path=artifacts/f'folio-image-backup-{width}.png')
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    plain = json.loads(capture.value.path().read_text(encoding='utf-8'))
+    assert [(i['id'],i['patientId']) for i in sorted(plain['images'],key=lambda i:i['id'])]==[('a','one'),('b','two')]
+    assert all(b64decode(i['data'])[:3]==b'\xff\xd8\xff' for i in plain['images'])
+    # Older copies of Folio read the notes as before, since images are beside them and not in them.
+    assert 'data' not in plain['docs'][0] and plain['docs'][0]['id']=='list'
+    expect(note).not_to_contain_text('Images are not included.')
+
+    # Left out only when asked, and said so.
+    include.uncheck()
+    with page.expect_download() as capture:
+        button('Download backup',dialog).click()
+    assert 'images' not in json.loads(capture.value.path().read_text(encoding='utf-8'))
+    expect(note).to_contain_text('Images are not included.')
+
+    # A file too large to build is never replaced by a smaller one without a word.
+    include.check()
+    page.evaluate("""() => { const real = JSON.stringify
+        window.restoreJson = () => { JSON.stringify = real }
+        JSON.stringify = (value,...rest) => { if (value?.images?.length) throw new RangeError('Invalid string length'); return real(value,...rest) } }""")
+    downloads = []
+    page.on('download',lambda d:downloads.append(d))
+    button('Download backup',dialog).click()
+    expect(note).to_have_text('This backup is too large with its images. Clear Include images and try again.')
+    secret = 'fictional café example'
+    button('Create encrypted backup',dialog).click()
+    dialog.get_by_label('Backup password',exact=True).fill(secret)
+    dialog.get_by_label('Confirm password').fill(secret)
+    button('Download encrypted backup',dialog).click()
+    expect(note).to_have_text('This backup is too large with its images. Clear Include images and try again.')
+    page.wait_for_timeout(300)
+    assert not downloads
+    page.evaluate('() => restoreJson()')
+    with page.expect_download() as capture:
+        button('Download encrypted backup',dialog).click()
+    protected = capture.value.path().read_bytes()
+    expect(note).to_contain_text('Encrypted download started.')
+    expect(note).not_to_contain_text('Images are not included.')
+    button('Close',dialog).click()
+
+    # An image added later is not in that backup.
+    show(page,'62F with SAH.')
+    page.locator('#images input[type=file]').set_input_files({'name':'scan.png','mimeType':'image/png','buffer':b64decode(page.evaluate(
+        "() => { const c = document.createElement('canvas'); c.width = c.height = 20; return c.toDataURL('image/png').split(',')[1] }"))})
+    expect(toast).to_have_text('Image added to Bed 04 · Firstname')
+    open_backup(page)
+    expect(page.locator('#backupTime')).to_have_text('Today · 1 image changed since')
+    button('Close',dialog).click()
+
+    # In another browser the notes and their images come back together, each image with its patient.
+    page = fresh([other])
+    dialog, note, toast = page.locator('dialog'), page.locator('#backupNote'), page.locator('#toast')
+    def unlock():
+        open_backup(page)
+        choose(page,protected,'backup.folio')
+        dialog.get_by_label('Backup password',exact=True).fill(secret)
+        button('Unlock and restore',dialog).click()
+        expect(dialog).to_be_hidden()
+    unlock()
+    expect(toast).to_have_text('Restored 1 document and 2 images')
+    page.locator('nav').get_by_role('button',name='List',exact=True).evaluate('e => e.click()')
+    thumbs = page.locator('#images .patientImages canvas')
+    show(page,'62F with SAH.')
+    expect(thumbs).to_have_count(1)
+    assert thumbs.evaluate('c => c.getContext("2d").getImageData(3,3,1,1).data[0]')>150
+    show(page,'Potassium 4.1.')
+    expect(page.locator('#images .heading strong')).to_have_text('Images · Bed 04 · Secondname')
+    expect(thumbs).to_have_count(1)
+    unlock()
+    expect(toast).to_have_text('Everything in that backup is already here')
+    assert len(page.evaluate(IMAGES)['images'])==2
+
+    # One bad image does not stop the rest, and every one that is missing is counted.
+    def backup(key,images):
+        return json.dumps({'folio':1,'docs':[{**notes,'id':key}],'images':images}).encode()
+    good = plain['images'][0]
+    broken = {**good,'id':'broken','data':b64encode(b'\xff\xd8\xff'+b'Not a picture').decode()}
+    open_backup(page)
+    choose(page,backup('mixed',[{**good,'id':'new'},broken,{'id':'x'}]))
+    expect(toast).to_have_text('Restored 1 document and 1 image. 2 images could not be read')
+    assert sorted(i['id'] for i in page.evaluate(IMAGES)['images'])==['a','b','new']
+
+    # Notes come first. Images that cannot be saved are named, and the window stays open.
+    page.evaluate("""() => { const real = IDBObjectStore.prototype.add
+        IDBObjectStore.prototype.add = function(...args) {
+            if (this.transaction.db.name==='folio-images') throw new DOMException('Full','QuotaExceededError')
+            return real.apply(this,args) } }""")
+    open_backup(page)
+    choose(page,backup('kept',[{**good,'id':'late'}]))
+    expect(note).to_contain_text('The images could not be saved. Keep your backup.')
+    assert 'kept' in [d['id'] for d in saved_notes(page)['docs']]
+    assert len(page.evaluate(IMAGES)['images'])==3
+    assert not errors,errors
+    for context in contexts: context.close()
+    print(browser.browser_type.name,'images in backups passed',flush=True)
+
 def dashboard(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -6634,7 +6774,7 @@ def privacy_hints(browser,width):
     page.context.close()
     print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
 
-scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,image_viewer,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,patient_images,image_viewer,image_backup,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
 
 named = {scenario.__name__:scenario for scenario in scenarios}
 

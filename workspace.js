@@ -1,3 +1,4 @@
+import { readImages } from './patient-images.js'
 import { sections } from './samples.js'
 import { readSkills } from './skills.js'
 // Versions mostly repeat each other. Older ones are kept as lists of indexes into
@@ -37,7 +38,7 @@ export function readBackup(text) {
   check(docs.length || !data.docs.length)
   const listed = data.library ?? []
   const library = readable(Array.isArray(listed) ? listed : [null],entry => readLibrary([entry])[0],'library')
-  return {docs,library,skills:readSkills(data.skills),unreadable}
+  return {docs,library,skills:readSkills(data.skills),images:readImages(data.images),unreadable}
 }
 function readLayout(layout) {
   check(Array.isArray(layout) && layout.length && layout.every(i=>Number.isInteger(i) && i>=0 && i<sections.length))

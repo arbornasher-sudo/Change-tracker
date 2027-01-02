@@ -1,6 +1,6 @@
 # Patient images and consult mark
 
-Date: 2027-01-02. Status: waiting for approval.
+Date: 2027-01-02. Status: approved by the user on 2027-01-02.
 
 ## Intent
 
@@ -78,7 +78,8 @@ For the consult mark there is one sensible way: a mark on the patient heading, n
 - If two headings in a note carry the same ID, neither shows images, and the panel asks which one is meant. Folio never guesses.
 - Images whose ID is in no document's current version, for example after restoring an older version or removing a patient, are listed under **Not linked to a patient** at the bottom of the panel. They can be moved to a patient or deleted. Nothing is deleted automatically in this case. **(call)**
 - Deleting a document permanently also deletes the images of patients who appear in no version of any other document. The confirmation says how many. **(call)**
-- While viewing an older version or a comparison, images can be looked at but not added, moved or deleted.
+- While viewing an older version, images can be looked at but not added, moved or deleted.
+- During a comparison the panel is closed and its button is off, like Comments. The comparison has no current patient, so the panel could show one patient's images beside another's note. (Changed while planning. The approved draft allowed looking at images there.)
 
 ### Storing
 

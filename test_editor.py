@@ -5528,6 +5528,112 @@ def attestations(browser, width):
     page.context.close()
     print(browser.browser_type.name,'attestations passed',flush=True)
 
+def consults(browser,width):
+    errors = []
+    page = start(browser,width,errors)
+    body, dialog, side = page.locator('#editor .tiptap'), page.locator('dialog'), page.locator('.beds > div')
+    tags = side.locator('.consultTag')
+    def button(name,on=page):
+        return on.get_by_role('button',name=name,exact=True)
+    def listed(text='3'):
+        button(f'Patient list ({text})').click()
+    def saved():
+        return saved_notes(page)['docs'][0]['versions'][0]['html']
+    badges = body.locator('.carriedBadge').count()
+    listed()
+    mark = button('Consult for bed 07',dialog)
+    expect(mark).to_have_attribute('aria-pressed','false')
+    expect(button('Consults',dialog)).to_have_count(0)
+    mark.click()
+    expect(dialog).to_be_visible()
+    expect(mark).to_have_attribute('aria-pressed','true')
+    expect(mark).to_be_focused()
+    expect(mark).to_have_css('background-color','rgb(230, 228, 246)')
+    rows = dialog.locator('tbody tr')
+    expect(rows.nth(1).locator('.consultTag')).to_have_text('Consult')
+    expect(dialog.locator('.consultTag:visible')).to_have_count(1)
+    # The filter appears with the first consult, and only consults pass it.
+    only = button('Consults',dialog)
+    expect(only.locator('b')).to_have_text('1')
+    page.screenshot(path=artifacts / f'folio-consult-list-{width}.png')
+    only.click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(1)
+    expect(dialog.locator('tbody tr:visible')).to_contain_text('Seizure monitoring')
+    # A patient unmarked under the filter leaves it, and the keyboard stays in the list.
+    button('All',dialog).click()
+    button('Consult for bed 04',dialog).click()
+    only.click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(2)
+    button('Consult for bed 04',dialog).click()
+    expect(dialog.locator('tbody tr:visible')).to_have_count(1)
+    expect(only).to_be_focused()
+    # Clearing the last one goes back to everyone.
+    mark.click()
+    expect(button('Consults',dialog)).to_have_count(0)
+    expect(dialog.locator('tbody tr:visible')).to_have_count(3)
+    mark.click()
+    button('Close',dialog).click()
+    expect(tags).to_have_count(1)
+    expect(side.nth(1).locator('.consultTag')).to_have_text('Consult')
+    assert body.locator('.carriedBadge').count()==badges
+    # Each click is one undo step.
+    button('Undo').click()
+    expect(tags).to_have_count(0)
+    button('Redo').click()
+    expect(tags).to_have_count(1)
+    expect(page.locator('#status')).to_have_text('Saved locally')
+    page.reload()
+    expect(tags).to_have_count(1)
+    if width<1000: button('Open sidebar').click()
+    page.screenshot(path=artifacts / f'folio-consult-sidebar-{width}.png')
+    if width<1000: page.keyboard.press('Escape')
+
+    # Rewording the heading keeps it, and it follows the patient through sorting.
+    body.locator('h1').nth(1).click()
+    page.keyboard.press('End')
+    page.keyboard.type(' after EEG')
+    expect(side.nth(1).locator('.consultTag')).to_have_count(1)
+    add_list(page,'05 Fictional example')
+    expect(side.nth(2).locator('.consultTag')).to_have_count(1)
+    expect(tags).to_have_count(1)
+
+    # None of it reaches the clipboard, a download or paper.
+    assert 'data-consult="true"' in saved()
+    if browser.browser_type.name=='chromium':
+        body.locator('h1').first.click()
+        page.keyboard.press('ControlOrMeta+a')
+        copied = body.evaluate("""el => {
+            const data = new DataTransfer()
+            el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}))
+            return data.getData('text/html')
+        }""")
+        assert 'Seizure monitoring' in copied and 'consult' not in copied
+    button('Document options').click()
+    with page.expect_download() as capture:
+        button('Download HTML').click()
+    exported = capture.value.path().read_text().split('<body>')[-1]
+    assert 'Seizure monitoring' in exported and 'consult' not in exported.lower()
+    page.emulate_media(media='print')
+    expect(page.locator('.consultTag:visible')).to_have_count(0)
+    page.emulate_media(media='null')
+
+    # A new day keeps the mark. An earlier version shows it and cannot change it.
+    button('Document options').click()
+    button('Copy rounds for today').click()
+    expect(side.nth(2).locator('.consultTag')).to_have_count(1)
+    button('History').click()
+    page.get_by_role('button',name='Save version').click()
+    body.locator('p').first.click()
+    page.keyboard.type('Later. ')
+    page.locator('.version').nth(1).click()
+    expect(tags).to_have_count(1)
+    listed('4')
+    expect(button('Consult for bed 07',dialog)).to_be_disabled()
+    button('Close',dialog).click()
+    assert not errors,errors
+    page.context.close()
+    print(browser.browser_type.name,'consult mark passed',flush=True)
+
 def new_day(browser,width):
     errors = []
     page = start(browser,width,errors)
@@ -5854,7 +5960,7 @@ def privacy_hints(browser,width):
     page.context.close()
     print(browser.browser_type.name,'identifier hints, typed markers and storage readout passed',flush=True)
 
-scenarios = (resilience,attestations,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
+scenarios = (resilience,attestations,consults,review,snippets,protected_backup,find_note,rounds_paste,smart_add,timed_edits,workspace,saving,exercise,carried,typed_patients,quiet_rounding,rounding,patient_navigation,changes,new_list,handoff,condensed,export_options,formatted,section_review,condense_ai,ai_changes,ai_guardrails,custom_skills,audio_notes,dashboard,library,customization,task_workflows,new_day,seen_next,privacy_hints)
 
 named = {scenario.__name__:scenario for scenario in scenarios}
 

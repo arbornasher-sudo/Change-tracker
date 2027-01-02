@@ -57,7 +57,7 @@ export function trackPatient({scroll,control,view,open}) {
   }
 }
 
-export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,attestBox,element,button,icon,seenLabel}) {
+export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,remove,attestBox,consultButton,element,button,icon,seenLabel}) {
   const panel = element('div','','patientPanel')
   const search = element('label','','patientSearch'), input = element('input','')
   input.type = 'search'
@@ -118,6 +118,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
       status.append(toggle)
       detail.append(group)
     }
+    status.append(consultButton(row,() => updateConsults(name)))
     for (const [list,title,mode,symbol] of [[items,'open','open',ListTodo],[waiting,'to review','review',ClipboardCheck]]) {
       const count = button(list.length+' '+title,symbol,() => taskCenter(mode,pos))
       count.disabled = !list.length
@@ -157,7 +158,8 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
   panel.append(progress,search,filters,result,region)
   const all = () => true
   const unseen = ({row}) => !seenToday(row.seen)
-  const choices = [['All',all],['Unseen',unseen],
+  const consults = ({row}) => row.consult
+  const choices = [['All',all],['Unseen',unseen],['Consults',consults],
     ['Open items',({row}) => row.items.length],['To review',({row}) => row.waiting.length],
     ['Repeated beds',entry => entry.duplicate]]
   let selected, visible
@@ -176,15 +178,29 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
     region.scrollTop = 0
   }
   const buttons = new Map()
+  function recount(test) {
+    const control = buttons.get(test), count = entries.filter(test).length
+    control.querySelector('b').textContent = count
+    control.title = countOf(count,'patient')
+    control.disabled = !count
+    if (test===consults) control.hidden = !count
+    return count
+  }
+  // Under the filter, a patient who is no longer a consult leaves the list, and focus moves to what is left.
+  function updateConsults(name) {
+    const count = recount(consults)
+    if (selected!==consults) return
+    choose(count ? consults : all)
+    if (count && !visible.some(entry => entry.name===name)) buttons.get(consults).focus()
+  }
   for (const [label,test] of choices) {
     const count = entries.filter(test).length
     if (!count && label==='Repeated beds') continue
     const control = button(label,null,() => choose(test))
     control.ariaLabel = label
-    control.append(element('b',String(count)))
-    control.title = countOf(count,'patient')
-    control.disabled = count===0
+    control.append(element('b',''))
     buttons.set(test,control)
+    recount(test)
     filters.append(control)
   }
   search.hidden = filters.hidden = !entries.length
@@ -203,10 +219,7 @@ export function patientList({rows,focus,passages,taskCenter,excerpt,jump,reveal,
   function newDay() {
     for (const entry of entries) entry.updateSeen()
     updateProgress()
-    const control = buttons.get(unseen), count = entries.filter(unseen).length
-    control.querySelector('b').textContent = count
-    control.title = countOf(count,'patient')
-    control.disabled = !count
+    const count = recount(unseen)
     if (selected===unseen) choose(count ? unseen : all)
   }
   return {panel,newDay,show() {

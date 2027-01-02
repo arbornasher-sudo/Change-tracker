@@ -1021,6 +1021,37 @@ function renderSummary() {
   if (!preview && !isRounding() && resumeRoom()) summary.append(button('Resume rounding',Stethoscope,()=>startRound(resumeRoom())))
   if (rows.length) summary.append(button('Sections',ChevronsDownUp,e=>sectionMenu(e.currentTarget)))
 }
+// A mark on a patient's heading, as one undo step. It is not an edit to the note,
+// so Resume rounding keeps its place and carried text stays waiting for review.
+function markHeading(pos,name,value) {
+  const resume = resumeRoom()
+  const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,name,value), last = resume && resumes.get(current.id)
+  if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
+  editingSince = 0
+  editor.view.dispatch(tr.setMeta('seenMark',true))
+  if (last) last.html = latest(current).html
+  editor.view.dispatch(separateUndo(editor.state.tr))
+  editingSince = 0
+}
+// Marks a patient the team sees as a consultant. While it is on, the button is also the tag.
+function consultButton(row,after) {
+  const mark = button('Consult',null,() => {
+    row.consult = !row.consult
+    markHeading(row.pos,'consult',row.consult)
+    sync()
+    after()
+  })
+  const sync = () => {
+    mark.className = row.consult ? 'consultToggle consultTag' : 'consultToggle'
+    mark.ariaPressed = String(row.consult)
+  }
+  mark.disabled = !!preview
+  mark.title = 'Your team is consulting on this patient'
+  mark.ariaLabel = 'Consult for bed '+row.bed
+  mark.setAttribute('aria-description',row.issue)
+  sync()
+  return mark
+}
 // The user's own reminder that an attestation is done in Epic. Nothing is sent or read.
 function attestBox({pos,bed,issue,label,attested}) {
   const wrap = element('label','','attest'), box = element('input','')
@@ -1032,16 +1063,8 @@ function attestBox({pos,bed,issue,label,attested}) {
   box.setAttribute('aria-description',issue)
   wrap.title = 'Attestation done in Epic'
   box.onchange = () => {
-    const inSidebar = !!box.closest('.beds'), resume = resumeRoom()
-    const tr = separateUndo(editor.state.tr).setNodeAttribute(pos,'attested',box.checked ? label : null)
-    // A tick is not an edit to the note, so Resume rounding keeps its place.
-    const last = resume && resumes.get(current.id)
-    if (last) Object.assign(last,{pos:resume.pos,heading:tr.doc.nodeAt(resume.pos)})
-    editingSince = 0
-    editor.view.dispatch(tr.setMeta('seenMark',true))
-    if (last) last.html = latest(current).html
-    editor.view.dispatch(separateUndo(editor.state.tr))
-    editingSince = 0
+    const inSidebar = !!box.closest('.beds')
+    markHeading(pos,'attested',box.checked ? label : null)
     // The sidebar list is rebuilt after each change. Keep keyboard focus on the same patient.
     if (inSidebar) $(`.beds [data-pos="${pos}"]`)?.focus()
   }
@@ -1068,11 +1091,17 @@ function updateCensus() {
   if (!group) return
   group.replaceChildren()
   for (const row of rows) {
-    const {pos,bed,issue,seen,items,waiting} = row
+    const {pos,bed,issue,seen,items,waiting,consult} = row
     const item = button(issue,null,() => jump(pos))
     row.link = item
     item.prepend(element('b',bed))
     item.title = 'Bed '+bed+' · '+issue
+    if (consult && !comparing) {
+      const name = element('span','','bedName')
+      name.append(item.querySelector('span'),element('em','Consult','consultTag'))
+      item.append(name)
+      item.title += ' · Consult'
+    }
     if (!comparing) {
       const status = [seenToday(seen) ? 'Seen today' : 'Unseen',items.length+' open',waiting.length+' to review'].join(' · ')
       item.title += ' · '+status
@@ -1116,7 +1145,7 @@ function showPatientList(focus) {
     dialog.close()
   }
   const {panel,newDay,show} = patientList({rows,focus,passages,taskCenter,
-    excerpt,jump,reveal,remove:preview ? null : remove,attestBox,element,button,icon,seenLabel})
+    excerpt,jump,reveal,remove:preview ? null : remove,attestBox,consultButton,element,button,icon,seenLabel})
   const items = [panel]
   if (!preview) {
     const actions = element('div','','patientActions')
@@ -2118,10 +2147,11 @@ function download() {
   copy.querySelector('textarea').replaceWith(element('h1',nameOf(current.versions[preview])))
   copy.querySelectorAll('#summary,#tag,#openItems,#carried,#recordings,#round,.carriedBadge,.foldToggle,.blankLine').forEach(el => el.remove())
   copy.querySelectorAll('.offstage,.carriedText,.foldedBlock,.blankSection').forEach(el => el.classList.remove('offstage','carriedText','foldedBlock','blankSection'))
-  copy.querySelectorAll('[data-carried],[data-seen],[data-attested]').forEach(el => {
+  copy.querySelectorAll('[data-carried],[data-seen],[data-attested],[data-consult]').forEach(el => {
     el.removeAttribute('data-carried')
     el.removeAttribute('data-seen')
     el.removeAttribute('data-attested')
+    el.removeAttribute('data-consult')
   })
   copy.querySelectorAll('.roomBadge').forEach(el => el.replaceWith(element('span',' ['+el.textContent+']','linkedRoom')))
   copy.querySelectorAll('[data-comment],[data-room-link]').forEach(el => el.replaceWith(...el.childNodes))
